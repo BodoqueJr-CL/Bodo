@@ -1,0 +1,266 @@
+import { Disc3, History, ListMusic, X } from "lucide-react";
+import { formatDuration } from "../services/soundcloud";
+import { usePlayerStore } from "../stores/usePlayerStore";
+import { EqualizerBars } from "./BrandLogo";
+
+export function QueuePanel() {
+  const isQueueOpen = usePlayerStore((state) => state.isQueueOpen);
+  const queueTab = usePlayerStore((state) => state.queueTab);
+  const queue = usePlayerStore((state) => state.queue);
+  const queueIndex = usePlayerStore((state) => state.queueIndex);
+  const history = usePlayerStore((state) => state.history);
+  const currentTrack = usePlayerStore((state) => state.currentTrack);
+  const isPlaying = usePlayerStore((state) => state.isPlaying);
+  const setQueueOpen = usePlayerStore((state) => state.setQueueOpen);
+  const setQueueTab = usePlayerStore((state) => state.setQueueTab);
+  const jumpToQueueIndex = usePlayerStore((state) => state.jumpToQueueIndex);
+  const removeFromQueue = usePlayerStore((state) => state.removeFromQueue);
+  const playTrack = usePlayerStore((state) => state.playTrack);
+
+  const activeIdx =
+    queueIndex >= 0 && queueIndex < queue.length
+      ? queueIndex
+      : currentTrack
+        ? queue.findIndex((t) => t.id === currentTrack.id)
+        : -1;
+
+  const activeTrack = activeIdx >= 0 ? queue[activeIdx] : currentTrack;
+  const upcomingEntries = queue
+    .map((track, originalIndex) => ({ track, originalIndex }))
+    .filter((entry) => entry.originalIndex !== activeIdx);
+
+  return (
+    <aside
+      className={`app-chrome hidden lg:flex shrink-0 overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        isQueueOpen ? "my-2 mr-2 w-[308px] opacity-100" : "my-2 mr-0 w-0 opacity-0"
+      }`}
+    >
+      <div className="flex w-[308px] shrink-0 flex-col overflow-hidden rounded-2xl bg-[#121318] ring-1 ring-white/[0.06]">
+        {/* Header tabs */}
+        <div className="flex items-center justify-between border-b border-white/[0.06] px-4 pt-3.5">
+          <div className="flex items-center gap-5">
+            <button
+              type="button"
+              onClick={() => setQueueTab("queue")}
+              className={`relative pb-3 text-[13.5px] font-semibold transition ${
+                queueTab === "queue"
+                  ? "text-white"
+                  : "text-zinc-500 hover:text-zinc-200"
+              }`}
+            >
+              Cola
+              {queueTab === "queue" && (
+                <span className="bg-accent absolute right-0 bottom-0 left-0 h-[2px] rounded-full" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setQueueTab("history")}
+              className={`relative pb-3 text-[13.5px] font-semibold transition ${
+                queueTab === "history"
+                  ? "text-white"
+                  : "text-zinc-500 hover:text-zinc-200"
+              }`}
+            >
+              Historial
+              {queueTab === "history" && (
+                <span className="bg-accent absolute right-0 bottom-0 left-0 h-[2px] rounded-full" />
+              )}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setQueueOpen(false)}
+            aria-label="Cerrar panel de cola"
+            className="mb-2.5 rounded-full p-1 text-zinc-400 transition hover:bg-white/[0.07] hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Contenido */}
+        <div key={queueTab} className="animate-view-enter flex-1 overflow-y-auto px-2.5 py-3">
+          {queueTab === "queue" ? (
+            !activeTrack && upcomingEntries.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-white/[0.04] text-zinc-500">
+                  <ListMusic className="h-5 w-5" />
+                </div>
+                <p className="text-[13px] font-medium text-zinc-300">
+                  Tu cola está vacía
+                </p>
+                <p className="mt-1 text-[11.5px] leading-relaxed text-zinc-500">
+                  Reproduce una canción o importa una playlist para verla aquí.
+                </p>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-4">
+                {/* Pista activa siempre fijada arriba */}
+                {activeTrack && (
+                  <section>
+                    <p className="mb-1.5 px-2 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+                      Reproduciendo
+                    </p>
+                    <div className="queue-active-row flex items-center gap-2.5 rounded-xl px-2.5 py-2">
+                      <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/10">
+                        {activeTrack.artworkUrl ? (
+                          <img
+                            src={activeTrack.artworkUrl}
+                            alt={activeTrack.title}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-zinc-500">
+                            <Disc3 className="h-4 w-4" />
+                          </div>
+                        )}
+                        <div className="absolute inset-0 flex items-center justify-center bg-black/45">
+                          <EqualizerBars playing={isPlaying} />
+                        </div>
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[13px] font-semibold text-white">
+                          {activeTrack.title}
+                        </p>
+                        <p className="truncate text-[11.5px] text-zinc-300/80">
+                          {activeTrack.artist}
+                        </p>
+                      </div>
+
+                      <span className="shrink-0 text-[11.5px] tabular-nums text-zinc-300">
+                        {formatDuration(activeTrack.durationMs)}
+                      </span>
+                    </div>
+                  </section>
+                )}
+
+                {/* Siguientes pistas */}
+                {upcomingEntries.length > 0 && (
+                  <section>
+                    <p className="mb-1.5 px-2 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+                      A continuación ({upcomingEntries.length})
+                    </p>
+                    <ul className="flex flex-col gap-0.5">
+                      {upcomingEntries.map(({ track, originalIndex }) => (
+                        <li
+                          key={`${track.id}-${originalIndex}`}
+                          className="group relative"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => jumpToQueueIndex(originalIndex)}
+                            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-all duration-150 hover:bg-white/[0.055]"
+                          >
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/[0.07]">
+                              {track.artworkUrl ? (
+                                <img
+                                  src={track.artworkUrl}
+                                  alt={track.title}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <Disc3 className="h-4 w-4 text-zinc-500" />
+                              )}
+                            </div>
+
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-[13px] font-medium text-zinc-200 group-hover:text-white">
+                                {track.title}
+                              </p>
+                              <p className="truncate text-[11.5px] text-zinc-400">
+                                {track.artist}
+                              </p>
+                            </div>
+
+                            <span className="shrink-0 text-[11.5px] tabular-nums text-zinc-500 group-hover:hidden">
+                              {formatDuration(track.durationMs)}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeFromQueue(originalIndex);
+                            }}
+                            title="Quitar de la cola"
+                            className="absolute top-1/2 right-2.5 hidden -translate-y-1/2 rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white group-hover:inline-flex"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+              </div>
+            )
+          ) : history.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-white/[0.04] text-zinc-500">
+                <History className="h-5 w-5" />
+              </div>
+              <p className="text-[13px] font-medium text-zinc-300">
+                Sin historial reciente
+              </p>
+              <p className="mt-1 text-[11.5px] text-zinc-500">
+                Las canciones que escuches aparecerán aquí.
+              </p>
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-0.5">
+              {history.map((track, idx) => {
+                const isActive = currentTrack?.id === track.id;
+                return (
+                  <li key={`${track.id}-${idx}`}>
+                    <button
+                      type="button"
+                      onClick={() => playTrack(track)}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition ${
+                        isActive
+                          ? "queue-active-row"
+                          : "hover:bg-white/[0.055]"
+                      }`}
+                    >
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/[0.07]">
+                        {track.artworkUrl ? (
+                          <img
+                            src={track.artworkUrl}
+                            alt={track.title}
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <Disc3 className="h-4 w-4 text-zinc-500" />
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[13px] font-medium text-zinc-100">
+                          {track.title}
+                        </p>
+                        <p className="truncate text-[11.5px] text-zinc-400">
+                          {track.artist}
+                        </p>
+                      </div>
+
+                      <span className="shrink-0 text-[11.5px] tabular-nums text-zinc-500">
+                        {formatDuration(track.durationMs)}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </div>
+    </aside>
+  );
+}

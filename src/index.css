@@ -1,14 +1,67 @@
 @import "tailwindcss";
 
+:root,
+html[data-accent="orange"] {
+  --sc-accent: #ff5500;
+  --sc-accent-hover: #ff6e24;
+  --sc-accent-soft: #ff8040;
+  --sc-accent-rgb: 255, 85, 0;
+}
+
+html[data-accent="amber"] {
+  --sc-accent: #f59e0b;
+  --sc-accent-hover: #fbbf24;
+  --sc-accent-soft: #fcd34d;
+  --sc-accent-rgb: 245, 158, 11;
+}
+
+html[data-accent="emerald"] {
+  --sc-accent: #10b981;
+  --sc-accent-hover: #34d399;
+  --sc-accent-soft: #6ee7b7;
+  --sc-accent-rgb: 16, 185, 129;
+}
+
+html[data-accent="violet"] {
+  --sc-accent: #8b5cf6;
+  --sc-accent-hover: #a78bfa;
+  --sc-accent-soft: #c4b5fd;
+  --sc-accent-rgb: 139, 92, 246;
+}
+
+html[data-accent="pink"] {
+  --sc-accent: #ec4899;
+  --sc-accent-hover: #f472b6;
+  --sc-accent-soft: #f9a8d4;
+  --sc-accent-rgb: 236, 72, 153;
+}
+
+html[data-accent="cyan"] {
+  --sc-accent: #06b6d4;
+  --sc-accent-hover: #22d3ee;
+  --sc-accent-soft: #67e8f9;
+  --sc-accent-rgb: 6, 182, 212;
+}
+
 :root {
   color-scheme: dark;
+  --sc-bg: #0c0d10;
+  --sc-surface: #121318;
+  --sc-card: #17181f;
+  --sc-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --track-row-py: 0.5rem;
   font-family:
+    "Inter",
+    "Segoe UI",
     system-ui,
     -apple-system,
     BlinkMacSystemFont,
-    "Segoe UI",
     Roboto,
     sans-serif;
+}
+
+html[data-density="compact"] {
+  --track-row-py: 0.32rem;
 }
 
 html,
@@ -16,7 +69,7 @@ body,
 #root {
   height: 100%;
   margin: 0;
-  background-color: #09090b;
+  background-color: var(--sc-bg);
   color: #f4f4f5;
   overflow: hidden;
 }
@@ -24,6 +77,57 @@ body,
 .app-chrome {
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* Utilidades dinámicas del tema de acento */
+.bg-accent {
+  background-color: var(--sc-accent);
+}
+.bg-accent:hover:not(:disabled) {
+  background-color: var(--sc-accent-hover);
+}
+.text-accent {
+  color: var(--sc-accent);
+}
+.text-accent-soft {
+  color: var(--sc-accent-soft);
+}
+.accent-soft-bg {
+  background-color: rgba(var(--sc-accent-rgb), 0.14);
+}
+.accent-soft-bg:hover:not(:disabled) {
+  background-color: rgba(var(--sc-accent-rgb), 0.22);
+}
+.accent-border {
+  border-color: rgba(var(--sc-accent-rgb), 0.35);
+}
+.accent-ring {
+  box-shadow: 0 0 0 1px rgba(var(--sc-accent-rgb), 0.28);
+}
+.accent-shadow {
+  box-shadow: 0 8px 22px -6px rgba(var(--sc-accent-rgb), 0.45);
+}
+.nav-active-pill {
+  background: linear-gradient(
+    90deg,
+    rgba(var(--sc-accent-rgb), 0.26) 0%,
+    rgba(var(--sc-accent-rgb), 0.1) 58%,
+    rgba(var(--sc-accent-rgb), 0) 100%
+  );
+}
+.queue-active-row {
+  background: linear-gradient(
+    90deg,
+    rgba(var(--sc-accent-rgb), 0.28) 0%,
+    rgba(var(--sc-accent-rgb), 0.12) 60%,
+    rgba(var(--sc-accent-rgb), 0.04) 100%
+  );
+  box-shadow: inset 0 0 0 1px rgba(var(--sc-accent-rgb), 0.22);
+}
+
+.track-row {
+  padding-top: var(--track-row-py);
+  padding-bottom: var(--track-row-py);
 }
 
 /* Scrollbar minimalista */
@@ -37,14 +141,225 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(161, 161, 170, 0.25);
+  background: rgba(255, 255, 255, 0.12);
   border-radius: 9999px;
+  transition: background-color 150ms ease;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(161, 161, 170, 0.45);
+  background: rgba(255, 255, 255, 0.26);
 }
 
-input[type="range"] {
-  accent-color: #f97316;
+/* Sliders suaves con acento dinámico */
+.sc-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  outline: none;
+  cursor: pointer;
+  background: linear-gradient(
+    to right,
+    var(--sc-fill-color, var(--sc-accent)) var(--fill-pct, 0%),
+    rgba(255, 255, 255, 0.15) var(--fill-pct, 0%)
+  );
+  transition: height 160ms var(--sc-ease-out);
+}
+
+.group:hover .sc-slider-grow,
+.sc-slider-grow:hover {
+  height: 6px;
+}
+
+.sc-slider:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.sc-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.55);
+  transition: transform 150ms var(--sc-ease-out), opacity 150ms ease;
+}
+
+.sc-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.18);
+}
+
+.sc-slider-volume::-webkit-slider-thumb {
+  width: 10px;
+  height: 10px;
+  opacity: 0;
+}
+
+.sc-slider-volume:hover::-webkit-slider-thumb,
+.sc-slider-volume:focus-visible::-webkit-slider-thumb {
+  opacity: 1;
+}
+
+/* Ecualizador animado para pista activa */
+@keyframes eqPulse1 {
+  0%, 100% { height: 5px; }
+  50% { height: 15px; }
+}
+@keyframes eqPulse2 {
+  0%, 100% { height: 14px; }
+  50% { height: 6px; }
+}
+@keyframes eqPulse3 {
+  0%, 100% { height: 8px; }
+  50% { height: 16px; }
+}
+
+.eq-bar-1 {
+  animation: eqPulse1 0.85s ease-in-out infinite;
+}
+.eq-bar-2 {
+  animation: eqPulse2 0.72s ease-in-out infinite;
+}
+.eq-bar-3 {
+  animation: eqPulse3 0.94s ease-in-out infinite;
+}
+
+/* Animaciones GPU fluidas */
+@keyframes viewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cardEnter {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes modalPop {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes backdropFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes overlaySlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes toastSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes heartPop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.32); }
+  70% { transform: scale(0.92); }
+  100% { transform: scale(1); }
+}
+
+@keyframes shimmerSlide {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.animate-view-enter {
+  animation: viewEnter 260ms var(--sc-ease-out) both;
+}
+
+.animate-card-enter {
+  animation: cardEnter 320ms var(--sc-ease-out) both;
+  animation-delay: calc(var(--stagger, 0) * 38ms);
+}
+
+.animate-modal-pop {
+  animation: modalPop 230ms var(--sc-ease-out) both;
+}
+
+.animate-backdrop-fade {
+  animation: backdropFade 180ms ease-out both;
+}
+
+.animate-overlay-up {
+  animation: overlaySlideUp 290ms var(--sc-ease-out) both;
+}
+
+.animate-toast-in {
+  animation: toastSlideIn 220ms var(--sc-ease-out) both;
+}
+
+.animate-heart-pop {
+  animation: heartPop 320ms var(--sc-ease-out);
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.04) 25%,
+    rgba(255, 255, 255, 0.09) 50%,
+    rgba(255, 255, 255, 0.04) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmerSlide 1.6s ease-in-out infinite;
+}
+
+/* Respeta preferencia de animaciones reducidas */
+html[data-motion="reduced"] *,
+html[data-motion="reduced"] *::before,
+html[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  animation-delay: 0ms !important;
+  transition-duration: 0.01ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

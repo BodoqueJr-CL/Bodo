@@ -4,19 +4,19 @@
   "version": "0.1.0",
   "identifier": "com.bodosoundcloud.app",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "bun run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "bun run build",
     "frontendDist": "../dist"
   },
   "app": {
     "windows": [
       {
         "title": "BodoSoundcloud",
-        "width": 1200,
-        "height": 780,
-        "minWidth": 800,
-        "minHeight": 560,
+        "width": 1320,
+        "height": 820,
+        "minWidth": 900,
+        "minHeight": 600,
         "backgroundColor": "#09090b"
       }
     ],
