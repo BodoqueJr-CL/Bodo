@@ -1,15 +1,20 @@
 import {
   Check,
+  ChevronDown,
   Cpu,
-  Heart,
+  HardDrive,
   Info,
+  KeyRound,
   Keyboard,
+  Loader2,
   Palette,
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
+import { useEffect, useState } from "react";
+import appLogo from "../assets/app-logo.png";
 import { usePlayerStore } from "../stores/usePlayerStore";
 import {
   EQ_PRESETS,
@@ -18,16 +23,23 @@ import {
   type EqPreset,
   type SettingsTab,
 } from "../types/music";
+import { SmoothSlider } from "./SmoothSlider";
 
 const TABS: { id: SettingsTab; label: string; icon: typeof SlidersHorizontal }[] = [
   { id: "audio", label: "Sonido", icon: SlidersHorizontal },
   { id: "appearance", label: "Diseño", icon: Palette },
-  { id: "app", label: "Aplicación", icon: Cpu },
+  { id: "app", label: "Sistema", icon: Cpu },
   { id: "about", label: "Acerca de", icon: Info },
 ];
 
+const QUALITY_OPTIONS: { id: AudioQuality; label: string; detail: string }[] = [
+  { id: "high", label: "Alta", detail: "Hasta 160 kbps Opus/AAC" },
+  { id: "standard", label: "Estándar", detail: "Hasta 96 kbps · ahorro" },
+  { id: "auto", label: "Automática", detail: "Balance óptimo" },
+];
+
 const ACCENT_SWATCHES: { id: AccentTheme; label: string; color: string }[] = [
-  { id: "orange", label: "SoundCloud", color: "#ff5500" },
+  { id: "red", label: "Rojo", color: "#e8141c" },
   { id: "amber", label: "Ámbar", color: "#f59e0b" },
   { id: "emerald", label: "Esmeralda", color: "#10b981" },
   { id: "violet", label: "Violeta", color: "#8b5cf6" },
@@ -46,14 +58,140 @@ const EQ_PRESET_LABELS: { id: Exclude<EqPreset, "custom">; label: string }[] = [
 
 const SHORTCUTS: { keys: string; desc: string }[] = [
   { keys: "Espacio", desc: "Reproducir / Pausar" },
-  { keys: "Ctrl + K", desc: "Enfocar búsqueda o pegar link" },
-  { keys: "Ctrl + I", desc: "Abrir importador de playlist" },
+  { keys: "Ctrl + K", desc: "Buscar o pegar link" },
+  { keys: "Ctrl + N", desc: "Nueva playlist" },
+  { keys: "Ctrl + I", desc: "Importar desde enlace" },
   { keys: "Ctrl + ,", desc: "Abrir Ajustes" },
   { keys: "Ctrl + →", desc: "Canción siguiente" },
   { keys: "Ctrl + ←", desc: "Canción anterior" },
   { keys: "M", desc: "Silenciar / Activar sonido" },
-  { keys: "L", desc: "Me gusta a la canción actual" },
+  { keys: "L", desc: "Me gusta a la pista actual" },
 ];
+
+const CAPABILITIES = [
+  "Spotify",
+  "SoundCloud",
+  "YouTube Audio",
+  "Música local",
+  "EQ 5 bandas",
+];
+
+function formatBytes(bytes: number): string {
+  if (bytes <= 0) return "0 MB";
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function EqResponseCurve({
+  bands,
+  enabled,
+}: {
+  bands: [number, number, number, number, number];
+  enabled: boolean;
+}) {
+  const width = 500;
+  const height = 96;
+  const midY = height / 2;
+  const maxOffset = 34;
+
+  const points = bands.map((val, idx) => ({
+    x: 50 + idx * 100,
+    y: midY - (Math.max(-12, Math.min(12, val)) / 12) * maxOffset,
+  }));
+
+  let linePath = `M 0 ${points[0].y} L ${points[0].x} ${points[0].y}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[i];
+    const p1 = points[i + 1];
+    const cx = (p0.x + p1.x) / 2;
+    linePath += ` C ${cx} ${p0.y}, ${cx} ${p1.y}, ${p1.x} ${p1.y}`;
+  }
+  linePath += ` L ${width} ${points[points.length - 1].y}`;
+
+  const areaPath = `${linePath} L ${width} ${height} L 0 ${height} Z`;
+
+  return (
+    <div
+      className={`mb-4 overflow-hidden rounded-xl bg-black/30 px-2 py-2 ring-1 ring-white/[0.05] transition-opacity duration-200 ${
+        enabled ? "opacity-100" : "opacity-40"
+      }`}
+    >
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="h-[88px] w-full"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="eqCurveFill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--sc-accent)" stopOpacity="0.34" />
+            <stop offset="100%" stopColor="var(--sc-accent)" stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+
+        {/* Guías horizontales */}
+        <line
+          x1="0"
+          y1={midY - maxOffset}
+          x2={width}
+          y2={midY - maxOffset}
+          stroke="rgba(255,255,255,0.05)"
+          strokeWidth="1"
+        />
+        <line
+          x1="0"
+          y1={midY}
+          x2={width}
+          y2={midY}
+          stroke="rgba(255,255,255,0.14)"
+          strokeWidth="1"
+          strokeDasharray="4 4"
+        />
+        <line
+          x1="0"
+          y1={midY + maxOffset}
+          x2={width}
+          y2={midY + maxOffset}
+          stroke="rgba(255,255,255,0.05)"
+          strokeWidth="1"
+        />
+
+        {/* Área y curva */}
+        <path d={areaPath} fill="url(#eqCurveFill)" />
+        <path
+          d={linePath}
+          fill="none"
+          stroke="var(--sc-accent)"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+        />
+
+        {/* Puntos por banda */}
+        {points.map((pt, i) => (
+          <g key={i}>
+            <circle
+              cx={pt.x}
+              cy={pt.y}
+              r="7"
+              fill="var(--sc-accent)"
+              fillOpacity="0.22"
+            />
+            <circle
+              cx={pt.x}
+              cy={pt.y}
+              r="3.8"
+              fill="#ffffff"
+              stroke="var(--sc-accent)"
+              strokeWidth="2"
+            />
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
 
 function Toggle({
   checked,
@@ -63,21 +201,24 @@ function Toggle({
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
-  label: string;
+  label?: string;
   description?: string;
 }) {
   return (
     <div className="flex items-center justify-between gap-4 py-2.5">
-      <div className="min-w-0">
-        <p className="text-[13.5px] font-medium text-zinc-100">{label}</p>
-        {description && (
-          <p className="mt-0.5 text-[12px] text-zinc-400">{description}</p>
-        )}
-      </div>
+      {(label || description) && (
+        <div className="min-w-0">
+          {label && <p className="text-[13.5px] font-medium text-zinc-100">{label}</p>}
+          {description && (
+            <p className="mt-0.5 text-[12px] text-zinc-400">{description}</p>
+          )}
+        </div>
+      )}
       <button
         type="button"
         role="switch"
         aria-checked={checked}
+        aria-label={label ?? "Alternar opción"}
         onClick={() => onChange(!checked)}
         className={`relative h-6 w-11 shrink-0 rounded-full transition-colors duration-200 ${
           checked ? "bg-accent" : "bg-white/[0.14] hover:bg-white/[0.2]"
@@ -96,18 +237,25 @@ function Toggle({
 function SettingCard({
   title,
   subtitle,
+  right,
   children,
 }: {
   title: string;
   subtitle?: string;
+  right?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <section className="rounded-2xl bg-[#13141a] p-5 ring-1 ring-white/[0.06]">
-      <h3 className="text-[15px] font-bold text-white">{title}</h3>
-      {subtitle && (
-        <p className="mt-0.5 text-[12.5px] text-zinc-400">{subtitle}</p>
-      )}
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h3 className="text-[15px] font-bold text-white">{title}</h3>
+          {subtitle && (
+            <p className="mt-0.5 text-[12.5px] text-zinc-400">{subtitle}</p>
+          )}
+        </div>
+        {right && <div className="shrink-0">{right}</div>}
+      </div>
       <div className="mt-4">{children}</div>
     </section>
   );
@@ -123,9 +271,52 @@ export function SettingsView() {
   const loadHomeFeed = usePlayerStore((state) => state.loadHomeFeed);
 
   const appInfo = usePlayerStore((state) => state.appInfo);
+  const spotifyApiStatus = usePlayerStore((state) => state.spotifyApiStatus);
+  const isSavingSpotifyApi = usePlayerStore((state) => state.isSavingSpotifyApi);
+  const saveSpotifyCredentials = usePlayerStore(
+    (state) => state.saveSpotifyCredentials,
+  );
+  const ytDlpStatus = usePlayerStore((state) => state.ytDlpStatus);
+  const isUpdatingYtDlp = usePlayerStore((state) => state.isUpdatingYtDlp);
+  const installOrUpdateYtDlp = usePlayerStore(
+    (state) => state.installOrUpdateYtDlp,
+  );
+  const audioCacheInfo = usePlayerStore((state) => state.audioCacheInfo);
+  const isClearingCache = usePlayerStore((state) => state.isClearingCache);
+  const refreshAudioCacheInfo = usePlayerStore(
+    (state) => state.refreshAudioCacheInfo,
+  );
+  const clearAudioCache = usePlayerStore((state) => state.clearAudioCache);
+
   const playlistsCount = usePlayerStore((state) => state.playlists.length);
+  const localCount = usePlayerStore((state) => state.localTracks.length);
   const likesCount = usePlayerStore((state) => state.likedTracks.length);
   const historyCount = usePlayerStore((state) => state.history.length);
+
+  const [spotifyClientId, setSpotifyClientId] = useState("");
+  const [spotifyClientSecret, setSpotifyClientSecret] = useState("");
+  const [showSpotifyBackup, setShowSpotifyBackup] = useState(
+    Boolean(spotifyApiStatus?.configured),
+  );
+
+  useEffect(() => {
+    void refreshAudioCacheInfo();
+  }, [refreshAudioCacheInfo]);
+
+  useEffect(() => {
+    if (spotifyApiStatus?.configured) {
+      setShowSpotifyBackup(true);
+    }
+  }, [spotifyApiStatus?.configured]);
+
+  const handleSaveSpotifyApi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ok = await saveSpotifyCredentials(spotifyClientId, spotifyClientSecret);
+    if (ok) {
+      setSpotifyClientId("");
+      setSpotifyClientSecret("");
+    }
+  };
 
   const handleBandChange = (index: number, value: number) => {
     const next = [...settings.eqBands] as [number, number, number, number, number];
@@ -141,6 +332,9 @@ export function SettingsView() {
     });
   };
 
+  const cacheBytes = audioCacheInfo?.totalBytes ?? 0;
+  const cacheFiles = audioCacheInfo?.fileCount ?? 0;
+
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 pb-10">
       <div>
@@ -148,7 +342,7 @@ export function SettingsView() {
           Ajustes
         </h1>
         <p className="mt-1 text-[13px] text-zinc-400">
-          Configura el sonido, la apariencia, los atajos y los datos locales de la app.
+          Personaliza el sonido, la apariencia y el mantenimiento local de tu reproductor.
         </p>
       </div>
 
@@ -168,11 +362,19 @@ export function SettingsView() {
                     : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
                 }`}
               >
-                {active && (
-                  <span className="bg-accent hidden md:block absolute top-2 bottom-2 left-0 w-[3px] rounded-r-full" />
-                )}
                 <Icon className={`h-4 w-4 ${active ? "text-accent-soft" : ""}`} />
                 <span>{label}</span>
+                {id === "audio" && settings.eqEnabled && (
+                  <span className="accent-soft-bg text-accent-soft ml-auto rounded px-1.5 py-0.5 text-[9.5px] font-bold tracking-wider uppercase">
+                    EQ
+                  </span>
+                )}
+                {id === "app" && ytDlpStatus?.available && (
+                  <span
+                    className="ml-auto h-2 w-2 rounded-full bg-emerald-400"
+                    title="Motor de audio listo"
+                  />
+                )}
               </button>
             );
           })}
@@ -185,50 +387,57 @@ export function SettingsView() {
             <>
               <SettingCard
                 title="Calidad de streaming"
-                subtitle="Elige el balance entre fidelidad y consumo de ancho de banda."
+                subtitle="Aplica a SoundCloud y YouTube. Tus archivos locales siempre se reproducen en su calidad original sin pérdida."
               >
-                <div className="grid grid-cols-3 gap-2 rounded-xl bg-black/25 p-1 ring-1 ring-white/[0.06]">
-                  {(
-                    [
-                      { id: "high", label: "Alta (160k)" },
-                      { id: "standard", label: "Estándar (96k)" },
-                      { id: "auto", label: "Automática" },
-                    ] as { id: AudioQuality; label: string }[]
-                  ).map((opt) => {
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {QUALITY_OPTIONS.map((opt) => {
                     const active = settings.audioQuality === opt.id;
                     return (
                       <button
                         key={opt.id}
                         type="button"
                         onClick={() => updateSettings({ audioQuality: opt.id })}
-                        className={`rounded-lg py-2 text-[12.5px] font-semibold transition-all ${
+                        className={`flex flex-col items-start rounded-xl px-4 py-3 text-left ring-1 transition-all duration-200 ${
                           active
-                            ? "bg-accent text-white shadow"
-                            : "text-zinc-400 hover:bg-white/[0.05] hover:text-white"
+                            ? "accent-soft-bg ring-[var(--sc-accent)]/60 text-white"
+                            : "bg-white/[0.02] ring-white/[0.06] text-zinc-300 hover:bg-white/[0.05]"
                         }`}
                       >
-                        {opt.label}
+                        <span className="flex w-full items-center justify-between text-[13.5px] font-semibold">
+                          <span>{opt.label}</span>
+                          {active && <Check className="text-accent-soft h-4 w-4" />}
+                        </span>
+                        <span className="mt-0.5 text-[11.5px] text-zinc-400">
+                          {opt.detail}
+                        </span>
                       </button>
                     );
                   })}
                 </div>
-                <p className="mt-2.5 text-[11.5px] text-zinc-500">
-                  La calidad se aplica a la siguiente canción que empiece a reproducirse.
-                </p>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-cyan-500/[0.07] px-3.5 py-2.5 ring-1 ring-cyan-500/20">
+                  <span className="text-[12px] font-semibold text-cyan-200">
+                    Lossless local nativo
+                  </span>
+                  <span className="text-[11.5px] text-cyan-100/75">
+                    FLAC · WAV · ALAC · 16/24-bit · hasta 192 kHz
+                  </span>
+                </div>
               </SettingCard>
 
               <SettingCard
                 title="Ecualizador de 5 bandas"
-                subtitle="Ajuste en tiempo real con Web Audio API sin sobrecargar la memoria."
+                subtitle="Ajuste en tiempo real para audio de Spotify, YouTube, SoundCloud y archivos locales."
+                right={
+                  <Toggle
+                    checked={settings.eqEnabled}
+                    onChange={(v) => updateSettings({ eqEnabled: v })}
+                  />
+                }
               >
-                <Toggle
-                  checked={settings.eqEnabled}
-                  onChange={(v) => updateSettings({ eqEnabled: v })}
-                  label="Activar ecualizador"
-                />
+                <EqResponseCurve bands={settings.eqBands} enabled={settings.eqEnabled} />
 
                 <div
-                  className={`mt-3 transition-opacity duration-200 ${
+                  className={`transition-opacity duration-200 ${
                     settings.eqEnabled ? "opacity-100" : "opacity-50"
                   }`}
                 >
@@ -250,10 +459,15 @@ export function SettingsView() {
                         </button>
                       );
                     })}
+                    {settings.eqPreset === "custom" && (
+                      <span className="accent-soft-bg text-accent-soft rounded-full px-3 py-1 text-[11.5px] font-semibold">
+                        Personalizado
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() => handlePresetClick("flat")}
-                      className="ml-auto inline-flex items-center gap-1 text-[11.5px] text-zinc-400 hover:text-white"
+                      className="ml-auto inline-flex items-center gap-1 text-[11.5px] text-zinc-400 transition hover:text-white"
                     >
                       <RotateCcw className="h-3 w-3" />
                       Restablecer
@@ -263,27 +477,20 @@ export function SettingsView() {
                   <div className="flex flex-col gap-3">
                     {EQ_BAND_LABELS.map((bandLabel, idx) => {
                       const val = settings.eqBands[idx];
-                      const pct = ((val + 12) / 24) * 100;
                       return (
                         <div key={bandLabel} className="flex items-center gap-3">
                           <span className="w-14 text-[12px] font-medium tabular-nums text-zinc-400">
                             {bandLabel}
                           </span>
-                          <input
-                            type="range"
+                          <SmoothSlider
+                            value={val}
                             min={-12}
                             max={12}
                             step={0.5}
-                            value={val}
-                            onChange={(e) =>
-                              handleBandChange(idx, Number(e.target.value))
-                            }
-                            className="sc-slider flex-1"
-                            style={
-                              {
-                                "--fill-pct": `${pct}%`,
-                              } as React.CSSProperties
-                            }
+                            ariaLabel={`Banda ${bandLabel}`}
+                            formatTooltip={(v) => `${v > 0 ? `+${v}` : v} dB`}
+                            onChange={(nextVal) => handleBandChange(idx, nextVal)}
+                            className="flex-1"
                           />
                           <span className="w-12 text-right text-[12px] tabular-nums text-zinc-200">
                             {val > 0 ? `+${val}` : val} dB
@@ -295,7 +502,7 @@ export function SettingsView() {
                 </div>
               </SettingCard>
 
-              <SettingCard title="Reproducción y rendimiento">
+              <SettingCard title="Reproducción">
                 <div className="divide-y divide-white/[0.06]">
                   <Toggle
                     checked={settings.normalizeVolume}
@@ -307,7 +514,7 @@ export function SettingsView() {
                     checked={settings.lowRamBuffer}
                     onChange={(v) => updateSettings({ lowRamBuffer: v })}
                     label="Modo ahorro de RAM (buffer 15s)"
-                    description="Reduce el buffer de audio HLS de 30s a 15s para consumir menos memoria."
+                    description="Reduce el buffer de audio para consumir menos memoria en equipos modestos."
                   />
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-3">
                     <div>
@@ -348,7 +555,7 @@ export function SettingsView() {
             <>
               <SettingCard
                 title="Color de acento"
-                subtitle="Personaliza el color principal de botones, barras y elementos activos."
+                subtitle="Personaliza el color principal de botones, barras y controles activos."
               >
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   {ACCENT_SWATCHES.map((swatch) => {
@@ -379,7 +586,7 @@ export function SettingsView() {
                 </div>
               </SettingCard>
 
-              <SettingCard title="Interfaz y animaciones">
+              <SettingCard title="Interfaz y comportamiento">
                 <div className="divide-y divide-white/[0.06]">
                   <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
                     <div>
@@ -414,7 +621,7 @@ export function SettingsView() {
                         Animaciones
                       </p>
                       <p className="text-[12px] text-zinc-400">
-                        Transiciones GPU fluidas al navegar o abrir paneles.
+                        Transiciones suaves al navegar entre vistas y paneles.
                       </p>
                     </div>
                     <div className="flex gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
@@ -439,13 +646,13 @@ export function SettingsView() {
                     checked={settings.ambientGlow}
                     onChange={(v) => updateSettings({ ambientGlow: v })}
                     label="Brillo ambiental dinámico"
-                    description="Tinte suave con la portada de la playlist y el reproductor inferior."
+                    description="Tinte sutil con la portada de la playlist y la barra de reproducción."
                   />
                   <Toggle
                     checked={settings.showHeroBanner}
                     onChange={(v) => updateSettings({ showHeroBanner: v })}
-                    label="Mostrar banner de bienvenida"
-                    description="Ocultarlo deja más espacio para las playlists en Inicio."
+                    label="Banner de bienvenida en Inicio"
+                    description="Ocultarlo deja más espacio para las playlists recomendadas."
                   />
                   <Toggle
                     checked={settings.openQueueOnStart}
@@ -458,9 +665,222 @@ export function SettingsView() {
             </>
           )}
 
-          {/* APLICACIÓN */}
+          {/* SISTEMA */}
           {settingsTab === "app" && (
             <>
+              <SettingCard
+                title="Motor de audio YouTube (yt-dlp)"
+                subtitle="Reproduce audio puro desde YouTube usando los metadatos de tus playlists de Spotify."
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div
+                    className="flex items-center gap-2.5"
+                    title={ytDlpStatus?.path ?? undefined}
+                  >
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold ring-1 ${
+                        ytDlpStatus?.available
+                          ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"
+                          : "bg-white/[0.05] text-zinc-300 ring-white/[0.1]"
+                      }`}
+                    >
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          ytDlpStatus?.available ? "bg-emerald-400" : "bg-zinc-500"
+                        }`}
+                      />
+                      {ytDlpStatus?.available
+                        ? `Listo · v${ytDlpStatus.version}`
+                        : "Descarga automática"}
+                    </span>
+                    {ytDlpStatus?.available && (
+                      <span className="text-[12px] text-zinc-500">
+                        {ytDlpStatus.source === "managed" ? "gestionado" : "sistema"}
+                      </span>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isUpdatingYtDlp}
+                    onClick={() => void installOrUpdateYtDlp()}
+                    className="bg-accent inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-[12.5px] font-bold text-white transition active:scale-95 disabled:opacity-50"
+                  >
+                    {isUpdatingYtDlp && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    )}
+                    {isUpdatingYtDlp
+                      ? "Descargando..."
+                      : ytDlpStatus?.available
+                        ? "Actualizar"
+                        : "Instalar"}
+                  </button>
+                </div>
+              </SettingCard>
+
+              <SettingCard
+                title="Almacenamiento y mantenimiento"
+                subtitle="Todo se guarda localmente en tu PC. La caché de audio se autolimita a 500 MB."
+              >
+                <div className="mb-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                  <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.05]">
+                    <p className="text-xl font-bold text-white tabular-nums">
+                      {playlistsCount}
+                    </p>
+                    <p className="text-[11px] text-zinc-400">Playlists</p>
+                  </div>
+                  <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.05]">
+                    <p className="text-xl font-bold text-white tabular-nums">
+                      {localCount}
+                    </p>
+                    <p className="text-[11px] text-zinc-400">Música local</p>
+                  </div>
+                  <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.05]">
+                    <p className="text-xl font-bold text-white tabular-nums">
+                      {likesCount}
+                    </p>
+                    <p className="text-[11px] text-zinc-400">Me gusta</p>
+                  </div>
+                  <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.05]">
+                    <p className="text-xl font-bold text-white tabular-nums">
+                      {formatBytes(cacheBytes)}
+                    </p>
+                    <p className="text-[11px] text-zinc-400">
+                      Caché ({cacheFiles})
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2.5">
+                  <button
+                    type="button"
+                    disabled={isClearingCache || cacheFiles === 0}
+                    onClick={() => void clearAudioCache()}
+                    className="inline-flex items-center gap-2 rounded-full bg-white/[0.07] px-4 py-2 text-[12.5px] font-semibold text-zinc-100 transition hover:bg-white/[0.13] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {isClearingCache ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <HardDrive className="h-3.5 w-3.5" />
+                    )}
+                    Limpiar caché de audio
+                  </button>
+                  <button
+                    type="button"
+                    disabled={historyCount === 0}
+                    onClick={clearHistory}
+                    className="inline-flex items-center gap-2 rounded-full bg-white/[0.07] px-4 py-2 text-[12.5px] font-semibold text-zinc-100 transition hover:bg-white/[0.13] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Limpiar historial
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void loadHomeFeed(true)}
+                    className="inline-flex items-center gap-2 rounded-full bg-white/[0.07] px-4 py-2 text-[12.5px] font-semibold text-zinc-100 transition hover:bg-white/[0.13]"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Recargar Inicio
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resetSettings}
+                    className="inline-flex items-center gap-2 rounded-full bg-white/[0.05] px-4 py-2 text-[12.5px] font-medium text-zinc-300 transition hover:bg-red-500/15 hover:text-red-300"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Restablecer ajustes
+                  </button>
+                </div>
+              </SettingCard>
+
+              <SettingCard
+                title="Spotify Web API (respaldo avanzado)"
+                subtitle="Modo automático activo: las playlists completas (+100 canciones) se importan sin API key."
+                right={
+                  <button
+                    type="button"
+                    onClick={() => setShowSpotifyBackup((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-3 py-1.5 text-[11.5px] font-semibold text-zinc-200 transition hover:bg-white/[0.12]"
+                  >
+                    <span>{showSpotifyBackup ? "Ocultar" : "Configurar"}</span>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                        showSpotifyBackup ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+                }
+              >
+                <div className="flex items-center gap-2 text-[12.5px]">
+                  <KeyRound
+                    className={`h-4 w-4 ${
+                      spotifyApiStatus?.configured ? "text-emerald-400" : "text-zinc-500"
+                    }`}
+                  />
+                  {spotifyApiStatus?.configured ? (
+                    <span className="font-semibold text-emerald-300">
+                      Respaldo configurado ({spotifyApiStatus.clientIdPreview})
+                    </span>
+                  ) : (
+                    <span className="text-zinc-400">
+                      No necesario · solo úsalo si quieres credenciales propias de respaldo
+                    </span>
+                  )}
+                </div>
+
+                {showSpotifyBackup && (
+                  <form
+                    onSubmit={(e) => void handleSaveSpotifyApi(e)}
+                    className="mt-4 flex flex-col gap-2.5 border-t border-white/[0.06] pt-4"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input
+                        type="text"
+                        value={spotifyClientId}
+                        onChange={(e) => setSpotifyClientId(e.target.value)}
+                        placeholder="Client ID de Spotify"
+                        className="h-10 rounded-xl bg-[#0d0e13] px-3.5 text-[12.5px] text-white placeholder-zinc-500 ring-1 ring-white/10 outline-none focus:ring-emerald-500/60"
+                      />
+                      <input
+                        type="password"
+                        value={spotifyClientSecret}
+                        onChange={(e) => setSpotifyClientSecret(e.target.value)}
+                        placeholder="Client Secret de Spotify"
+                        className="h-10 rounded-xl bg-[#0d0e13] px-3.5 text-[12.5px] text-white placeholder-zinc-500 ring-1 ring-white/10 outline-none focus:ring-emerald-500/60"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                      <button
+                        type="submit"
+                        disabled={
+                          isSavingSpotifyApi ||
+                          !spotifyClientId.trim() ||
+                          !spotifyClientSecret.trim()
+                        }
+                        className="bg-accent inline-flex items-center gap-2 rounded-full px-4 py-2 text-[12.5px] font-bold text-white transition active:scale-95 disabled:opacity-50"
+                      >
+                        {isSavingSpotifyApi && (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        )}
+                        Guardar y verificar
+                      </button>
+
+                      {spotifyApiStatus?.configured && (
+                        <button
+                          type="button"
+                          disabled={isSavingSpotifyApi}
+                          onClick={() => void saveSpotifyCredentials("", "")}
+                          className="rounded-full bg-white/[0.06] px-4 py-2 text-[12.5px] font-medium text-zinc-300 transition hover:bg-red-500/15 hover:text-red-300"
+                        >
+                          Eliminar credenciales
+                        </button>
+                      )}
+                    </div>
+                  </form>
+                )}
+              </SettingCard>
+
               <SettingCard
                 title="Atajos de teclado"
                 subtitle="Controla la reproducción rápidamente desde cualquier vista."
@@ -482,89 +902,57 @@ export function SettingsView() {
                   ))}
                 </div>
               </SettingCard>
-
-              <SettingCard
-                title="Datos locales y mantenimiento"
-                subtitle="Todo se guarda localmente en tu dispositivo con huella mínima."
-              >
-                <div className="mb-4 grid grid-cols-3 gap-3 text-center">
-                  <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.05]">
-                    <p className="text-xl font-bold text-white">{playlistsCount}</p>
-                    <p className="text-[11px] text-zinc-400">Playlists</p>
-                  </div>
-                  <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.05]">
-                    <p className="text-xl font-bold text-white">{likesCount}</p>
-                    <p className="text-[11px] text-zinc-400">Me gusta</p>
-                  </div>
-                  <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.05]">
-                    <p className="text-xl font-bold text-white">{historyCount}</p>
-                    <p className="text-[11px] text-zinc-400">Historial</p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => void loadHomeFeed(true)}
-                    className="inline-flex items-center gap-2 rounded-full bg-white/[0.07] px-4 py-2 text-[12.5px] font-semibold text-zinc-100 transition hover:bg-white/[0.13]"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    Recargar Inicio
-                  </button>
-                  <button
-                    type="button"
-                    onClick={clearHistory}
-                    className="inline-flex items-center gap-2 rounded-full bg-white/[0.07] px-4 py-2 text-[12.5px] font-semibold text-zinc-100 transition hover:bg-white/[0.13]"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Limpiar historial
-                  </button>
-                  <button
-                    type="button"
-                    onClick={resetSettings}
-                    className="inline-flex items-center gap-2 rounded-full bg-white/[0.05] px-4 py-2 text-[12.5px] font-medium text-zinc-300 transition hover:bg-red-500/15 hover:text-red-300"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    Restablecer ajustes
-                  </button>
-                </div>
-              </SettingCard>
             </>
           )}
 
           {/* ACERCA DE */}
           {settingsTab === "about" && (
-            <SettingCard title="BodoSoundcloud">
-              <div className="flex flex-col gap-3 text-[13px] text-zinc-300">
-                <div className="flex justify-between border-b border-white/[0.06] pb-2">
-                  <span className="text-zinc-400">Versión</span>
-                  <span className="font-semibold text-white">
-                    v{appInfo?.version ?? "0.1.0"}
-                  </span>
+            <SettingCard title="Acerca de BodoMusic">
+              <div className="flex flex-wrap items-center gap-4 border-b border-white/[0.06] pb-5">
+                <img
+                  src={appLogo}
+                  alt="BodoMusic"
+                  className="h-16 w-16 rounded-2xl object-contain shadow-lg"
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2.5">
+                    <p className="text-[18px] font-extrabold tracking-tight text-white">
+                      BodoMusic
+                    </p>
+                    <span className="accent-soft-bg text-accent-soft rounded-full px-2.5 py-0.5 text-[11px] font-bold">
+                      v{appInfo?.version ?? "0.1.0"}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[13px] text-zinc-400">
+                    Reproductor de escritorio para SoundCloud, Spotify, YouTube y música local.
+                  </p>
                 </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap gap-2">
+                {CAPABILITIES.map((cap) => (
+                  <span
+                    key={cap}
+                    className="rounded-full bg-white/[0.05] px-3 py-1 text-[11.5px] font-medium text-zinc-200 ring-1 ring-white/[0.07]"
+                  >
+                    {cap}
+                  </span>
+                ))}
+              </div>
+
+              <div className="mt-5 flex flex-col gap-3 text-[13px] text-zinc-300">
                 <div className="flex justify-between border-b border-white/[0.06] pb-2">
                   <span className="text-zinc-400">Sistema</span>
                   <span className="font-semibold capitalize text-white">
                     {appInfo?.os ?? "Windows"}
                   </span>
                 </div>
-                <div className="flex justify-between border-b border-white/[0.06] pb-2">
-                  <span className="text-zinc-400">Arquitectura</span>
-                  <span className="font-semibold text-white">
-                    Tauri v2 · Rust · React 19 · HLS.js
-                  </span>
-                </div>
                 <div className="flex justify-between">
-                  <span className="text-zinc-400">Soporte móvil</span>
-                  <span className="text-accent-soft font-semibold">
-                    Preparado para Android (Tauri Mobile)
+                  <span className="text-zinc-400">Versión</span>
+                  <span className="font-semibold text-white">
+                    {appInfo?.version ?? "0.1.0"}
                   </span>
                 </div>
-
-                <p className="mt-2 inline-flex items-center gap-1.5 text-[12px] text-zinc-500">
-                  <Heart className="text-accent h-3.5 w-3.5 fill-current" />
-                  Diseñado para consumir mínima RAM y ofrecer máxima fluidez.
-                </p>
               </div>
             </SettingCard>
           )}

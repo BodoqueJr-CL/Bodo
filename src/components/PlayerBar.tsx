@@ -4,6 +4,7 @@ import {
   ListMusic,
   Loader2,
   Maximize2,
+  MicVocal,
   Pause,
   Play,
   Repeat,
@@ -11,14 +12,21 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
-  SlidersHorizontal,
   Volume1,
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useState, type CSSProperties } from "react";
-import { formatDuration } from "../services/soundcloud";
+import { useState } from "react";
+import {
+  formatDuration,
+  formatLocalAudioQuality,
+  formatLocalAudioTooltip,
+  getAudioBadgeClasses,
+  getTrackAudioFormat,
+  resolveMediaSrc,
+} from "../services/soundcloud";
 import { usePlayerStore } from "../stores/usePlayerStore";
+import { SmoothSlider } from "./SmoothSlider";
 
 export function PlayerBar() {
   const [heartKey, setHeartKey] = useState(0);
@@ -33,8 +41,9 @@ export function PlayerBar() {
   const repeatMode = usePlayerStore((state) => state.repeatMode);
   const isShuffled = usePlayerStore((state) => state.isShuffled);
   const isQueueOpen = usePlayerStore((state) => state.isQueueOpen);
+  const queueTab = usePlayerStore((state) => state.queueTab);
+  const toggleLyricsPanel = usePlayerStore((state) => state.toggleLyricsPanel);
   const likedTracks = usePlayerStore((state) => state.likedTracks);
-  const eqEnabled = usePlayerStore((state) => state.settings.eqEnabled);
   const ambientGlow = usePlayerStore((state) => state.settings.ambientGlow);
 
   const togglePlay = usePlayerStore((state) => state.togglePlay);
@@ -45,7 +54,6 @@ export function PlayerBar() {
   const cycleRepeat = usePlayerStore((state) => state.cycleRepeat);
   const toggleShuffle = usePlayerStore((state) => state.toggleShuffle);
   const setQueueOpen = usePlayerStore((state) => state.setQueueOpen);
-  const openSettings = usePlayerStore((state) => state.openSettings);
   const setExpandedPlayerOpen = usePlayerStore(
     (state) => state.setExpandedPlayerOpen,
   );
@@ -55,21 +63,11 @@ export function PlayerBar() {
     ? likedTracks.some((t) => t.id === currentTrack.id)
     : false;
   const RepeatIcon = repeatMode === "one" ? Repeat1 : Repeat;
-  const VolumeIcon = volume === 0 ? VolumeX : volume < 0.5 ? Volume1 : Volume2;
-
-  const progressStyle = {
-    "--fill-pct": `${Math.round(progress * 1000) / 10}%`,
-    "--sc-fill-color": "var(--sc-accent)",
-  } as CSSProperties;
-
-  const volumeStyle = {
-    "--fill-pct": `${Math.round(volume * 100)}%`,
-    "--sc-fill-color": "#ffffff",
-  } as CSSProperties;
+  const VolumeIcon = volume === 0 ? VolumeX : volume < 0.45 ? Volume1 : Volume2;
+  const currentArt = resolveMediaSrc(currentTrack?.artworkUrl);
 
   return (
     <footer className="app-chrome relative flex h-[84px] shrink-0 items-center justify-between gap-4 border-t border-white/[0.06] bg-[#0f1015]/95 px-4 backdrop-blur-md">
-      {/* Brillo ambiental superior sutil */}
       {ambientGlow && currentTrack && (
         <div
           className="pointer-events-none absolute top-0 right-1/4 left-1/4 h-[1px] opacity-60 transition-opacity duration-500"
@@ -80,7 +78,7 @@ export function PlayerBar() {
         />
       )}
 
-      {/* Pista actual + corazón pegado a la info (no empujado al centro) */}
+      {/* Pista actual */}
       <div className="flex w-[28%] min-w-0 items-center gap-3">
         <button
           type="button"
@@ -88,10 +86,10 @@ export function PlayerBar() {
           disabled={!currentTrack}
           className="group relative flex h-[52px] w-[52px] shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#1a1c24] text-zinc-600 ring-1 ring-white/[0.08] transition-all hover:ring-[var(--sc-accent)]/60 disabled:hover:ring-white/[0.08]"
         >
-          {currentTrack?.artworkUrl ? (
+          {currentArt ? (
             <img
-              src={currentTrack.artworkUrl}
-              alt={currentTrack.title}
+              src={currentArt}
+              alt={currentTrack?.title ?? ""}
               className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
             />
           ) : (
@@ -103,11 +101,24 @@ export function PlayerBar() {
           <p className="truncate text-[13.5px] font-semibold text-white">
             {currentTrack ? currentTrack.title : "Nada reproduciéndose"}
           </p>
-          <p className="truncate text-[12px] text-zinc-400">
-            {currentTrack
-              ? currentTrack.artist
-              : "Elige una canción o importa una playlist"}
-          </p>
+          <div className="flex items-center gap-1.5">
+            <p className="truncate text-[12px] text-zinc-400">
+              {currentTrack
+                ? currentTrack.artist
+                : "Elige una canción o agrega música local"}
+            </p>
+            {currentTrack?.isLocal && (
+              <span
+                title={formatLocalAudioTooltip(currentTrack)}
+                className={`hidden xl:inline-flex shrink-0 items-center rounded px-1.5 py-[1px] text-[9.5px] font-semibold tracking-wide uppercase ${getAudioBadgeClasses(currentTrack)}`}
+              >
+                {getTrackAudioFormat(currentTrack) ?? "LOCAL"}
+                {formatLocalAudioQuality(currentTrack)
+                  ? ` · ${formatLocalAudioQuality(currentTrack)}`
+                  : ""}
+              </span>
+            )}
+          </div>
         </div>
 
         {currentTrack && (
@@ -123,16 +134,13 @@ export function PlayerBar() {
               isLiked ? "text-accent animate-heart-pop" : "text-zinc-400 hover:text-white"
             }`}
           >
-            <Heart
-              className="h-4 w-4"
-              fill={isLiked ? "currentColor" : "none"}
-            />
+            <Heart className="h-4 w-4" fill={isLiked ? "currentColor" : "none"} />
           </button>
         )}
       </div>
 
-      {/* Controles y barra de progreso */}
-      <div className="flex w-[44%] max-w-[600px] flex-col items-center gap-1.5">
+      {/* Controles y barra de progreso suave */}
+      <div className="flex w-[44%] max-w-[600px] flex-col items-center gap-1">
         <div className="flex items-center gap-5">
           <button
             type="button"
@@ -193,67 +201,70 @@ export function PlayerBar() {
           </button>
         </div>
 
-        <div className="group flex w-full items-center gap-2.5 text-[11px] tabular-nums text-zinc-400">
+        <div className="flex w-full items-center gap-2.5 text-[11px] tabular-nums text-zinc-400">
           <span className="w-9 text-right">{formatDuration(elapsedMs)}</span>
-          <input
-            type="range"
+          <SmoothSlider
+            value={progress}
             min={0}
             max={1}
             step={0.001}
-            value={progress}
             disabled={!currentTrack}
-            onChange={(e) => seekTo(Number(e.target.value))}
-            aria-label="Progreso de reproducción"
-            className="sc-slider sc-slider-grow flex-1"
-            style={progressStyle}
+            ariaLabel="Progreso de reproducción"
+            formatTooltip={(val) => formatDuration(val * durationMs)}
+            onChange={seekTo}
+            className="flex-1"
           />
           <span className="w-9">{formatDuration(durationMs)}</span>
         </div>
       </div>
 
-      {/* Volumen y herramientas */}
-      <div className="flex w-[28%] items-center justify-end gap-2.5">
-        <button
-          type="button"
-          onClick={() => openSettings("audio")}
-          title={eqEnabled ? "Ecualizador activo (Ajustes de sonido)" : "Ajustes de sonido y EQ"}
-          className={`hidden xl:inline-flex rounded-md p-1.5 transition ${
-            eqEnabled
-              ? "accent-soft-bg text-accent-soft"
-              : "text-zinc-400 hover:bg-white/[0.06] hover:text-white"
-          }`}
-        >
-          <SlidersHorizontal className="h-[16px] w-[16px]" />
-        </button>
-
+      {/* Volumen perceptual suave y herramientas */}
+      <div className="flex w-[28%] items-center justify-end gap-3">
         <div className="hidden sm:flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setVolume(volume === 0 ? 0.78 : 0)}
+            onClick={() => setVolume(volume === 0 ? 0.65 : 0)}
             aria-label={volume === 0 ? "Activar sonido" : "Silenciar"}
             className="text-zinc-300 transition hover:text-white"
           >
             <VolumeIcon className="h-[18px] w-[18px]" />
           </button>
-          <input
-            type="range"
+          <SmoothSlider
+            value={volume}
             min={0}
             max={1}
             step={0.01}
-            value={volume}
-            onChange={(e) => setVolume(Number(e.target.value))}
-            aria-label="Volumen"
-            className="sc-slider sc-slider-volume w-24"
-            style={volumeStyle}
+            fillColor="#ffffff"
+            hideThumbUntilHover
+            allowWheel
+            ariaLabel="Volumen"
+            formatTooltip={(val) => `${Math.round(val * 100)}%`}
+            onChange={setVolume}
+            className="w-24"
           />
         </div>
+
+        <button
+          type="button"
+          onClick={toggleLyricsPanel}
+          disabled={!currentTrack}
+          title="Letras"
+          aria-label="Letras"
+          className={`hidden lg:inline-flex rounded-md p-1.5 transition disabled:opacity-40 ${
+            isQueueOpen && queueTab === "lyrics"
+              ? "text-accent"
+              : "text-zinc-400 hover:bg-white/[0.06] hover:text-white"
+          }`}
+        >
+          <MicVocal className="h-[18px] w-[18px]" />
+        </button>
 
         <button
           type="button"
           onClick={() => setQueueOpen(!isQueueOpen)}
           title={isQueueOpen ? "Ocultar cola" : "Mostrar cola"}
           className={`hidden lg:inline-flex rounded-md p-1.5 transition ${
-            isQueueOpen
+            isQueueOpen && queueTab !== "lyrics"
               ? "text-accent"
               : "text-zinc-400 hover:bg-white/[0.06] hover:text-white"
           }`}

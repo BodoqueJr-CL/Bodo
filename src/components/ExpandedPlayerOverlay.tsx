@@ -3,6 +3,7 @@ import {
   Disc3,
   Heart,
   Loader2,
+  MicVocal,
   Pause,
   Play,
   Repeat,
@@ -11,12 +12,22 @@ import {
   SkipBack,
   SkipForward,
 } from "lucide-react";
-import { useState, type CSSProperties } from "react";
-import { formatDuration } from "../services/soundcloud";
+import { useState } from "react";
+import {
+  formatDuration,
+  formatLocalAudioQuality,
+  formatLocalAudioTooltip,
+  getAudioBadgeClasses,
+  getTrackAudioFormat,
+  resolveMediaSrc,
+} from "../services/soundcloud";
 import { usePlayerStore } from "../stores/usePlayerStore";
+import { SmoothSlider } from "./SmoothSlider";
+import { LyricsView } from "./LyricsView";
 
 export function ExpandedPlayerOverlay() {
   const [heartKey, setHeartKey] = useState(0);
+  const [showLyrics, setShowLyrics] = useState(false);
 
   const isOpen = usePlayerStore((state) => state.isExpandedPlayerOpen);
   const currentTrack = usePlayerStore((state) => state.currentTrack);
@@ -44,17 +55,14 @@ export function ExpandedPlayerOverlay() {
 
   const isLiked = likedTracks.some((t) => t.id === currentTrack.id);
   const RepeatIcon = repeatMode === "one" ? Repeat1 : Repeat;
-  const progressStyle = {
-    "--fill-pct": `${Math.round(progress * 1000) / 10}%`,
-    "--sc-fill-color": "var(--sc-accent)",
-  } as CSSProperties;
+  const art = resolveMediaSrc(currentTrack.artworkUrl);
 
   return (
     <div className="animate-overlay-up fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#0b0c10]">
-      {currentTrack.artworkUrl && (
+      {art && (
         <div
           className="pointer-events-none absolute inset-0 scale-110 bg-cover bg-center opacity-25 blur-3xl transition-opacity duration-700"
-          style={{ backgroundImage: `url(${currentTrack.artworkUrl})` }}
+          style={{ backgroundImage: `url("${art}")` }}
         />
       )}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/40 via-black/60 to-[#0b0c10]" />
@@ -71,18 +79,34 @@ export function ExpandedPlayerOverlay() {
         <span className="text-[11px] font-bold tracking-[0.2em] text-zinc-400 uppercase">
           Reproduciendo ahora
         </span>
-        <div className="w-24" />
+        <button
+          type="button"
+          onClick={() => setShowLyrics((v) => !v)}
+          className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition ${
+            showLyrics
+              ? "bg-white text-zinc-900"
+              : "bg-white/[0.08] text-white hover:bg-white/[0.15]"
+          }`}
+        >
+          <MicVocal className="h-4 w-4" />
+          Letras
+        </button>
       </div>
 
-      <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-6 pb-10">
+      <div className="relative z-10 flex min-h-0 flex-1 items-center justify-center gap-14 px-6 pb-8">
+      <div
+        className={`flex flex-col items-center justify-center ${
+          showLyrics ? "hidden w-[400px] shrink-0 lg:flex" : "w-full"
+        }`}
+      >
         <div
           className={`aspect-square w-full max-w-[340px] overflow-hidden rounded-2xl bg-zinc-900 shadow-2xl ring-1 ring-white/10 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             isPlaying ? "scale-100" : "scale-[0.95]"
           }`}
         >
-          {currentTrack.artworkUrl ? (
+          {art ? (
             <img
-              src={currentTrack.artworkUrl}
+              src={art}
               alt={currentTrack.title}
               className="h-full w-full object-cover"
             />
@@ -98,9 +122,22 @@ export function ExpandedPlayerOverlay() {
             <h1 className="truncate text-2xl font-extrabold text-white">
               {currentTrack.title}
             </h1>
-            <p className="mt-1 truncate text-[14px] text-zinc-300">
-              {currentTrack.artist}
-            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <p className="truncate text-[14px] text-zinc-300">
+                {currentTrack.artist}
+              </p>
+              {currentTrack.isLocal && (
+                <span
+                  title={formatLocalAudioTooltip(currentTrack)}
+                  className={`inline-flex shrink-0 items-center rounded-md px-2 py-0.5 text-[10.5px] font-semibold tracking-wide uppercase ${getAudioBadgeClasses(currentTrack)}`}
+                >
+                  {getTrackAudioFormat(currentTrack) ?? "LOCAL"}
+                  {formatLocalAudioQuality(currentTrack)
+                    ? ` · ${formatLocalAudioQuality(currentTrack)}`
+                    : ""}
+                </span>
+              )}
+            </div>
           </div>
           <button
             key={heartKey}
@@ -117,18 +154,17 @@ export function ExpandedPlayerOverlay() {
           </button>
         </div>
 
-        <div className="group mt-6 w-full max-w-lg">
-          <input
-            type="range"
+        <div className="mt-6 w-full max-w-lg">
+          <SmoothSlider
+            value={progress}
             min={0}
             max={1}
             step={0.001}
-            value={progress}
-            onChange={(e) => seekTo(Number(e.target.value))}
-            className="sc-slider sc-slider-grow w-full"
-            style={progressStyle}
+            ariaLabel="Progreso de reproducción"
+            formatTooltip={(val) => formatDuration(val * durationMs)}
+            onChange={seekTo}
           />
-          <div className="mt-2 flex justify-between text-[12px] tabular-nums text-zinc-400">
+          <div className="mt-1.5 flex justify-between text-[12px] tabular-nums text-zinc-400">
             <span>{formatDuration(elapsedMs)}</span>
             <span>{formatDuration(durationMs)}</span>
           </div>
@@ -181,6 +217,13 @@ export function ExpandedPlayerOverlay() {
             <RepeatIcon className="h-5 w-5" />
           </button>
         </div>
+      </div>
+
+      {showLyrics && (
+        <div className="h-full min-h-0 w-full max-w-[640px] flex-1 lg:flex-none">
+          <LyricsView variant="full" />
+        </div>
+      )}
       </div>
     </div>
   );

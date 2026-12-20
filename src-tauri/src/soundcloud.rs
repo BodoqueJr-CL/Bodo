@@ -31,6 +31,10 @@ impl SoundCloudState {
         }
     }
 
+    pub fn http_client(&self) -> &Client {
+        &self.client
+    }
+
     pub async fn get_client_id(&self, force_refresh: bool) -> Result<String, String> {
         if !force_refresh {
             let guard = self.client_id.read().await;
@@ -195,7 +199,7 @@ impl SoundCloudState {
         Ok(HomeFeed { sections })
     }
 
-    async fn search_tracks(&self, query: &str, limit: u32) -> Result<Vec<TrackPayload>, String> {
+    pub async fn search_tracks(&self, query: &str, limit: u32) -> Result<Vec<TrackPayload>, String> {
         let json = self
             .get_json_with_auth(
                 &format!("{API_BASE}/search/tracks"),
@@ -406,6 +410,9 @@ impl SoundCloudState {
             permalink_url,
             track_count,
             tracks,
+            source_platform: Some("soundcloud".to_string()),
+            total_source_tracks: Some(track_count),
+            truncated_at_limit: None,
         })
     }
 
@@ -515,6 +522,22 @@ pub struct TrackPayload {
     pub permalink_url: Option<String>,
     pub track_authorization: Option<String>,
     pub transcodings: Vec<TranscodingInfo>,
+    #[serde(default)]
+    pub is_local: bool,
+    #[serde(default)]
+    pub local_path: Option<String>,
+    #[serde(default)]
+    pub source_platform: Option<String>,
+    #[serde(default)]
+    pub youtube_video_id: Option<String>,
+    #[serde(default)]
+    pub audio_format: Option<String>,
+    #[serde(default)]
+    pub bitrate_kbps: Option<u32>,
+    #[serde(default)]
+    pub sample_rate_hz: Option<u32>,
+    #[serde(default)]
+    pub bit_depth: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -529,6 +552,12 @@ pub struct PlaylistPayload {
     pub permalink_url: String,
     pub track_count: u64,
     pub tracks: Vec<TrackPayload>,
+    #[serde(default)]
+    pub source_platform: Option<String>,
+    #[serde(default)]
+    pub total_source_tracks: Option<u64>,
+    #[serde(default)]
+    pub truncated_at_limit: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -788,6 +817,14 @@ fn parse_track(value: &Value) -> Option<TrackPayload> {
         permalink_url,
         track_authorization,
         transcodings,
+        is_local: false,
+        local_path: None,
+        source_platform: Some("soundcloud".to_string()),
+        youtube_video_id: None,
+        audio_format: None,
+        bitrate_kbps: None,
+        sample_rate_hz: None,
+        bit_depth: None,
     })
 }
 

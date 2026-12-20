@@ -1,0 +1,324 @@
+use std::sync::Arc;
+#[cfg(windows)]
+use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(windows)]
+use std::sync::{Mutex, RwLock, mpsc};
+
+use tauri::App;
+#[cfg(windows)]
+use tauri::Manager;
+
+#[cfg(windows)]
+const APP_DISPLAY_NAME: &str = "BodoMusic";
+#[cfg(windows)]
+const APP_USER_MODEL_ID: &str = "com.bodomusic.app";
+#[cfg(windows)]
+const APP_ICON_ICO: &[u8] = include_bytes!("../icons/icon.ico");
+
+#[cfg(windows)]
+pub struct WindowsNativeState {
+    webview_browser_pid: AtomicU32,
+    icon_path: RwLock<Option<String>>,
+    wake_tx: Mutex<Option<mpsc::SyncSender<()>>>,
+}
+
+#[cfg(not(windows))]
+pub struct WindowsNativeState;
+
+impl WindowsNativeState {
+    pub fn new() -> Self {
+        #[cfg(windows)]
+        {
+            Self {
+                webview_browser_pid: AtomicU32::new(0),
+                icon_path: RwLock::new(None),
+                wake_tx: Mutex::new(None),
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            Self
+        }
+    }
+
+    pub fn sync_now(&self) {
+        #[cfg(windows)]
+        {
+            if let Ok(guard) = self.wake_tx.lock() {
+                if let Some(tx) = guard.as_ref() {
+                    let _ = tx.try_send(());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn init_windows_native(_app: &App) {}
+
+#[cfg(windows)]
+pub fn init_windows_native(app: &App) {
+    use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+    use windows::core::HSTRING;
+
+    unsafe {
+        let _ = SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(APP_USER_MODEL_ID));
+    }
+
+    let state = app.state::<Arc<WindowsNativeState>>().inner().clone();
+
+    if let Ok(icon_path) = extract_app_icon(app) {
+        if let Ok(mut guard) = state.icon_path.write() {
+            *guard = Some(icon_path);
+        }
+    }
+
+    if let Some(window) = app.get_webview_window("main") {
+        let state_for_wv = state.clone();
+        let _ = window.with_webview(move |webview| unsafe {
+            harden_webview2(webview.controller(), &state_for_wv);
+        });
+    }
+
+    start_audio_session_monitor(state);
+}
+
+#[cfg(windows)]
+fn extract_app_icon(app: &App) -> Result<String, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("No se pudo acceder a app_data_dir: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear app_data_dir: {e}"))?;
+
+    let ico_path = dir.join("bodomusic.ico");
+    let needs_write = match std::fs::metadata(&ico_path) {
+        Ok(meta) => meta.len() != APP_ICON_ICO.len() as u64,
+        Err(_) => true,
+    };
+
+    if needs_write {
+        std::fs::write(&ico_path, APP_ICON_ICO)
+            .map_err(|e| format!("No se pudo escribir bodomusic.ico: {e}"))?;
+    }
+
+    Ok(crate::local_music::strip_windows_verbatim_prefix(
+        &ico_path.to_string_lossy(),
+    ))
+}
+
+#[cfg(windows)]
+unsafe fn harden_webview2(
+    controller: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller,
+    state: &WindowsNativeState,
+) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Settings3, ICoreWebView2Settings5, ICoreWebView2Settings6,
+    };
+    use windows::core::Interface;
+
+    let Ok(core) = (unsafe { controller.CoreWebView2() }) else {
+        return;
+    };
+
+    let mut browser_pid: u32 = 0;
+    if unsafe { core.BrowserProcessId(&mut browser_pid) }.is_ok() && browser_pid != 0 {
+        state
+            .webview_browser_pid
+            .store(browser_pid, Ordering::Relaxed);
+    }
+
+    let Ok(settings) = (unsafe { core.Settings() }) else {
+        return;
+    };
+
+    unsafe {
+        let _ = settings.SetAreDefaultContextMenusEnabled(false);
+        let _ = settings.SetAreDevToolsEnabled(false);
+        let _ = settings.SetIsStatusBarEnabled(false);
+        let _ = settings.SetIsZoomControlEnabled(false);
+        let _ = settings.SetIsBuiltInErrorPageEnabled(false);
+
+        if let Ok(s3) = settings.cast::<ICoreWebView2Settings3>() {
+            let _ = s3.SetAreBrowserAcceleratorKeysEnabled(false);
+        }
+        if let Ok(s5) = settings.cast::<ICoreWebView2Settings5>() {
+            let _ = s5.SetIsPinchZoomEnabled(false);
+        }
+        if let Ok(s6) = settings.cast::<ICoreWebView2Settings6>() {
+            let _ = s6.SetIsSwipeNavigationEnabled(false);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn start_audio_session_monitor(state: Arc<WindowsNativeState>) {
+    let (tx, rx) = mpsc::sync_channel::<()>(2);
+    if let Ok(mut guard) = state.wake_tx.lock() {
+        *guard = Some(tx);
+    }
+
+    let _ = std::thread::Builder::new()
+        .name("bodo-audio-branding".to_string())
+        .spawn(move || unsafe {
+            use std::time::Duration;
+            use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            loop {
+                apply_audio_session_branding(&state);
+                let _ = rx.recv_timeout(Duration::from_secs(2));
+            }
+        });
+}
+
+#[cfg(windows)]
+unsafe fn collect_app_pid_tree(webview_browser_pid: u32) -> std::collections::HashSet<u32> {
+    use std::collections::{HashMap, HashSet, VecDeque};
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let mut owned = HashSet::new();
+    let self_pid = std::process::id();
+    owned.insert(self_pid);
+    if webview_browser_pid != 0 {
+        owned.insert(webview_browser_pid);
+    }
+
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return owned;
+    };
+
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+
+    if unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok() {
+        loop {
+            children
+                .entry(entry.th32ParentProcessID)
+                .or_default()
+                .push(entry.th32ProcessID);
+            if unsafe { Process32NextW(snapshot, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+
+    let _ = unsafe { CloseHandle(snapshot) };
+
+    let mut queue: VecDeque<u32> = owned.iter().copied().collect();
+    while let Some(pid) = queue.pop_front() {
+        if let Some(kids) = children.get(&pid) {
+            for &kid in kids {
+                if owned.insert(kid) {
+                    queue.push_back(kid);
+                }
+            }
+        }
+    }
+
+    owned
+}
+
+#[cfg(windows)]
+unsafe fn pwstr_to_string_and_free(ptr: windows::core::PWSTR) -> String {
+    if ptr.is_null() {
+        return String::new();
+    }
+    let s = unsafe { ptr.to_string() }.unwrap_or_default();
+    unsafe {
+        windows::Win32::System::Com::CoTaskMemFree(Some(ptr.0.cast()));
+    }
+    s
+}
+
+#[cfg(windows)]
+unsafe fn apply_audio_session_branding(state: &WindowsNativeState) {
+    use windows::Win32::Media::Audio::{
+        DEVICE_STATE_ACTIVE, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+        MMDeviceEnumerator, eRender,
+    };
+    use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+    use windows::core::{HSTRING, Interface};
+
+    let icon_path = state
+        .icon_path
+        .read()
+        .ok()
+        .and_then(|g| g.clone())
+        .unwrap_or_default();
+    let webview_pid = state.webview_browser_pid.load(Ordering::Relaxed);
+    let owned_pids = unsafe { collect_app_pid_tree(webview_pid) };
+
+    let Ok(enumerator): windows::core::Result<IMMDeviceEnumerator> =
+        (unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) })
+    else {
+        return;
+    };
+
+    let Ok(devices) = (unsafe { enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) })
+    else {
+        return;
+    };
+
+    let device_count = unsafe { devices.GetCount() }.unwrap_or(0);
+    let target_name = HSTRING::from(APP_DISPLAY_NAME);
+    let target_icon = if icon_path.is_empty() {
+        None
+    } else {
+        Some(HSTRING::from(icon_path.as_str()))
+    };
+
+    for dev_idx in 0..device_count {
+        let Ok(device) = (unsafe { devices.Item(dev_idx) }) else {
+            continue;
+        };
+        let Ok(session_manager): windows::core::Result<IAudioSessionManager2> =
+            (unsafe { device.Activate(CLSCTX_ALL, None) })
+        else {
+            continue;
+        };
+        let Ok(sessions) = (unsafe { session_manager.GetSessionEnumerator() }) else {
+            continue;
+        };
+        let session_count = unsafe { sessions.GetCount() }.unwrap_or(0);
+
+        for ses_idx in 0..session_count {
+            let Ok(control) = (unsafe { sessions.GetSession(ses_idx) }) else {
+                continue;
+            };
+            let Ok(control2) = control.cast::<IAudioSessionControl2>() else {
+                continue;
+            };
+            let Ok(pid) = (unsafe { control2.GetProcessId() }) else {
+                continue;
+            };
+
+            if !owned_pids.contains(&pid) {
+                continue;
+            }
+
+            let current_name = unsafe { control.GetDisplayName() }
+                .map(|p| unsafe { pwstr_to_string_and_free(p) })
+                .unwrap_or_default();
+            if current_name != APP_DISPLAY_NAME {
+                let _ = unsafe { control.SetDisplayName(&target_name, std::ptr::null()) };
+            }
+
+            if let Some(ref icon_hstr) = target_icon {
+                let current_icon = unsafe { control.GetIconPath() }
+                    .map(|p| unsafe { pwstr_to_string_and_free(p) })
+                    .unwrap_or_default();
+                if current_icon != icon_path {
+                    let _ = unsafe { control.SetIconPath(icon_hstr, std::ptr::null()) };
+                }
+            }
+        }
+    }
+}

@@ -1,8 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "BodoSoundcloud",
+  "productName": "BodoMusic",
+  "mainBinaryName": "BodoMusic",
   "version": "0.1.0",
-  "identifier": "com.bodosoundcloud.app",
+  "identifier": "com.bodomusic.app",
   "build": {
     "beforeDevCommand": "bun run dev",
     "devUrl": "http://localhost:1420",
@@ -12,16 +13,21 @@
   "app": {
     "windows": [
       {
-        "title": "BodoSoundcloud",
+        "title": "BodoMusic",
         "width": 1320,
         "height": 820,
         "minWidth": 900,
         "minHeight": 600,
-        "backgroundColor": "#09090b"
+        "backgroundColor": "#09090b",
+        "zoomHotkeysEnabled": false
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["**"]
+      }
     }
   },
   "bundle": {

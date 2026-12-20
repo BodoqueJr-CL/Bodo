@@ -1,6 +1,6 @@
-import { Link2, Search, Settings, X } from "lucide-react";
+import { Link2, Loader2, Search, Settings, X } from "lucide-react";
 import { useEffect, useRef } from "react";
-import { isSoundCloudUrl } from "../services/soundcloud";
+import { isImportableUrl } from "../services/soundcloud";
 import { usePlayerStore } from "../stores/usePlayerStore";
 
 export function TopBar() {
@@ -9,12 +9,14 @@ export function TopBar() {
 
   const searchQuery = usePlayerStore((state) => state.searchQuery);
   const activeView = usePlayerStore((state) => state.activeView);
+  const isImporting = usePlayerStore((state) => state.isImporting);
+  const isCreateModalOpen = usePlayerStore((state) => state.isCreateModalOpen);
+  const importProgress = usePlayerStore((state) => state.importProgress);
   const setSearchQuery = usePlayerStore((state) => state.setSearchQuery);
   const runSearch = usePlayerStore((state) => state.runSearch);
-  const setImportModalOpen = usePlayerStore((state) => state.setImportModalOpen);
   const openSettings = usePlayerStore((state) => state.openSettings);
 
-  const looksLikeUrl = isSoundCloudUrl(searchQuery);
+  const looksLikeUrl = isImportableUrl(searchQuery);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -37,7 +39,7 @@ export function TopBar() {
     setSearchQuery(value);
     if (debounceRef.current) clearTimeout(debounceRef.current);
 
-    if (!value.trim() || isSoundCloudUrl(value)) {
+    if (!value.trim() || isImportableUrl(value)) {
       return;
     }
 
@@ -55,27 +57,33 @@ export function TopBar() {
 
   return (
     <header className="app-chrome flex h-16 shrink-0 items-center justify-between gap-4 border-b border-white/[0.04] bg-[#0c0d10]/90 px-5 backdrop-blur-md">
-      {/* Barra de búsqueda */}
+      {/* Barra de búsqueda global */}
       <form
         onSubmit={handleSubmit}
-        className="relative flex w-full max-w-[460px] items-center transition-all focus-within:max-w-[500px]"
+        className="relative flex w-full max-w-[460px] items-center transition-all focus-within:max-w-[520px]"
       >
         <Search className="pointer-events-none absolute left-4 h-4 w-4 text-zinc-400" />
         <input
           ref={inputRef}
+          data-global-search="true"
           type="text"
           value={searchQuery}
           onChange={(e) => handleChange(e.target.value)}
-          placeholder="Buscar en SoundCloud o pegar link de playlist..."
-          className="h-10 w-full rounded-full bg-[#1a1c22] pr-24 pl-11 text-[13.5px] text-zinc-100 placeholder-zinc-500 ring-1 ring-white/[0.05] outline-none transition-all duration-200 focus:bg-[#21242c] focus:ring-[var(--sc-accent)]/60"
+          placeholder="Buscar o pegar link de Spotify, SoundCloud o YouTube..."
+          className="h-10 w-full rounded-full bg-[#1a1c22] pr-24 pl-11 text-[13px] text-zinc-100 placeholder-zinc-500 ring-1 ring-white/[0.06] outline-none transition-all duration-200 focus:bg-[#21242c] focus:ring-[var(--sc-accent)]/60"
         />
 
         {looksLikeUrl ? (
           <button
             type="submit"
-            className="bg-accent absolute right-1.5 inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold text-white transition active:scale-95"
+            disabled={isImporting}
+            className="bg-accent absolute right-1.5 inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold text-white transition active:scale-95 disabled:opacity-60"
           >
-            <Link2 className="h-3 w-3" />
+            {isImporting ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <Link2 className="h-3 w-3" />
+            )}
             Importar
           </button>
         ) : searchQuery ? (
@@ -90,25 +98,30 @@ export function TopBar() {
           >
             <X className="h-3.5 w-3.5" />
           </button>
-        ) : null}
+        ) : (
+          <kbd className="pointer-events-none absolute right-3 hidden sm:inline-flex items-center rounded-md bg-white/[0.05] px-1.5 py-0.5 text-[10.5px] font-semibold text-zinc-500 ring-1 ring-white/[0.07]">
+            Ctrl K
+          </kbd>
+        )}
       </form>
 
       {/* Acciones derechas */}
       <div className="flex shrink-0 items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setImportModalOpen(true)}
-          className="accent-soft-bg accent-border text-accent-soft hidden sm:inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12px] font-semibold transition-all hover:text-white active:scale-[0.97]"
-        >
-          <Link2 className="h-3.5 w-3.5" />
-          Importar playlist
-        </button>
+        {isImporting && !isCreateModalOpen && importProgress && (
+          <span className="hidden md:inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-3 py-1 text-[11.5px] font-medium text-zinc-200">
+            <Loader2 className="text-accent h-3 w-3 animate-spin" />
+            {importProgress.total > 0
+              ? `${importProgress.current}/${importProgress.total}`
+              : "Leyendo..."}
+          </span>
+        )}
 
         <button
           type="button"
           onClick={() => openSettings("audio")}
           title="Ajustes (Ctrl+,)"
-          className={`flex h-9 w-9 items-center justify-center rounded-full transition-all duration-200 hover:rotate-45 ${
+          aria-label="Ajustes"
+          className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors duration-150 ${
             activeView === "settings"
               ? "accent-soft-bg text-accent-soft"
               : "text-zinc-400 hover:bg-white/[0.07] hover:text-white"

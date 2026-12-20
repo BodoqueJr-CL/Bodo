@@ -1,12 +1,19 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import type {
   AppInfo,
+  AudioCacheInfo,
   AudioQuality,
   HomeFeed,
+  LyricsResult,
   ResolvedResource,
   SearchResults,
+  SpotifyCredentialsStatus,
   StreamResult,
+  Track,
   TranscodingInfo,
+  YouTubeAudioResult,
+  YtDlpStatus,
 } from "../types/music";
 
 export async function getAppInfo(): Promise<AppInfo> {
@@ -44,10 +51,177 @@ export async function resolveTrackStream(
   });
 }
 
-export function isSoundCloudUrl(value: string): boolean {
+export async function resolveYouTubeMatch(
+  title: string,
+  artist: string,
+  durationMs: number,
+): Promise<string[]> {
+  return invoke<string[]>("resolve_youtube_match", {
+    title,
+    artist,
+    durationMs: Math.max(0, Math.round(durationMs)),
+  });
+}
+
+export async function resolveYouTubeAudioStream(
+  title: string,
+  artist: string,
+  durationMs: number,
+  videoId?: string | null,
+  preferredQuality?: AudioQuality,
+  forceRefresh = false,
+): Promise<YouTubeAudioResult> {
+  return invoke<YouTubeAudioResult>("resolve_youtube_audio_stream", {
+    title,
+    artist,
+    durationMs: Math.max(0, Math.round(durationMs)),
+    videoId: videoId ?? null,
+    preferredQuality: preferredQuality ?? "high",
+    forceRefresh,
+  });
+}
+
+export async function getYtDlpStatus(): Promise<YtDlpStatus> {
+  return invoke<YtDlpStatus>("get_ytdlp_status");
+}
+
+export async function installOrUpdateYtDlp(): Promise<YtDlpStatus> {
+  return invoke<YtDlpStatus>("install_or_update_ytdlp");
+}
+
+export function syncWindowsAudioSession(): void {
+  void invoke("sync_windows_audio_session").catch(() => {});
+}
+
+export async function getAudioCacheInfo(): Promise<AudioCacheInfo> {
+  return invoke<AudioCacheInfo>("get_audio_cache_info");
+}
+
+export async function clearAudioCache(): Promise<AudioCacheInfo> {
+  return invoke<AudioCacheInfo>("clear_audio_cache");
+}
+
+export async function getSpotifyCredentialsStatus(): Promise<SpotifyCredentialsStatus> {
+  return invoke<SpotifyCredentialsStatus>("get_spotify_credentials_status");
+}
+
+export async function setSpotifyCredentials(
+  clientId: string,
+  clientSecret: string,
+): Promise<SpotifyCredentialsStatus> {
+  return invoke<SpotifyCredentialsStatus>("set_spotify_credentials", {
+    clientId,
+    clientSecret,
+  });
+}
+
+export async function importLocalAudio(paths: string[]): Promise<Track[]> {
+  return invoke<Track[]>("import_local_audio", { paths });
+}
+
+export async function getTrackLyrics(track: Track): Promise<LyricsResult | null> {
+  return invoke<LyricsResult | null>("get_track_lyrics", {
+    title: track.title,
+    artist: track.artist,
+    durationMs: Math.max(0, Math.round(track.durationMs)),
+    localPath: track.isLocal ? (track.localPath ?? null) : null,
+    customLrcPath: track.customLrcPath ?? null,
+  });
+}
+
+export async function pickLrcFile(): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    directory: false,
+    title: "Seleccionar archivo de letra (.lrc)",
+    filters: [{ name: "Letras (.lrc)", extensions: ["lrc", "txt"] }],
+  });
+  if (!selected) return null;
+  return Array.isArray(selected) ? (selected[0] ?? null) : selected;
+}
+
+const LOCAL_AUDIO_EXTENSIONS = [
+  "mp3",
+  "wav",
+  "flac",
+  "ogg",
+  "m4a",
+  "aac",
+  "opus",
+  "webm",
+];
+
+export async function pickLocalAudioFiles(): Promise<string[]> {
+  const selected = await open({
+    multiple: true,
+    directory: false,
+    title: "Seleccionar archivos de audio",
+    filters: [{ name: "Archivos de audio", extensions: LOCAL_AUDIO_EXTENSIONS }],
+  });
+  if (!selected) return [];
+  return Array.isArray(selected) ? selected : [selected];
+}
+
+export async function pickLocalAudioFolder(): Promise<string[]> {
+  const selected = await open({
+    multiple: false,
+    directory: true,
+    title: "Seleccionar carpeta de música",
+  });
+  if (!selected) return [];
+  return Array.isArray(selected) ? selected : [selected];
+}
+
+export async function pickLocalImageFile(): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    directory: false,
+    title: "Elegir portada de playlist",
+    filters: [{ name: "Imágenes", extensions: ["png", "jpg", "jpeg", "webp"] }],
+  });
+  if (!selected) return null;
+  return Array.isArray(selected) ? (selected[0] ?? null) : selected;
+}
+
+export function resolveMediaSrc(src?: string | null): string | undefined {
+  if (!src) return undefined;
+  if (/^(https?:|data:|blob:|asset:)/i.test(src)) {
+    return src;
+  }
+  return convertFileSrc(src);
+}
+
+export type DetectedUrlPlatform = "soundcloud" | "spotify" | "youtube";
+
+export function detectUrlPlatform(value: string): DetectedUrlPlatform | null {
   const trimmed = value.trim();
-  if (!trimmed) return false;
-  return /^(https?:\/\/)?(www\.|m\.|on\.)?soundcloud\.com\/.+/i.test(trimmed);
+  if (!trimmed) return null;
+  if (/^(https?:\/\/)?(www\.|m\.|on\.)?soundcloud\.com\/.+/i.test(trimmed)) {
+    return "soundcloud";
+  }
+  if (
+    /^(https?:\/\/)?(open\.spotify\.com\/(intl-[a-z-]+\/)?(playlist|album|track)\/|spotify\.link\/).+/i.test(
+      trimmed,
+    )
+  ) {
+    return "spotify";
+  }
+  if (
+    /^(https?:\/\/)?((www\.|m\.|music\.)?youtube\.com\/(watch\?|playlist\?|shorts\/|embed\/)|youtu\.be\/).+/i.test(
+      trimmed,
+    )
+  ) {
+    return "youtube";
+  }
+  return null;
+}
+
+export function isImportableUrl(value: string): boolean {
+  return detectUrlPlatform(value) !== null;
+}
+
+export function isSoundCloudUrl(value: string): boolean {
+  return detectUrlPlatform(value) === "soundcloud";
 }
 
 export function formatDuration(ms: number): string {
@@ -89,4 +263,82 @@ export function formatPlayCount(count?: number | null): string {
 export function formatTrackCount(count?: number | null): string {
   const safe = count ?? 0;
   return safe === 1 ? "1 canción" : `${safe} canciones`;
+}
+
+const LOSSLESS_FORMATS = new Set(["FLAC", "WAV", "ALAC", "AIFF"]);
+
+export function getTrackAudioFormat(track: Track | null | undefined): string | null {
+  if (!track) return null;
+  if (track.audioFormat && track.audioFormat.trim()) {
+    return track.audioFormat.trim().toUpperCase();
+  }
+  if (track.localPath) {
+    const match = /\.([a-zA-Z0-9]+)$/.exec(track.localPath.trim());
+    if (match) return match[1].toUpperCase();
+  }
+  return null;
+}
+
+export function isLosslessTrack(track: Track | null | undefined): boolean {
+  const fmt = getTrackAudioFormat(track);
+  return fmt !== null && LOSSLESS_FORMATS.has(fmt);
+}
+
+export function isHiResTrack(track: Track | null | undefined): boolean {
+  if (!isLosslessTrack(track) || !track) return false;
+  return (track.bitDepth ?? 0) >= 24 || (track.sampleRateHz ?? 0) > 48_000;
+}
+
+export function formatSampleRate(hz?: number | null): string {
+  if (!hz || hz <= 0) return "";
+  const khz = hz / 1000;
+  const formatted = Number.isInteger(khz)
+    ? String(khz)
+    : khz.toFixed(1).replace(/\.0$/, "");
+  return `${formatted} kHz`;
+}
+
+export function formatLocalAudioQuality(track: Track | null | undefined): string {
+  if (!track) return "";
+  const sampleRate = formatSampleRate(track.sampleRateHz);
+  const lossless = isLosslessTrack(track);
+
+  if (lossless && track.bitDepth && track.bitDepth > 0 && sampleRate) {
+    return `${track.bitDepth}-bit · ${sampleRate}`;
+  }
+  if (track.bitrateKbps && track.bitrateKbps > 0 && sampleRate) {
+    return `${track.bitrateKbps} kbps · ${sampleRate}`;
+  }
+  if (track.bitrateKbps && track.bitrateKbps > 0) {
+    return `${track.bitrateKbps} kbps`;
+  }
+  if (sampleRate) {
+    return sampleRate;
+  }
+  return "";
+}
+
+export function formatLocalAudioTooltip(track: Track | null | undefined): string {
+  if (!track) return "";
+  const fmt = getTrackAudioFormat(track) ?? "LOCAL";
+  const parts: string[] = [isHiResTrack(track) ? `${fmt} Hi-Res` : fmt];
+  if (track.bitDepth && track.bitDepth > 0) {
+    parts.push(`${track.bitDepth}-bit`);
+  }
+  const sr = formatSampleRate(track.sampleRateHz);
+  if (sr) parts.push(sr);
+  if (track.bitrateKbps && track.bitrateKbps > 0) {
+    parts.push(`${track.bitrateKbps} kbps`);
+  }
+  return parts.join(" · ");
+}
+
+export function getAudioBadgeClasses(track: Track | null | undefined): string {
+  if (isHiResTrack(track)) {
+    return "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30";
+  }
+  if (isLosslessTrack(track)) {
+    return "bg-cyan-500/15 text-cyan-300 ring-1 ring-cyan-500/25";
+  }
+  return "bg-white/[0.08] text-zinc-300";
 }

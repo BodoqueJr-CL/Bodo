@@ -1,46 +1,75 @@
+import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { audioEngine } from "../services/audioEngine";
 import {
+  clearAudioCache as invokeClearAudioCache,
+  detectUrlPlatform,
   getAppInfo,
+  getAudioCacheInfo,
   getHomeFeed,
-  isSoundCloudUrl,
+  getSpotifyCredentialsStatus,
+  getTrackLyrics,
+  getYtDlpStatus,
+  importLocalAudio,
+  installOrUpdateYtDlp as invokeInstallOrUpdateYtDlp,
+  isImportableUrl,
+  pickLrcFile,
   resolveSoundCloudUrl,
+  resolveYouTubeAudioStream,
   searchSoundCloud,
+  setSpotifyCredentials,
 } from "../services/soundcloud";
 import {
   DEFAULT_SETTINGS,
   type ActiveView,
   type AppInfo,
   type AppSettings,
+  type AudioCacheInfo,
+  type AudioQuality,
   type AudioStatus,
   type HomePlaylistCard,
   type HomeSection,
+  type ImportProgress,
+  type LibraryTab,
+  type LyricsResult,
   type Playlist,
+  type PlaylistCreateMode,
   type QueueTab,
   type RepeatMode,
   type SearchResults,
   type SettingsTab,
+  type SpotifyCredentialsStatus,
   type ToastMessage,
   type Track,
+  type YtDlpEvent,
+  type YtDlpStatus,
 } from "../types/music";
 
 interface PlayerState {
   // Navigation & UI
   activeView: ActiveView;
+  libraryTab: LibraryTab;
   settingsTab: SettingsTab;
   selectedPlaylistId: string | null;
   remotePreviewPlaylist: Playlist | null;
   isQueueOpen: boolean;
   queueTab: QueueTab;
-  isImportModalOpen: boolean;
   isCreateModalOpen: boolean;
+  createModalMode: PlaylistCreateMode;
   isExpandedPlayerOpen: boolean;
   toast: ToastMessage | null;
 
   // Settings & App Info
   settings: AppSettings;
   appInfo: AppInfo | null;
+  spotifyApiStatus: SpotifyCredentialsStatus | null;
+  isSavingSpotifyApi: boolean;
+  isYouTubeIframeActive: boolean;
+  ytDlpStatus: YtDlpStatus | null;
+  isUpdatingYtDlp: boolean;
+  audioCacheInfo: AudioCacheInfo | null;
+  isClearingCache: boolean;
 
   // Search
   searchQuery: string;
@@ -56,7 +85,9 @@ interface PlayerState {
 
   // Import / Sync status
   isImporting: boolean;
+  isImportingLocal: boolean;
   importError: string | null;
+  importProgress: ImportProgress | null;
   isSyncingPlaylistId: string | null;
   isLoadingRemotePlaylist: boolean;
 
@@ -76,38 +107,71 @@ interface PlayerState {
 
   // User Library
   playlists: Playlist[];
+  localTracks: Track[];
   likedTracks: Track[];
 
-  // Actions
+  // Lyrics
+  lyrics: LyricsResult | null;
+  lyricsKey: string | null;
+  isLoadingLyrics: boolean;
+  loadLyricsForCurrent: () => Promise<void>;
+  attachCustomLrc: () => Promise<void>;
+  clearCustomLrc: () => Promise<void>;
+  toggleLyricsPanel: () => void;
+
   initAudioEngine: () => void;
   initAppData: () => Promise<void>;
   setActiveView: (view: ActiveView) => void;
+  setLibraryTab: (tab: LibraryTab) => void;
   openSettings: (tab?: SettingsTab) => void;
   updateSettings: (partial: Partial<AppSettings>) => void;
   resetSettings: () => void;
   clearHistory: () => void;
+  saveSpotifyCredentials: (clientId: string, clientSecret: string) => Promise<boolean>;
+  refreshYtDlpStatus: () => Promise<void>;
+  installOrUpdateYtDlp: () => Promise<void>;
+  refreshAudioCacheInfo: () => Promise<void>;
+  clearAudioCache: () => Promise<void>;
+  hydrateLocalAudioMetadata: () => Promise<void>;
+  cacheTrackYouTubeId: (trackId: string, videoId: string) => void;
   openPlaylist: (id: string) => void;
   setQueueOpen: (open: boolean) => void;
   setQueueTab: (tab: QueueTab) => void;
-  setImportModalOpen: (open: boolean) => void;
+  openCreateModal: (mode?: PlaylistCreateMode) => void;
   setCreateModalOpen: (open: boolean) => void;
   setExpandedPlayerOpen: (open: boolean) => void;
   showToast: (text: string, tone?: ToastMessage["tone"]) => void;
   clearToast: () => void;
   setSearchQuery: (query: string) => void;
 
-  // SoundCloud actions
+  // SoundCloud & Local Music actions
   loadHomeFeed: (force?: boolean) => Promise<void>;
   runSearch: (query: string) => Promise<void>;
   importFromUrl: (url: string) => Promise<boolean>;
+  importLocalFilesToLibrary: (
+    paths: string[],
+    targetPlaylistId?: string,
+  ) => Promise<void>;
+  removeLocalTrack: (trackId: string) => void;
   openRemotePlaylistCard: (card: HomePlaylistCard) => Promise<void>;
   playRemotePlaylistCard: (card: HomePlaylistCard) => Promise<void>;
   saveRemotePreviewToLibrary: () => void;
   syncPlaylist: (playlistId: string) => Promise<void>;
-  createCustomPlaylist: (name: string) => void;
+  createCustomPlaylist: (options: {
+    name: string;
+    description?: string;
+    artworkUrl?: string | null;
+    localPaths?: string[];
+    localFolderPath?: string | null;
+  }) => Promise<boolean>;
   deletePlaylist: (playlistId: string) => void;
   addTrackToPlaylist: (playlistId: string, track: Track) => void;
   removeTrackFromPlaylist: (playlistId: string, trackId: string) => void;
+  reorderPlaylistTracks: (
+    playlistId: string,
+    fromIndex: number,
+    toIndex: number,
+  ) => void;
   toggleLikeTrack: (track: Track) => void;
 
   // Player actions
@@ -119,6 +183,7 @@ interface PlayerState {
   jumpToQueueIndex: (index: number) => void;
   addToQueue: (track: Track) => void;
   removeFromQueue: (index: number) => void;
+  reorderQueue: (fromIndex: number, toIndex: number) => void;
   seekTo: (ratio: number) => void;
   setVolume: (volume: number) => void;
   cycleRepeat: () => void;
@@ -135,6 +200,47 @@ let toastSeq = 0;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let audioInitialized = false;
 let appDataInitialized = false;
+const prefetchInFlight = new Set<string>();
+
+function prefetchUpcomingTrack(
+  queue: Track[],
+  currentIndex: number,
+  audioQuality: AudioQuality,
+  onResolvedVideoId: (trackId: string, videoId: string) => void,
+) {
+  const upcoming = queue[currentIndex + 1];
+  if (
+    !upcoming ||
+    upcoming.isLocal ||
+    !(
+      upcoming.sourcePlatform === "spotify" ||
+      upcoming.sourcePlatform === "youtube" ||
+      Boolean(upcoming.youtubeVideoId)
+    )
+  ) {
+    return;
+  }
+  const key = `${upcoming.id}:${audioQuality}`;
+  if (prefetchInFlight.has(key)) return;
+  prefetchInFlight.add(key);
+  void resolveYouTubeAudioStream(
+    upcoming.title,
+    upcoming.artist,
+    upcoming.durationMs,
+    upcoming.youtubeVideoId ?? null,
+    audioQuality,
+    false,
+  )
+    .then((result) => {
+      if (result.videoId) {
+        onResolvedVideoId(upcoming.id, result.videoId);
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      prefetchInFlight.delete(key);
+    });
+}
 
 function formatErrorMessage(error: unknown, fallback: string): string {
   if (typeof error === "string" && error.trim()) return error;
@@ -147,6 +253,20 @@ function pushHistory(history: Track[], track: Track): Track[] {
   return [track, ...deduped].slice(0, 50);
 }
 
+function preserveCachedYouTubeIds(incoming: Track[], existing?: Track[]): Track[] {
+  if (!existing || existing.length === 0) return incoming;
+  const cached = new Map<string, string>();
+  for (const t of existing) {
+    if (t.youtubeVideoId) cached.set(t.id, t.youtubeVideoId);
+  }
+  if (cached.size === 0) return incoming;
+  return incoming.map((t) => {
+    if (t.youtubeVideoId) return t;
+    const ytId = cached.get(t.id);
+    return ytId ? { ...t, youtubeVideoId: ytId } : t;
+  });
+}
+
 function shuffleArray<T>(items: T[]): T[] {
   const copy = [...items];
   for (let i = copy.length - 1; i > 0; i -= 1) {
@@ -154,6 +274,39 @@ function shuffleArray<T>(items: T[]): T[] {
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
   return copy;
+}
+
+function moveItem<T>(list: T[], fromIndex: number, toIndex: number): T[] {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= list.length ||
+    toIndex >= list.length
+  ) {
+    return list;
+  }
+  const copy = [...list];
+  const [moved] = copy.splice(fromIndex, 1);
+  copy.splice(toIndex, 0, moved);
+  return copy;
+}
+
+function applyCustomLrc(
+  set: (fn: (s: PlayerState) => Partial<PlayerState>) => void,
+  trackId: string,
+  path: string | null,
+) {
+  const patch = (t: Track): Track =>
+    t.id === trackId ? { ...t, customLrcPath: path } : t;
+  set((s) => ({
+    currentTrack: s.currentTrack ? patch(s.currentTrack) : null,
+    queue: s.queue.map(patch),
+    localTracks: s.localTracks.map(patch),
+    likedTracks: s.likedTracks.map(patch),
+    history: s.history.map(patch),
+    playlists: s.playlists.map((p) => ({ ...p, tracks: p.tracks.map(patch) })),
+  }));
 }
 
 function applyThemeAttributes(settings: AppSettings) {
@@ -168,18 +321,26 @@ export const usePlayerStore = create<PlayerState>()(
   persist(
     (set, get) => ({
       activeView: "home",
+      libraryTab: "playlists",
       settingsTab: "audio",
       selectedPlaylistId: null,
       remotePreviewPlaylist: null,
       isQueueOpen: true,
       queueTab: "queue",
-      isImportModalOpen: false,
       isCreateModalOpen: false,
+      createModalMode: "menu",
       isExpandedPlayerOpen: false,
       toast: null,
 
       settings: { ...DEFAULT_SETTINGS },
       appInfo: null,
+      spotifyApiStatus: null,
+      isSavingSpotifyApi: false,
+      isYouTubeIframeActive: false,
+      ytDlpStatus: null,
+      isUpdatingYtDlp: false,
+      audioCacheInfo: null,
+      isClearingCache: false,
 
       searchQuery: "",
       searchResults: null,
@@ -192,7 +353,9 @@ export const usePlayerStore = create<PlayerState>()(
       homeLoaded: false,
 
       isImporting: false,
+      isImportingLocal: false,
       importError: null,
+      importProgress: null,
       isSyncingPlaylistId: null,
       isLoadingRemotePlaylist: false,
 
@@ -202,7 +365,7 @@ export const usePlayerStore = create<PlayerState>()(
       history: [],
       isPlaying: false,
       audioStatus: "idle",
-      volume: 0.78,
+      volume: 0.72,
       progress: 0,
       elapsedMs: 0,
       durationMs: 0,
@@ -210,7 +373,66 @@ export const usePlayerStore = create<PlayerState>()(
       isShuffled: false,
 
       playlists: [],
+      localTracks: [],
       likedTracks: [],
+
+      lyrics: null,
+      lyricsKey: null,
+      isLoadingLyrics: false,
+
+      loadLyricsForCurrent: async () => {
+        const track = get().currentTrack;
+        if (!track) {
+          set({ lyrics: null, lyricsKey: null, isLoadingLyrics: false });
+          return;
+        }
+        const key = `${track.id}|${track.customLrcPath ?? ""}`;
+        if (get().lyricsKey === key) return;
+        set({ lyricsKey: key, lyrics: null, isLoadingLyrics: true });
+        try {
+          const result = await getTrackLyrics(track);
+          if (get().lyricsKey === key) {
+            set({ lyrics: result, isLoadingLyrics: false });
+          }
+        } catch {
+          if (get().lyricsKey === key) {
+            set({ lyrics: null, isLoadingLyrics: false });
+          }
+        }
+      },
+
+      attachCustomLrc: async () => {
+        const track = get().currentTrack;
+        if (!track) return;
+        let path: string | null = null;
+        try {
+          path = await pickLrcFile();
+        } catch {
+          return;
+        }
+        if (!path) return;
+        applyCustomLrc(set, track.id, path);
+        set({ lyricsKey: null });
+        await get().loadLyricsForCurrent();
+        get().showToast("Letra cargada", "success");
+      },
+
+      clearCustomLrc: async () => {
+        const track = get().currentTrack;
+        if (!track) return;
+        applyCustomLrc(set, track.id, null);
+        set({ lyricsKey: null });
+        await get().loadLyricsForCurrent();
+      },
+
+      toggleLyricsPanel: () => {
+        const { isQueueOpen, queueTab } = get();
+        if (isQueueOpen && queueTab === "lyrics") {
+          set({ isQueueOpen: false });
+        } else {
+          set({ isQueueOpen: true, queueTab: "lyrics" });
+        }
+      },
 
       initAudioEngine: () => {
         if (audioInitialized) return;
@@ -255,6 +477,12 @@ export const usePlayerStore = create<PlayerState>()(
             },
             onPrev: () => get().playPrevious(),
             onNext: () => get().playNext(false),
+            onResolvedYouTubeId: (trackId, videoId) => {
+              get().cacheTrackYouTubeId(trackId, videoId);
+            },
+            onBackendChange: (backend) => {
+              set({ isYouTubeIframeActive: backend === "youtube" });
+            },
           },
           get().volume,
         );
@@ -272,12 +500,49 @@ export const usePlayerStore = create<PlayerState>()(
         if (appDataInitialized) return;
         appDataInitialized = true;
 
+        try {
+          await listen<ImportProgress>("import-progress", (event) => {
+            set({ importProgress: event.payload });
+          });
+          await listen<YtDlpEvent>("ytdlp-status", (event) => {
+            const payload = event.payload;
+            if (payload.status) {
+              set({ ytDlpStatus: payload.status });
+            }
+            if (payload.state === "downloading") {
+              get().showToast(payload.message, "info");
+            } else if (payload.state === "ready") {
+              get().showToast(payload.message, "success");
+            } else if (payload.state === "error") {
+              get().showToast(payload.message, "error");
+            }
+          });
+        } catch {
+          // Ignore outside Tauri runtime.
+        }
+
         void getAppInfo()
           .then((info) => set({ appInfo: info }))
           .catch(() => {});
+
+        void getSpotifyCredentialsStatus()
+          .then((status) => set({ spotifyApiStatus: status }))
+          .catch(() => {});
+
+        void getYtDlpStatus()
+          .then((status) => set({ ytDlpStatus: status }))
+          .catch(() => {});
+
+        void getAudioCacheInfo()
+          .then((info) => set({ audioCacheInfo: info }))
+          .catch(() => {});
+
+        void get().hydrateLocalAudioMetadata();
       },
 
       setActiveView: (activeView) => set({ activeView }),
+
+      setLibraryTab: (libraryTab) => set({ libraryTab }),
 
       openSettings: (tab = "audio") =>
         set({ activeView: "settings", settingsTab: tab }),
@@ -302,6 +567,155 @@ export const usePlayerStore = create<PlayerState>()(
         get().showToast("Historial de reproducción limpio", "info");
       },
 
+      saveSpotifyCredentials: async (clientId, clientSecret) => {
+        set({ isSavingSpotifyApi: true });
+        try {
+          const status = await setSpotifyCredentials(clientId, clientSecret);
+          set({ spotifyApiStatus: status, isSavingSpotifyApi: false });
+          get().showToast(
+            status.configured
+              ? "Spotify API conectada · playlists completas (+100) habilitadas"
+              : "Credenciales de Spotify eliminadas",
+            "success",
+          );
+          return true;
+        } catch (error) {
+          set({ isSavingSpotifyApi: false });
+          get().showToast(
+            formatErrorMessage(error, "No se pudieron validar las credenciales de Spotify."),
+            "error",
+          );
+          return false;
+        }
+      },
+
+      refreshYtDlpStatus: async () => {
+        try {
+          const status = await getYtDlpStatus();
+          set({ ytDlpStatus: status });
+        } catch {
+          // Ignore.
+        }
+      },
+
+      installOrUpdateYtDlp: async () => {
+        if (get().isUpdatingYtDlp) return;
+        set({ isUpdatingYtDlp: true });
+        try {
+          const status = await invokeInstallOrUpdateYtDlp();
+          set({ ytDlpStatus: status, isUpdatingYtDlp: false });
+        } catch (error) {
+          set({ isUpdatingYtDlp: false });
+          get().showToast(
+            formatErrorMessage(error, "No se pudo instalar o actualizar yt-dlp."),
+            "error",
+          );
+        }
+      },
+
+      refreshAudioCacheInfo: async () => {
+        try {
+          const info = await getAudioCacheInfo();
+          set({ audioCacheInfo: info });
+        } catch {
+          // Ignore.
+        }
+      },
+
+      clearAudioCache: async () => {
+        if (get().isClearingCache) return;
+        set({ isClearingCache: true });
+        try {
+          const info = await invokeClearAudioCache();
+          set({ audioCacheInfo: info, isClearingCache: false });
+          get().showToast("Caché de audio liberada", "success");
+        } catch (error) {
+          set({ isClearingCache: false });
+          get().showToast(
+            formatErrorMessage(error, "No se pudo limpiar la caché de audio."),
+            "error",
+          );
+        }
+      },
+
+      hydrateLocalAudioMetadata: async () => {
+        const state = get();
+        const missingPaths = new Set<string>();
+        const inspect = (t: Track | null | undefined) => {
+          if (
+            t?.isLocal &&
+            t.localPath &&
+            (!t.audioFormat || (!t.bitrateKbps && !t.sampleRateHz))
+          ) {
+            missingPaths.add(t.localPath);
+          }
+        };
+
+        inspect(state.currentTrack);
+        state.localTracks.forEach(inspect);
+        state.likedTracks.forEach(inspect);
+        state.playlists.forEach((p) => p.tracks.forEach(inspect));
+
+        if (missingPaths.size === 0) return;
+
+        try {
+          const refreshed = await importLocalAudio(Array.from(missingPaths));
+          if (refreshed.length === 0) return;
+          const byId = new Map(refreshed.map((t) => [t.id, t]));
+          const mergeTrack = (t: Track): Track => {
+            const fresh = byId.get(t.id);
+            if (!fresh) return t;
+            return {
+              ...t,
+              audioFormat: fresh.audioFormat ?? t.audioFormat,
+              bitrateKbps: fresh.bitrateKbps ?? t.bitrateKbps,
+              sampleRateHz: fresh.sampleRateHz ?? t.sampleRateHz,
+              bitDepth: fresh.bitDepth ?? t.bitDepth,
+              durationMs: t.durationMs > 0 ? t.durationMs : fresh.durationMs,
+              artworkUrl: t.artworkUrl ?? fresh.artworkUrl,
+            };
+          };
+
+          set((s) => ({
+            currentTrack: s.currentTrack ? mergeTrack(s.currentTrack) : null,
+            queue: s.queue.map(mergeTrack),
+            localTracks: s.localTracks.map(mergeTrack),
+            likedTracks: s.likedTracks.map(mergeTrack),
+            playlists: s.playlists.map((p) => ({
+              ...p,
+              tracks: p.tracks.map(mergeTrack),
+            })),
+          }));
+        } catch {
+          // Ignore hydration failures for moved/offline files.
+        }
+      },
+
+      cacheTrackYouTubeId: (trackId, videoId) => {
+        set((state) => ({
+          currentTrack:
+            state.currentTrack?.id === trackId
+              ? { ...state.currentTrack, youtubeVideoId: videoId }
+              : state.currentTrack,
+          queue: state.queue.map((t) =>
+            t.id === trackId ? { ...t, youtubeVideoId: videoId } : t,
+          ),
+          playlists: state.playlists.map((p) =>
+            p.tracks.some((t) => t.id === trackId && t.youtubeVideoId !== videoId)
+              ? {
+                  ...p,
+                  tracks: p.tracks.map((t) =>
+                    t.id === trackId ? { ...t, youtubeVideoId: videoId } : t,
+                  ),
+                }
+              : p,
+          ),
+          likedTracks: state.likedTracks.map((t) =>
+            t.id === trackId ? { ...t, youtubeVideoId: videoId } : t,
+          ),
+        }));
+      },
+
       openPlaylist: (id) =>
         set({
           activeView: "playlist",
@@ -310,9 +724,14 @@ export const usePlayerStore = create<PlayerState>()(
 
       setQueueOpen: (isQueueOpen) => set({ isQueueOpen }),
       setQueueTab: (queueTab) => set({ queueTab }),
-      setImportModalOpen: (isImportModalOpen) =>
-        set({ isImportModalOpen, importError: null }),
-      setCreateModalOpen: (isCreateModalOpen) => set({ isCreateModalOpen }),
+      openCreateModal: (mode = "menu") =>
+        set({
+          isCreateModalOpen: true,
+          createModalMode: mode,
+          importError: null,
+        }),
+      setCreateModalOpen: (isCreateModalOpen) =>
+        set({ isCreateModalOpen, importError: null }),
       setExpandedPlayerOpen: (isExpandedPlayerOpen) =>
         set({ isExpandedPlayerOpen }),
 
@@ -363,7 +782,7 @@ export const usePlayerStore = create<PlayerState>()(
           return;
         }
 
-        if (isSoundCloudUrl(trimmed)) {
+        if (isImportableUrl(trimmed)) {
           await get().importFromUrl(trimmed);
           return;
         }
@@ -388,39 +807,62 @@ export const usePlayerStore = create<PlayerState>()(
       importFromUrl: async (url) => {
         const trimmed = url.trim();
         if (!trimmed) {
-          set({ importError: "Pega un link de playlist o canción de SoundCloud." });
+          set({
+            importError: "Pega un link de SoundCloud, Spotify o YouTube.",
+          });
           return false;
         }
 
-        set({ isImporting: true, importError: null });
+        set({ isImporting: true, importError: null, importProgress: null });
         try {
           const resolved = await resolveSoundCloudUrl(trimmed);
           if (resolved.kind === "track") {
-            set({ isImporting: false, isImportModalOpen: false, importError: null });
+            set({
+              isImporting: false,
+              isCreateModalOpen: false,
+              importError: null,
+              importProgress: null,
+            });
             get().playTrack(resolved.track, [resolved.track]);
             get().showToast(`Reproduciendo "${resolved.track.title}"`, "success");
             return true;
           }
 
           const payload = resolved.playlist;
+          const platform =
+            payload.sourcePlatform ?? detectUrlPlatform(trimmed) ?? "soundcloud";
+          const prefix =
+            platform === "spotify"
+              ? "sp"
+              : platform === "youtube"
+                ? "yt"
+                : "sc";
           const existing = get().playlists.find(
             (p) =>
               p.sourceUrl === payload.permalinkUrl ||
-              p.id === `sc-${payload.id}`,
+              p.id === `${prefix}-${payload.id}`,
+          );
+
+          const mergedTracks = preserveCachedYouTubeIds(
+            payload.tracks,
+            existing?.tracks,
           );
 
           const savedPlaylist: Playlist = {
-            id: existing?.id ?? `sc-${payload.id}`,
+            id: existing?.id ?? `${prefix}-${payload.id}`,
             name: payload.title,
             description: payload.description,
             creator: payload.creator,
             creatorVerified: payload.creatorVerified,
             artworkUrl: payload.artworkUrl,
             sourceUrl: payload.permalinkUrl,
+            sourcePlatform: platform,
+            totalSourceTracks: payload.totalSourceTracks ?? mergedTracks.length,
+            truncatedAtLimit: payload.truncatedAtLimit ?? false,
             isImported: true,
             isRemotePreview: false,
-            trackCount: payload.tracks.length,
-            tracks: payload.tracks,
+            trackCount: mergedTracks.length,
+            tracks: mergedTracks,
             updatedAt: Date.now(),
           };
 
@@ -431,28 +873,99 @@ export const usePlayerStore = create<PlayerState>()(
                 )
               : [savedPlaylist, ...state.playlists],
             isImporting: false,
-            isImportModalOpen: false,
+            isCreateModalOpen: false,
             importError: null,
+            importProgress: null,
             activeView: "playlist",
             selectedPlaylistId: savedPlaylist.id,
           }));
 
+          const platformLabel =
+            platform === "spotify"
+              ? "Spotify"
+              : platform === "youtube"
+                ? "YouTube"
+                : "SoundCloud";
+          const count = savedPlaylist.tracks.length;
+          const extraNote =
+            platform === "spotify" && payload.truncatedAtLimit
+              ? " · pulsa Sincronizar si faltan canciones"
+              : "";
+
           get().showToast(
             existing
-              ? `Playlist actualizada (${savedPlaylist.tracks.length} canciones)`
-              : `Playlist importada (${savedPlaylist.tracks.length} canciones)`,
+              ? `Playlist de ${platformLabel} actualizada (${count} canciones${extraNote})`
+              : `Playlist de ${platformLabel} importada (${count} canciones${extraNote})`,
             "success",
           );
           return true;
         } catch (error) {
           const message = formatErrorMessage(
             error,
-            "No se pudo importar ese enlace de SoundCloud.",
+            "No se pudo importar ese enlace.",
           );
-          set({ isImporting: false, importError: message });
+          set({ isImporting: false, importError: message, importProgress: null });
           get().showToast(message, "error");
           return false;
         }
+      },
+
+      importLocalFilesToLibrary: async (paths, targetPlaylistId) => {
+        if (paths.length === 0) return;
+        set({ isImportingLocal: true });
+        try {
+          const imported = await importLocalAudio(paths);
+          set((state) => {
+            const existingLocalIds = new Set(state.localTracks.map((t) => t.id));
+            const newLocalTracks = imported.filter((t) => !existingLocalIds.has(t.id));
+            const nextLocalTracks = [...newLocalTracks, ...state.localTracks];
+
+            let nextPlaylists = state.playlists;
+            if (targetPlaylistId) {
+              nextPlaylists = state.playlists.map((p) => {
+                if (p.id !== targetPlaylistId) return p;
+                const existingIds = new Set(p.tracks.map((t) => t.id));
+                const toAdd = imported.filter((t) => !existingIds.has(t.id));
+                if (toAdd.length === 0) return p;
+                const nextTracks = [...p.tracks, ...toAdd];
+                return {
+                  ...p,
+                  tracks: nextTracks,
+                  trackCount: nextTracks.length,
+                  artworkUrl: p.artworkUrl ?? toAdd.find((t) => t.artworkUrl)?.artworkUrl,
+                  updatedAt: Date.now(),
+                };
+              });
+            }
+
+            return {
+              localTracks: nextLocalTracks,
+              playlists: nextPlaylists,
+              isImportingLocal: false,
+            };
+          });
+
+          const count = imported.length;
+          get().showToast(
+            count === 1
+              ? `Se agregó "${imported[0].title}"`
+              : `Se agregaron ${count} canciones locales`,
+            "success",
+          );
+        } catch (error) {
+          set({ isImportingLocal: false });
+          get().showToast(
+            formatErrorMessage(error, "No se pudieron importar los archivos de audio."),
+            "error",
+          );
+        }
+      },
+
+      removeLocalTrack: (trackId) => {
+        set((state) => ({
+          localTracks: state.localTracks.filter((t) => t.id !== trackId),
+        }));
+        get().showToast("Canción quitada de Música local", "info");
       },
 
       openRemotePlaylistCard: async (card) => {
@@ -576,39 +1089,114 @@ export const usePlayerStore = create<PlayerState>()(
 
       syncPlaylist: async (playlistId) => {
         const playlist = get().playlists.find((p) => p.id === playlistId);
-        if (!playlist?.sourceUrl) return;
-        set({ isSyncingPlaylistId: playlistId });
+        if (!playlist) return;
+
+        // Re-scan local folder playlist
+        if (!playlist.sourceUrl && playlist.localFolderPath) {
+          set({ isSyncingPlaylistId: playlistId, isImportingLocal: true });
+          try {
+            const imported = await importLocalAudio([playlist.localFolderPath]);
+            const freshById = new Map(imported.map((t) => [t.id, t]));
+            let addedCount = 0;
+            set((state) => {
+              const mergeLocal = (t: Track): Track => {
+                const fresh = freshById.get(t.id);
+                if (!fresh) return t;
+                return {
+                  ...t,
+                  audioFormat: fresh.audioFormat ?? t.audioFormat,
+                  bitrateKbps: fresh.bitrateKbps ?? t.bitrateKbps,
+                  sampleRateHz: fresh.sampleRateHz ?? t.sampleRateHz,
+                  bitDepth: fresh.bitDepth ?? t.bitDepth,
+                  durationMs: t.durationMs > 0 ? t.durationMs : fresh.durationMs,
+                  artworkUrl: t.artworkUrl ?? fresh.artworkUrl,
+                };
+              };
+              const existingLocalIds = new Set(state.localTracks.map((t) => t.id));
+              const newLocalTracks = imported.filter((t) => !existingLocalIds.has(t.id));
+              return {
+                localTracks: [
+                  ...newLocalTracks,
+                  ...state.localTracks.map(mergeLocal),
+                ],
+                playlists: state.playlists.map((item) => {
+                  if (item.id !== playlistId) return item;
+                  const existingIds = new Set(item.tracks.map((t) => t.id));
+                  const updatedExisting = item.tracks.map(mergeLocal);
+                  const toAdd = imported.filter((t) => !existingIds.has(t.id));
+                  addedCount = toAdd.length;
+                  const nextTracks = [...updatedExisting, ...toAdd];
+                  return {
+                    ...item,
+                    tracks: nextTracks,
+                    trackCount: nextTracks.length,
+                    artworkUrl:
+                      item.artworkUrl ?? imported.find((t) => t.artworkUrl)?.artworkUrl,
+                    updatedAt: Date.now(),
+                  };
+                }),
+                isSyncingPlaylistId: null,
+                isImportingLocal: false,
+              };
+            });
+            get().showToast(
+              addedCount > 0
+                ? `Carpeta sincronizada · ${addedCount} ${addedCount === 1 ? "canción nueva" : "canciones nuevas"}`
+                : "Carpeta al día",
+              "success",
+            );
+          } catch (error) {
+            set({ isSyncingPlaylistId: null, isImportingLocal: false });
+            get().showToast(
+              formatErrorMessage(error, "No se pudo sincronizar la carpeta local."),
+              "error",
+            );
+          }
+          return;
+        }
+
+        if (!playlist.sourceUrl) return;
+        set({ isSyncingPlaylistId: playlistId, importProgress: null });
         try {
           const resolved = await resolveSoundCloudUrl(playlist.sourceUrl);
           if (resolved.kind === "playlist") {
             const p = resolved.playlist;
             set((state) => ({
-              playlists: state.playlists.map((item) =>
-                item.id === playlistId
-                  ? {
-                      ...item,
-                      name: p.title,
-                      description: p.description,
-                      creator: p.creator,
-                      creatorVerified: p.creatorVerified,
-                      artworkUrl: p.artworkUrl ?? item.artworkUrl,
-                      tracks: p.tracks,
-                      trackCount: p.tracks.length,
-                      updatedAt: Date.now(),
-                    }
-                  : item,
-              ),
+              playlists: state.playlists.map((item) => {
+                if (item.id !== playlistId) return item;
+                const localExtras = item.tracks.filter((t) => t.isLocal);
+                const mergedIncoming = preserveCachedYouTubeIds(
+                  p.tracks,
+                  item.tracks,
+                );
+                const mergedTracks = [...mergedIncoming, ...localExtras];
+                return {
+                  ...item,
+                  name: p.title,
+                  description: p.description,
+                  creator: p.creator,
+                  creatorVerified: p.creatorVerified,
+                  artworkUrl: p.artworkUrl ?? item.artworkUrl,
+                  sourcePlatform: p.sourcePlatform ?? item.sourcePlatform,
+                  totalSourceTracks: p.totalSourceTracks ?? p.tracks.length,
+                  truncatedAtLimit: p.truncatedAtLimit ?? false,
+                  tracks: mergedTracks,
+                  trackCount: mergedTracks.length,
+                  updatedAt: Date.now(),
+                };
+              }),
               isSyncingPlaylistId: null,
+              importProgress: null,
             }));
             get().showToast(
               `Sincronizada: ${p.tracks.length} canciones`,
               "success",
             );
           } else {
-            set({ isSyncingPlaylistId: null });
+            set({ isSyncingPlaylistId: null, importProgress: null });
           }
         } catch (error) {
-          set({ isSyncingPlaylistId: null });
+          set({ isSyncingPlaylistId: null, importProgress: null });
           get().showToast(
             formatErrorMessage(error, "No se pudo sincronizar la playlist."),
             "error",
@@ -616,25 +1204,72 @@ export const usePlayerStore = create<PlayerState>()(
         }
       },
 
-      createCustomPlaylist: (name) => {
+      createCustomPlaylist: async ({
+        name,
+        description,
+        artworkUrl,
+        localPaths,
+        localFolderPath,
+      }) => {
         const trimmed = name.trim();
-        if (!trimmed) return;
+        if (!trimmed) return false;
+        const cleanDesc = description?.trim() || null;
+
+        let tracks: Track[] = [];
+        if (localPaths && localPaths.length > 0) {
+          set({ isImportingLocal: true });
+          try {
+            tracks = await importLocalAudio(localPaths);
+          } catch (error) {
+            set({ isImportingLocal: false });
+            get().showToast(
+              formatErrorMessage(error, "No se pudieron importar los archivos de audio."),
+              "error",
+            );
+            return false;
+          }
+        }
+
+        const resolvedArtwork =
+          artworkUrl ?? tracks.find((t) => t.artworkUrl)?.artworkUrl ?? null;
+
         const playlist: Playlist = {
           id: `local-${Date.now()}`,
           name: trimmed,
-          creator: "Local",
+          description: cleanDesc,
+          creator: localFolderPath ? "Carpeta local" : "Local",
+          artworkUrl: resolvedArtwork,
+          sourcePlatform: "local",
+          localFolderPath: localFolderPath ?? null,
           isImported: false,
-          tracks: [],
-          trackCount: 0,
+          tracks,
+          trackCount: tracks.length,
           updatedAt: Date.now(),
         };
-        set((state) => ({
-          playlists: [playlist, ...state.playlists],
-          isCreateModalOpen: false,
-          activeView: "playlist",
-          selectedPlaylistId: playlist.id,
-        }));
-        get().showToast(`Playlist "${trimmed}" creada`, "success");
+
+        set((state) => {
+          const existingLocalIds = new Set(state.localTracks.map((t) => t.id));
+          const newLocalTracks = tracks.filter((t) => !existingLocalIds.has(t.id));
+          return {
+            localTracks:
+              newLocalTracks.length > 0
+                ? [...newLocalTracks, ...state.localTracks]
+                : state.localTracks,
+            playlists: [playlist, ...state.playlists],
+            isImportingLocal: false,
+            isCreateModalOpen: false,
+            activeView: "playlist",
+            selectedPlaylistId: playlist.id,
+          };
+        });
+
+        get().showToast(
+          tracks.length > 0
+            ? `Playlist "${trimmed}" creada (${tracks.length} ${tracks.length === 1 ? "canción" : "canciones"})`
+            : `Playlist "${trimmed}" creada`,
+          "success",
+        );
+        return true;
       },
 
       deletePlaylist: (playlistId) => {
@@ -649,10 +1284,15 @@ export const usePlayerStore = create<PlayerState>()(
       },
 
       addTrackToPlaylist: (playlistId, track) => {
+        const pl = get().playlists.find((p) => p.id === playlistId);
+        if (!pl) return;
+        if (pl.tracks.some((t) => t.id === track.id)) {
+          get().showToast(`Ya está en "${pl.name}"`, "info");
+          return;
+        }
         set((state) => ({
           playlists: state.playlists.map((p) => {
             if (p.id !== playlistId) return p;
-            if (p.tracks.some((t) => t.id === track.id)) return p;
             const nextTracks = [...p.tracks, track];
             return {
               ...p,
@@ -663,7 +1303,7 @@ export const usePlayerStore = create<PlayerState>()(
             };
           }),
         }));
-        get().showToast("Añadida a la playlist", "success");
+        get().showToast(`Añadida a "${pl.name}"`, "success");
       },
 
       removeTrackFromPlaylist: (playlistId, trackId) => {
@@ -675,6 +1315,21 @@ export const usePlayerStore = create<PlayerState>()(
               ...p,
               tracks: nextTracks,
               trackCount: nextTracks.length,
+              updatedAt: Date.now(),
+            };
+          }),
+        }));
+      },
+
+      reorderPlaylistTracks: (playlistId, fromIndex, toIndex) => {
+        set((state) => ({
+          playlists: state.playlists.map((p) => {
+            if (p.id !== playlistId) return p;
+            const nextTracks = moveItem(p.tracks, fromIndex, toIndex);
+            if (nextTracks === p.tracks) return p;
+            return {
+              ...p,
+              tracks: nextTracks,
               updatedAt: Date.now(),
             };
           }),
@@ -714,6 +1369,14 @@ export const usePlayerStore = create<PlayerState>()(
         }));
 
         void audioEngine.loadAndPlay(track);
+
+        // Pre-resolve the next Spotify/YouTube track audio stream in the background
+        prefetchUpcomingTrack(
+          finalQueue,
+          finalIndex,
+          get().settings.audioQuality,
+          (id, videoId) => get().cacheTrackYouTubeId(id, videoId),
+        );
       },
 
       playPlaylist: (playlist, startIndex = 0, shuffle = false) => {
@@ -781,6 +1444,13 @@ export const usePlayerStore = create<PlayerState>()(
           durationMs: nextTrack.durationMs,
         }));
         void audioEngine.loadAndPlay(nextTrack);
+
+        prefetchUpcomingTrack(
+          queue,
+          nextIndex,
+          get().settings.audioQuality,
+          (id, videoId) => get().cacheTrackYouTubeId(id, videoId),
+        );
       },
 
       playPrevious: () => {
@@ -823,6 +1493,14 @@ export const usePlayerStore = create<PlayerState>()(
           durationMs: track.durationMs,
         }));
         void audioEngine.loadAndPlay(track);
+
+        // Pre-resolve the next Spotify/YouTube track audio stream in the background
+        prefetchUpcomingTrack(
+          queue,
+          index,
+          get().settings.audioQuality,
+          (id, videoId) => get().cacheTrackYouTubeId(id, videoId),
+        );
       },
 
       addToQueue: (track) => {
@@ -840,6 +1518,24 @@ export const usePlayerStore = create<PlayerState>()(
             nextIndex = Math.min(nextIndex, nextQueue.length - 1);
           }
           return { queue: nextQueue, queueIndex: nextIndex };
+        });
+      },
+
+      reorderQueue: (fromIndex, toIndex) => {
+        set((state) => {
+          const nextQueue = moveItem(state.queue, fromIndex, toIndex);
+          if (nextQueue === state.queue) return state;
+
+          let nextQueueIndex = state.queueIndex;
+          if (state.queueIndex === fromIndex) {
+            nextQueueIndex = toIndex;
+          } else if (fromIndex < state.queueIndex && toIndex >= state.queueIndex) {
+            nextQueueIndex -= 1;
+          } else if (fromIndex > state.queueIndex && toIndex <= state.queueIndex) {
+            nextQueueIndex += 1;
+          }
+
+          return { queue: nextQueue, queueIndex: nextQueueIndex };
         });
       },
 
@@ -865,9 +1561,10 @@ export const usePlayerStore = create<PlayerState>()(
         set((state) => ({ isShuffled: !state.isShuffled })),
     }),
     {
-      name: "bodo-soundcloud-storage-v1",
+      name: "bodomusic-storage-v1",
       partialize: (state) => ({
         playlists: state.playlists,
+        localTracks: state.localTracks,
         likedTracks: state.likedTracks,
         history: state.history,
         volume: state.volume,
@@ -881,9 +1578,15 @@ export const usePlayerStore = create<PlayerState>()(
         return {
           ...currentState,
           ...persisted,
+          localTracks: persisted.localTracks ?? [],
           settings: {
             ...DEFAULT_SETTINGS,
             ...(persisted.settings ?? {}),
+            accentTheme:
+              (persisted.settings?.accentTheme as string | undefined) === "orange" ||
+              !persisted.settings?.accentTheme
+                ? "red"
+                : persisted.settings.accentTheme,
           },
         };
       },

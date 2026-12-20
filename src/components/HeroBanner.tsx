@@ -1,36 +1,40 @@
-import { Link2, Play } from "lucide-react";
+import { Link2, Play, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { usePlayerStore } from "../stores/usePlayerStore";
 import { SoundCloudWaveIcon } from "./BrandLogo";
 
 const SLIDES = [
   {
-    title: "Bienvenido a SoundCloud",
-    subtitle: "Descubre, escucha y apoya a tus artistas favoritos.",
+    title: "Bienvenido a BodoMusic",
+    subtitle: "Descubre, escucha y organiza tu música de SoundCloud, Spotify y YouTube.",
     cta: "Explorar ahora",
+    icon: Play,
     gradient:
-      "linear-gradient(115deg, #2b1a4a 0%, #4e2249 32%, #a2392b 64%, #ea6a1f 88%, #ff8f2c 100%)",
+      "linear-gradient(115deg, #1a0a0c 0%, #3d0d14 32%, #8a1420 64%, #d81a26 88%, #ff3b3b 100%)",
   },
   {
     title: "Importa tus playlists",
-    subtitle: "Pega cualquier link de SoundCloud y escúchala al instante.",
-    cta: "Importar link",
+    subtitle: "Pega un link de Spotify, SoundCloud o YouTube y escúchala completa al instante.",
+    cta: "Importar enlace",
+    icon: Link2,
     gradient:
-      "linear-gradient(115deg, #1b1635 0%, #3d1e4f 35%, #8f2d38 66%, #d9521e 90%, #ff7726 100%)",
+      "linear-gradient(115deg, #14090b 0%, #330c12 35%, #7a1220 66%, #cc1823 90%, #f53038 100%)",
   },
   {
     title: "Ultraligero y nativo",
-    subtitle: "Audio HLS directo con ecualizador y mínimo consumo de RAM.",
+    subtitle: "Audio directo con ecualizador de 5 bandas y mínimo consumo de RAM.",
     cta: "Ajustar sonido",
+    icon: SlidersHorizontal,
     gradient:
-      "linear-gradient(115deg, #161c34 0%, #2b234e 38%, #7d2d3b 68%, #cc4a1b 92%, #ff6b1a 100%)",
+      "linear-gradient(115deg, #12090c 0%, #2c0b13 38%, #6e101d 68%, #c0141f 92%, #ee2a33 100%)",
   },
   {
     title: "Tu música, a tu manera",
-    subtitle: "Personaliza el ecualizador, temas de color y tu biblioteca local.",
+    subtitle: "Personaliza temas de color, ecualizador y combina tu biblioteca local.",
     cta: "Personalizar",
+    icon: SlidersHorizontal,
     gradient:
-      "linear-gradient(115deg, #221633 0%, #482047 36%, #99342d 68%, #e0611d 90%, #ff8829 100%)",
+      "linear-gradient(115deg, #1a0a0d 0%, #3a0c14 36%, #8c1421 68%, #d4192a 90%, #ff4048 100%)",
   },
 ];
 
@@ -38,7 +42,7 @@ export function HeroBanner() {
   const [activeSlide, setActiveSlide] = useState(0);
   const showHeroBanner = usePlayerStore((state) => state.settings.showHeroBanner);
   const openSettings = usePlayerStore((state) => state.openSettings);
-  const setImportModalOpen = usePlayerStore((state) => state.setImportModalOpen);
+  const openCreateModal = usePlayerStore((state) => state.openCreateModal);
 
   useEffect(() => {
     if (!showHeroBanner) return;
@@ -51,10 +55,11 @@ export function HeroBanner() {
   if (!showHeroBanner) return null;
 
   const slide = SLIDES[activeSlide];
+  const CtaIcon = slide.icon;
 
   const handlePrimaryCta = () => {
     if (activeSlide === 1) {
-      setImportModalOpen(true);
+      openCreateModal("import");
     } else if (activeSlide === 2) {
       openSettings("audio");
     } else if (activeSlide === 3) {
@@ -67,19 +72,19 @@ export function HeroBanner() {
 
   return (
     <section
-      className="app-chrome relative flex h-[206px] w-full items-center overflow-hidden rounded-2xl px-8 ring-1 ring-white/[0.08] transition-[background] duration-700"
+      className="app-chrome relative flex h-[200px] w-full items-center overflow-hidden rounded-2xl px-8 ring-1 ring-white/[0.08] transition-[background] duration-700"
       style={{ background: slide.gradient }}
     >
       <div
         className="pointer-events-none absolute -top-16 right-10 h-64 w-64 rounded-full opacity-35 blur-3xl"
-        style={{ background: "#ffae42" }}
+        style={{ background: "#ff3b3b" }}
       />
 
       {/* Silueta de ciudad en el horizonte */}
       <svg
         viewBox="0 0 1200 180"
         preserveAspectRatio="none"
-        className="pointer-events-none absolute right-0 bottom-0 left-0 h-[112px] w-full"
+        className="pointer-events-none absolute right-0 bottom-0 left-0 h-[108px] w-full"
         aria-hidden="true"
       >
         <path
@@ -106,34 +111,25 @@ export function HeroBanner() {
       {/* Contenido principal */}
       <div className="relative z-10 flex w-full items-center gap-6">
         <div className="hidden sm:flex shrink-0 items-center justify-center">
-          <SoundCloudWaveIcon className="h-[88px] w-[160px] drop-shadow-lg" color="#ffffff" />
+          <SoundCloudWaveIcon className="h-[84px] w-[152px] drop-shadow-lg" color="#ffffff" />
         </div>
 
         <div key={activeSlide} className="animate-view-enter flex min-w-0 flex-1 flex-col items-start">
-          <h1 className="text-2xl sm:text-[29px] font-extrabold leading-tight tracking-tight text-white drop-shadow-sm">
+          <h1 className="text-2xl sm:text-[28px] font-extrabold leading-tight tracking-tight text-white drop-shadow-sm">
             {slide.title}
           </h1>
           <p className="mt-1.5 max-w-md text-[13.5px] font-medium text-white/85">
             {slide.subtitle}
           </p>
 
-          <div className="mt-4 flex flex-wrap items-center gap-2.5">
+          <div className="mt-4">
             <button
               type="button"
               onClick={handlePrimaryCta}
               className="bg-accent accent-shadow inline-flex items-center gap-2 rounded-full px-5 py-2 text-[13px] font-bold text-white transition-all hover:scale-[1.03] active:scale-[0.97]"
             >
-              <Play className="h-3.5 w-3.5 fill-current" />
+              <CtaIcon className={`h-3.5 w-3.5 ${activeSlide === 0 ? "fill-current" : ""}`} />
               {slide.cta}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setImportModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-black/30 px-4 py-2 text-[12.5px] font-semibold text-white ring-1 ring-white/25 backdrop-blur-sm transition hover:bg-black/45 active:scale-[0.97]"
-            >
-              <Link2 className="h-3.5 w-3.5" />
-              Importar playlist
             </button>
           </div>
         </div>

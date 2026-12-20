@@ -1,7 +1,9 @@
-import { Disc3, History, ListMusic, X } from "lucide-react";
-import { formatDuration } from "../services/soundcloud";
+import { Disc3, GripVertical, History, ListMusic, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { formatDuration, resolveMediaSrc } from "../services/soundcloud";
 import { usePlayerStore } from "../stores/usePlayerStore";
 import { EqualizerBars } from "./BrandLogo";
+import { LyricsView } from "./LyricsView";
 
 export function QueuePanel() {
   const isQueueOpen = usePlayerStore((state) => state.isQueueOpen);
@@ -15,7 +17,60 @@ export function QueuePanel() {
   const setQueueTab = usePlayerStore((state) => state.setQueueTab);
   const jumpToQueueIndex = usePlayerStore((state) => state.jumpToQueueIndex);
   const removeFromQueue = usePlayerStore((state) => state.removeFromQueue);
+  const reorderQueue = usePlayerStore((state) => state.reorderQueue);
   const playTrack = usePlayerStore((state) => state.playTrack);
+
+  // Pointer drag state for reordering upcoming tracks
+  const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+  const dragFromRef = useRef<number | null>(null);
+  const dragOverRef = useRef<number | null>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+
+  useEffect(() => {
+    if (dragFromIdx === null) return;
+
+    const handleMove = (event: PointerEvent) => {
+      const container = listRef.current;
+      if (!container) return;
+      const items = Array.from(
+        container.querySelectorAll<HTMLElement>("[data-queue-idx]"),
+      );
+      let target: number | null = null;
+      for (const el of items) {
+        const rect = el.getBoundingClientRect();
+        if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
+          target = Number(el.dataset.queueIdx);
+          break;
+        }
+      }
+      if (target !== null && target !== dragOverRef.current) {
+        dragOverRef.current = target;
+        setDragOverIdx(target);
+      }
+    };
+
+    const handleEnd = () => {
+      const from = dragFromRef.current;
+      const to = dragOverRef.current;
+      if (from !== null && to !== null && from !== to) {
+        reorderQueue(from, to);
+      }
+      dragFromRef.current = null;
+      dragOverRef.current = null;
+      setDragFromIdx(null);
+      setDragOverIdx(null);
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleEnd);
+    window.addEventListener("pointercancel", handleEnd);
+    return () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleEnd);
+      window.removeEventListener("pointercancel", handleEnd);
+    };
+  }, [dragFromIdx, reorderQueue]);
 
   const activeIdx =
     queueIndex >= 0 && queueIndex < queue.length
@@ -28,6 +83,8 @@ export function QueuePanel() {
   const upcomingEntries = queue
     .map((track, originalIndex) => ({ track, originalIndex }))
     .filter((entry) => entry.originalIndex !== activeIdx);
+
+  const activeArt = resolveMediaSrc(activeTrack?.artworkUrl);
 
   return (
     <aside
@@ -68,6 +125,21 @@ export function QueuePanel() {
                 <span className="bg-accent absolute right-0 bottom-0 left-0 h-[2px] rounded-full" />
               )}
             </button>
+
+            <button
+              type="button"
+              onClick={() => setQueueTab("lyrics")}
+              className={`relative pb-3 text-[13.5px] font-semibold transition ${
+                queueTab === "lyrics"
+                  ? "text-white"
+                  : "text-zinc-500 hover:text-zinc-200"
+              }`}
+            >
+              Letras
+              {queueTab === "lyrics" && (
+                <span className="bg-accent absolute right-0 bottom-0 left-0 h-[2px] rounded-full" />
+              )}
+            </button>
           </div>
 
           <button
@@ -81,6 +153,11 @@ export function QueuePanel() {
         </div>
 
         {/* Contenido */}
+        {queueTab === "lyrics" ? (
+          <div key="lyrics" className="animate-view-enter flex min-h-0 flex-1 flex-col pt-3">
+            <LyricsView />
+          </div>
+        ) : (
         <div key={queueTab} className="animate-view-enter flex-1 overflow-y-auto px-2.5 py-3">
           {queueTab === "queue" ? (
             !activeTrack && upcomingEntries.length === 0 ? (
@@ -92,12 +169,11 @@ export function QueuePanel() {
                   Tu cola está vacía
                 </p>
                 <p className="mt-1 text-[11.5px] leading-relaxed text-zinc-500">
-                  Reproduce una canción o importa una playlist para verla aquí.
+                  Reproduce una canción o agrega música local para verla aquí.
                 </p>
               </div>
             ) : (
               <div className="flex flex-col gap-4">
-                {/* Pista activa siempre fijada arriba */}
                 {activeTrack && (
                   <section>
                     <p className="mb-1.5 px-2 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
@@ -105,9 +181,9 @@ export function QueuePanel() {
                     </p>
                     <div className="queue-active-row flex items-center gap-2.5 rounded-xl px-2.5 py-2">
                       <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/10">
-                        {activeTrack.artworkUrl ? (
+                        {activeArt ? (
                           <img
-                            src={activeTrack.artworkUrl}
+                            src={activeArt}
                             alt={activeTrack.title}
                             className="h-full w-full object-cover"
                           />
@@ -137,64 +213,103 @@ export function QueuePanel() {
                   </section>
                 )}
 
-                {/* Siguientes pistas */}
                 {upcomingEntries.length > 0 && (
                   <section>
                     <p className="mb-1.5 px-2 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
                       A continuación ({upcomingEntries.length})
                     </p>
-                    <ul className="flex flex-col gap-0.5">
-                      {upcomingEntries.map(({ track, originalIndex }) => (
-                        <li
-                          key={`${track.id}-${originalIndex}`}
-                          className="group relative"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => jumpToQueueIndex(originalIndex)}
-                            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-all duration-150 hover:bg-white/[0.055]"
+                    <ul ref={listRef} className="flex flex-col gap-0.5">
+                      {upcomingEntries.map(({ track, originalIndex }) => {
+                        const art = resolveMediaSrc(track.artworkUrl);
+                        const isDraggingThis = dragFromIdx === originalIndex;
+                        const isDropTarget =
+                          dragOverIdx === originalIndex &&
+                          dragFromIdx !== null &&
+                          dragFromIdx !== originalIndex;
+                        const insertAfter =
+                          isDropTarget && dragFromIdx < originalIndex;
+
+                        return (
+                          <li
+                            key={`${track.id}-${originalIndex}`}
+                            data-queue-idx={originalIndex}
+                            className={`group relative rounded-xl transition-opacity ${
+                              isDraggingThis ? "opacity-40 scale-[0.98]" : "opacity-100"
+                            }`}
                           >
-                            <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/[0.07]">
-                              {track.artworkUrl ? (
-                                <img
-                                  src={track.artworkUrl}
-                                  alt={track.title}
-                                  loading="lazy"
-                                  decoding="async"
-                                  className="h-full w-full object-cover"
-                                />
-                              ) : (
-                                <Disc3 className="h-4 w-4 text-zinc-500" />
-                              )}
+                            {isDropTarget && !insertAfter && (
+                              <span className="bg-accent pointer-events-none absolute top-0 right-2 left-2 z-10 h-[2px] rounded-full shadow-[0_0_8px_var(--sc-accent)]" />
+                            )}
+
+                            <div className="flex w-full items-center gap-1 rounded-xl px-1 py-1.5 transition-colors hover:bg-white/[0.055]">
+                              <button
+                                type="button"
+                                onPointerDown={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  dragFromRef.current = originalIndex;
+                                  dragOverRef.current = originalIndex;
+                                  setDragFromIdx(originalIndex);
+                                  setDragOverIdx(originalIndex);
+                                }}
+                                title="Arrastrar para reordenar"
+                                className="flex h-7 w-4 shrink-0 cursor-grab items-center justify-center text-zinc-600 opacity-0 transition hover:text-zinc-300 group-hover:opacity-100 active:cursor-grabbing"
+                              >
+                                <GripVertical className="h-3.5 w-3.5" />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => jumpToQueueIndex(originalIndex)}
+                                className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                              >
+                                <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/[0.07]">
+                                  {art ? (
+                                    <img
+                                      src={art}
+                                      alt={track.title}
+                                      loading="lazy"
+                                      decoding="async"
+                                      className="h-full w-full object-cover"
+                                    />
+                                  ) : (
+                                    <Disc3 className="h-4 w-4 text-zinc-500" />
+                                  )}
+                                </div>
+
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-[13px] font-medium text-zinc-200 group-hover:text-white">
+                                    {track.title}
+                                  </p>
+                                  <p className="truncate text-[11.5px] text-zinc-400">
+                                    {track.artist}
+                                  </p>
+                                </div>
+
+                                <span className="shrink-0 pr-1.5 text-[11.5px] tabular-nums text-zinc-500 group-hover:hidden">
+                                  {formatDuration(track.durationMs)}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  removeFromQueue(originalIndex);
+                                }}
+                                title="Quitar de la cola"
+                                className="mr-1 hidden shrink-0 rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white group-hover:inline-flex"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
                             </div>
 
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-[13px] font-medium text-zinc-200 group-hover:text-white">
-                                {track.title}
-                              </p>
-                              <p className="truncate text-[11.5px] text-zinc-400">
-                                {track.artist}
-                              </p>
-                            </div>
-
-                            <span className="shrink-0 text-[11.5px] tabular-nums text-zinc-500 group-hover:hidden">
-                              {formatDuration(track.durationMs)}
-                            </span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              removeFromQueue(originalIndex);
-                            }}
-                            title="Quitar de la cola"
-                            className="absolute top-1/2 right-2.5 hidden -translate-y-1/2 rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white group-hover:inline-flex"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        </li>
-                      ))}
+                            {isDropTarget && insertAfter && (
+                              <span className="bg-accent pointer-events-none absolute right-2 bottom-0 left-2 z-10 h-[2px] rounded-full shadow-[0_0_8px_var(--sc-accent)]" />
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </section>
                 )}
@@ -216,21 +331,20 @@ export function QueuePanel() {
             <ul className="flex flex-col gap-0.5">
               {history.map((track, idx) => {
                 const isActive = currentTrack?.id === track.id;
+                const art = resolveMediaSrc(track.artworkUrl);
                 return (
                   <li key={`${track.id}-${idx}`}>
                     <button
                       type="button"
                       onClick={() => playTrack(track)}
                       className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition ${
-                        isActive
-                          ? "queue-active-row"
-                          : "hover:bg-white/[0.055]"
+                        isActive ? "queue-active-row" : "hover:bg-white/[0.055]"
                       }`}
                     >
                       <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/[0.07]">
-                        {track.artworkUrl ? (
+                        {art ? (
                           <img
-                            src={track.artworkUrl}
+                            src={art}
                             alt={track.title}
                             loading="lazy"
                             decoding="async"
@@ -260,6 +374,7 @@ export function QueuePanel() {
             </ul>
           )}
         </div>
+        )}
       </div>
     </aside>
   );

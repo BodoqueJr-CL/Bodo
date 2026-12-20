@@ -2,12 +2,12 @@ import { X } from "lucide-react";
 import { useEffect } from "react";
 import { CreatePlaylistModal } from "./components/CreatePlaylistModal";
 import { ExpandedPlayerOverlay } from "./components/ExpandedPlayerOverlay";
-import { ImportPlaylistModal } from "./components/ImportPlaylistModal";
 import { MainView } from "./components/MainView";
 import { PlayerBar } from "./components/PlayerBar";
 import { QueuePanel } from "./components/QueuePanel";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
+import { YouTubePlayerDock } from "./components/YouTubePlayerDock";
 import { usePlayerStore } from "./stores/usePlayerStore";
 
 export default function App() {
@@ -32,7 +32,16 @@ export default function App() {
     root.dataset.motion = settings.motion;
   }, [settings.accentTheme, settings.density, settings.motion]);
 
-  // Atajos globales de teclado
+  // Bloquear menú contextual nativo del navegador / WebView2
+  useEffect(() => {
+    const onContextMenu = (event: MouseEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("contextmenu", onContextMenu);
+    return () => window.removeEventListener("contextmenu", onContextMenu);
+  }, []);
+
+  // Atajos globales de teclado (y bloqueo de atajos de navegador / DevTools)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -41,17 +50,51 @@ export default function App() {
         target?.tagName === "TEXTAREA" ||
         target?.isContentEditable;
 
+      const key = event.key.toLowerCase();
+      const mod = event.ctrlKey || event.metaKey;
+
+      // Bloquear atajos propios del navegador / WebView2
+      if (
+        event.key === "F3" ||
+        event.key === "F5" ||
+        event.key === "F7" ||
+        event.key === "F12" ||
+        (event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) ||
+        (mod && event.shiftKey && (key === "i" || key === "j" || key === "c" || key === "r")) ||
+        (mod &&
+          !event.shiftKey &&
+          (key === "r" ||
+            key === "p" ||
+            key === "s" ||
+            key === "u" ||
+            key === "f" ||
+            key === "g" ||
+            key === "+" ||
+            key === "=" ||
+            key === "-" ||
+            key === "0"))
+      ) {
+        event.preventDefault();
+        return;
+      }
+
       const store = usePlayerStore.getState();
 
-      if ((event.ctrlKey || event.metaKey) && event.key === ",") {
+      if (mod && !event.shiftKey && key === "n") {
+        event.preventDefault();
+        store.openCreateModal("menu");
+        return;
+      }
+
+      if (mod && event.key === ",") {
         event.preventDefault();
         store.openSettings("audio");
         return;
       }
 
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "i") {
+      if (mod && key === "i") {
         event.preventDefault();
-        store.setImportModalOpen(true);
+        store.openCreateModal("import");
         return;
       }
 
@@ -100,8 +143,8 @@ export default function App() {
 
       <PlayerBar />
 
-      {/* Modales y vista expandida */}
-      <ImportPlaylistModal />
+      {/* Modales, reproductor YouTube y vista expandida */}
+      <YouTubePlayerDock />
       <CreatePlaylistModal />
       <ExpandedPlayerOverlay />
 

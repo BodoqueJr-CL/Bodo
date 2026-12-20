@@ -1,6 +1,13 @@
+import { convertFileSrc } from "@tauri-apps/api/core";
 import Hls from "hls.js";
 import type { AppSettings, AudioQuality, Track } from "../types/music";
-import { resolveTrackStream } from "./soundcloud";
+import {
+  resolveMediaSrc,
+  resolveTrackStream,
+  resolveYouTubeAudioStream,
+  syncWindowsAudioSession,
+} from "./soundcloud";
+import { youtubeEngine } from "./youtubeEngine";
 
 export interface AudioCallbacks {
   onTimeUpdate: (currentTimeSec: number, durationSec: number) => void;
@@ -11,6 +18,8 @@ export interface AudioCallbacks {
   onError: (message: string) => void;
   onPrev: () => void;
   onNext: () => void;
+  onResolvedYouTubeId?: (trackId: string, videoId: string) => void;
+  onBackendChange?: (backend: "html" | "youtube") => void;
 }
 
 type AudioSettingsSlice = Pick<
@@ -31,13 +40,35 @@ const EQ_FREQUENCIES: { freq: number; type: BiquadFilterType }[] = [
   { freq: 14000, type: "highshelf" },
 ];
 
+export function toPerceptualGain(sliderValue: number): number {
+  const clamped = Math.max(0, Math.min(1, sliderValue));
+  if (clamped <= 0.002) return 0;
+  return Math.pow(clamped, 2.8);
+}
+
+export function usesYouTubePlayback(track: Track | null | undefined): boolean {
+  if (!track || track.isLocal) return false;
+  return (
+    Boolean(track.youtubeVideoId) ||
+    track.sourcePlatform === "youtube" ||
+    track.sourcePlatform === "spotify"
+  );
+}
+
 class AudioEngine {
   private audio: HTMLAudioElement;
   private hls: Hls | null = null;
   private loadToken = 0;
   private callbacks: AudioCallbacks | null = null;
+  private activeBackend: "html" | "youtube" = "html";
+  private currentTrackId: string | null = null;
+  private currentTrack: Track | null = null;
+  private currentTrackViaYtDlp = false;
+  private ytDlpRetryAttempted = false;
+  private currentVolume = 0.72;
+  private currentPlaybackRate = 1;
 
-  // Lazy Web Audio EQ / normalization graph
+  // Lazy Web Audio EQ / normalization graph (for SoundCloud & local tracks)
   private audioCtx: AudioContext | null = null;
   private eqFilters: BiquadFilterNode[] = [];
   private compressorNode: DynamicsCompressorNode | null = null;
@@ -61,6 +92,44 @@ class AudioEngine {
     this.callbacks = callbacks;
     this.setVolume(initialVolume);
     this.bindMediaSessionHandlers();
+
+    youtubeEngine.init({
+      onTimeUpdate: (cur, dur) => {
+        if (this.activeBackend === "youtube") {
+          this.callbacks?.onTimeUpdate(cur, dur);
+        }
+      },
+      onEnded: () => {
+        if (this.activeBackend === "youtube") {
+          this.callbacks?.onEnded();
+        }
+      },
+      onPlaying: () => {
+        if (this.activeBackend === "youtube") {
+          this.callbacks?.onPlaying();
+        }
+      },
+      onPause: () => {
+        if (this.activeBackend === "youtube") {
+          this.callbacks?.onPause();
+        }
+      },
+      onBuffering: () => {
+        if (this.activeBackend === "youtube") {
+          this.callbacks?.onBuffering();
+        }
+      },
+      onError: (msg) => {
+        if (this.activeBackend === "youtube") {
+          this.callbacks?.onError(msg);
+        }
+      },
+      onResolvedVideoId: (videoId) => {
+        if (this.currentTrackId) {
+          this.callbacks?.onResolvedYouTubeId?.(this.currentTrackId, videoId);
+        }
+      },
+    });
   }
 
   private ensureAudioGraph() {
@@ -138,7 +207,10 @@ class AudioEngine {
     this.eqBands = [...settings.eqBands] as [number, number, number, number, number];
     this.normalizeVolume = settings.normalizeVolume;
     this.lowRamBuffer = settings.lowRamBuffer;
-    this.audio.playbackRate = Math.max(0.5, Math.min(2, settings.playbackRate || 1));
+    const rate = Math.max(0.5, Math.min(2, settings.playbackRate || 1));
+    this.currentPlaybackRate = rate;
+    this.audio.playbackRate = rate;
+    youtubeEngine.setPlaybackRate(rate);
 
     if (settings.eqEnabled || settings.normalizeVolume) {
       this.ensureAudioGraph();
@@ -148,7 +220,7 @@ class AudioEngine {
 
   private bindAudioEvents() {
     this.audio.addEventListener("timeupdate", () => {
-      if (!this.callbacks) return;
+      if (this.activeBackend !== "html" || !this.callbacks) return;
       const duration = Number.isFinite(this.audio.duration)
         ? this.audio.duration
         : 0;
@@ -156,26 +228,39 @@ class AudioEngine {
     });
 
     this.audio.addEventListener("ended", () => {
-      this.callbacks?.onEnded();
+      if (this.activeBackend === "html") this.callbacks?.onEnded();
     });
 
     this.audio.addEventListener("playing", () => {
-      this.callbacks?.onPlaying();
+      if (this.activeBackend === "html") {
+        this.callbacks?.onPlaying();
+        syncWindowsAudioSession();
+        setTimeout(() => syncWindowsAudioSession(), 400);
+      }
     });
 
     this.audio.addEventListener("pause", () => {
-      if (!this.audio.ended) {
+      if (this.activeBackend === "html" && !this.audio.ended) {
         this.callbacks?.onPause();
       }
     });
 
     this.audio.addEventListener("waiting", () => {
-      this.callbacks?.onBuffering();
+      if (this.activeBackend === "html") this.callbacks?.onBuffering();
     });
 
     this.audio.addEventListener("error", () => {
-      if (this.audio.src) {
-        this.callbacks?.onError("Error al reproducir el stream de audio.");
+      if (this.activeBackend === "html" && this.audio.src) {
+        if (
+          this.currentTrackViaYtDlp &&
+          !this.ytDlpRetryAttempted &&
+          this.currentTrack
+        ) {
+          this.ytDlpRetryAttempted = true;
+          void this.retryYtDlpFresh(this.currentTrack, this.loadToken);
+          return;
+        }
+        this.callbacks?.onError("Error al reproducir el archivo o stream de audio.");
       }
     });
   }
@@ -195,18 +280,6 @@ class AudioEngine {
       navigator.mediaSession.setActionHandler("nexttrack", () => {
         this.callbacks?.onNext();
       });
-      navigator.mediaSession.setActionHandler("seekto", (details) => {
-        if (
-          typeof details.seekTime === "number" &&
-          Number.isFinite(this.audio.duration) &&
-          this.audio.duration > 0
-        ) {
-          this.audio.currentTime = Math.max(
-            0,
-            Math.min(this.audio.duration, details.seekTime),
-          );
-        }
-      });
     } catch {
       // Some WebView implementations omit specific mediaSession actions.
     }
@@ -217,12 +290,11 @@ class AudioEngine {
       return;
     }
     try {
+      const art = resolveMediaSrc(track.artworkUrl);
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title,
         artist: track.artist,
-        artwork: track.artworkUrl
-          ? [{ src: track.artworkUrl, sizes: "500x500", type: "image/jpeg" }]
-          : [],
+        artwork: art ? [{ src: art, sizes: "500x500", type: "image/jpeg" }] : [],
       });
     } catch {
       // Ignore metadata failures.
@@ -236,20 +308,186 @@ class AudioEngine {
     }
   }
 
+  private stopHtmlAudio() {
+    this.destroyHls();
+    this.audio.pause();
+    this.audio.removeAttribute("src");
+    this.audio.load();
+  }
+
+  private async retryYtDlpFresh(track: Track, token: number) {
+    if (token !== this.loadToken) return;
+    try {
+      const resolved = await resolveYouTubeAudioStream(
+        track.title,
+        track.artist,
+        track.durationMs,
+        null,
+        this.audioQuality,
+        true,
+      );
+      if (token !== this.loadToken) return;
+      this.callbacks?.onResolvedYouTubeId?.(track.id, resolved.videoId);
+      this.currentTrack = { ...track, youtubeVideoId: resolved.videoId };
+      const playUrl = `${convertFileSrc(resolved.streamKey, "ytaudio")}?v=${token}-retry`;
+      await this.playHtmlStream(playUrl, false, token);
+    } catch (error) {
+      if (token !== this.loadToken) return;
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      const message =
+        error instanceof Error
+          ? error.message
+          : typeof error === "string"
+            ? error
+            : "No se pudo reproducir el audio con yt-dlp.";
+      this.callbacks?.onError(message);
+    }
+  }
+
+  private async playHtmlStream(url: string, isHls: boolean, token: number) {
+    if (token !== this.loadToken) return;
+
+    if (isHls && Hls.isSupported()) {
+      const hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+        maxBufferLength: this.lowRamBuffer ? 15 : 30,
+        maxMaxBufferLength: this.lowRamBuffer ? 30 : 60,
+        backBufferLength: this.lowRamBuffer ? 8 : 15,
+      });
+      this.hls = hls;
+
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (token !== this.loadToken) return;
+        if (data.fatal) {
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            hls.startLoad();
+          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls.recoverMediaError();
+          } else {
+            this.destroyHls();
+            if (
+              this.currentTrackViaYtDlp &&
+              !this.ytDlpRetryAttempted &&
+              this.currentTrack
+            ) {
+              this.ytDlpRetryAttempted = true;
+              void this.retryYtDlpFresh(this.currentTrack, token);
+              return;
+            }
+            this.callbacks?.onError(
+              "No se pudo decodificar este stream de audio.",
+            );
+          }
+        }
+      });
+
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (token !== this.loadToken) return;
+        this.audio.playbackRate = this.currentPlaybackRate;
+        this.resumeContextIfNeeded();
+        void this.audio.play().catch(() => {
+          this.callbacks?.onPause();
+        });
+      });
+
+      hls.loadSource(url);
+      hls.attachMedia(this.audio);
+    } else {
+      this.audio.src = url;
+      this.audio.load();
+      this.audio.playbackRate = this.currentPlaybackRate;
+      this.resumeContextIfNeeded();
+      await this.audio.play();
+    }
+  }
+
   public async loadAndPlay(track: Track) {
     const token = ++this.loadToken;
+    this.currentTrackId = track.id;
+    this.currentTrack = track;
+    this.currentTrackViaYtDlp = false;
+    this.ytDlpRetryAttempted = false;
     this.callbacks?.onBuffering();
     this.updateMediaMetadata(track);
+
+    // 1. Spotify & YouTube tracks -> always yt-dlp pure audio via local disk cache + HTMLAudio
+    //    (with Web Audio EQ & normalization). Never opens YouTube video IFrame.
+    if (usesYouTubePlayback(track)) {
+      this.activeBackend = "html";
+      this.callbacks?.onBackendChange?.("html");
+      youtubeEngine.stop();
+
+      if (this.eqEnabled || this.normalizeVolume) {
+        this.ensureAudioGraph();
+      }
+      this.resumeContextIfNeeded();
+      this.stopHtmlAudio();
+
+      try {
+        const resolved = await resolveYouTubeAudioStream(
+          track.title,
+          track.artist,
+          track.durationMs,
+          track.youtubeVideoId ?? null,
+          this.audioQuality,
+          false,
+        );
+        if (token !== this.loadToken) return;
+
+        this.callbacks?.onResolvedYouTubeId?.(track.id, resolved.videoId);
+        if (!track.youtubeVideoId) {
+          this.currentTrack = { ...track, youtubeVideoId: resolved.videoId };
+        }
+
+        const playUrl = `${convertFileSrc(resolved.streamKey, "ytaudio")}?v=${token}`;
+        this.currentTrackViaYtDlp = true;
+        this.ytDlpRetryAttempted = false;
+        await this.playHtmlStream(playUrl, false, token);
+      } catch (error) {
+        if (token !== this.loadToken) return;
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        const message =
+          error instanceof Error
+            ? error.message
+            : typeof error === "string"
+              ? error
+              : "No se pudo reproducir el audio con yt-dlp.";
+        this.callbacks?.onError(message);
+      }
+      return;
+    }
+
+    // 2. SoundCloud & Local tracks -> HTMLAudio (+ optional HLS & Web Audio EQ)
+    this.activeBackend = "html";
+    this.callbacks?.onBackendChange?.("html");
+    youtubeEngine.stop();
 
     if (this.eqEnabled || this.normalizeVolume) {
       this.ensureAudioGraph();
     }
     this.resumeContextIfNeeded();
+    this.stopHtmlAudio();
 
-    this.destroyHls();
-    this.audio.pause();
-    this.audio.removeAttribute("src");
-    this.audio.load();
+    if (track.isLocal && track.localPath) {
+      try {
+        const localUrl = convertFileSrc(track.localPath);
+        if (token !== this.loadToken) return;
+        this.audio.src = localUrl;
+        this.audio.load();
+        this.audio.playbackRate = this.currentPlaybackRate;
+        this.resumeContextIfNeeded();
+        await this.audio.play();
+      } catch (error) {
+        if (token !== this.loadToken) return;
+        const message =
+          error instanceof Error
+            ? error.message
+            : "No se pudo reproducir el archivo local.";
+        this.callbacks?.onError(message);
+      }
+      return;
+    }
 
     try {
       const stream = await resolveTrackStream(
@@ -266,48 +504,7 @@ class AudioEngine {
         stream.url.includes(".m3u8") ||
         stream.mimeType.includes("mpegurl");
 
-      if (isHls && Hls.isSupported()) {
-        const hls = new Hls({
-          enableWorker: true,
-          lowLatencyMode: false,
-          maxBufferLength: this.lowRamBuffer ? 15 : 30,
-          maxMaxBufferLength: this.lowRamBuffer ? 30 : 60,
-          backBufferLength: this.lowRamBuffer ? 8 : 15,
-        });
-        this.hls = hls;
-
-        hls.on(Hls.Events.ERROR, (_event, data) => {
-          if (token !== this.loadToken) return;
-          if (data.fatal) {
-            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-              hls.startLoad();
-            } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-              hls.recoverMediaError();
-            } else {
-              this.destroyHls();
-              this.callbacks?.onError(
-                "No se pudo decodificar esta canción de SoundCloud.",
-              );
-            }
-          }
-        });
-
-        hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          if (token !== this.loadToken) return;
-          this.resumeContextIfNeeded();
-          void this.audio.play().catch(() => {
-            this.callbacks?.onPause();
-          });
-        });
-
-        hls.loadSource(stream.url);
-        hls.attachMedia(this.audio);
-      } else {
-        this.audio.src = stream.url;
-        this.audio.load();
-        this.resumeContextIfNeeded();
-        await this.audio.play();
-      }
+      await this.playHtmlStream(stream.url, isHls, token);
     } catch (error) {
       if (token !== this.loadToken) return;
       const message =
@@ -321,6 +518,10 @@ class AudioEngine {
   }
 
   public async play() {
+    if (this.activeBackend === "youtube") {
+      youtubeEngine.play();
+      return;
+    }
     if (!this.audio.src && !this.hls) return;
     this.resumeContextIfNeeded();
     try {
@@ -331,10 +532,18 @@ class AudioEngine {
   }
 
   public pause() {
+    if (this.activeBackend === "youtube") {
+      youtubeEngine.pause();
+      return;
+    }
     this.audio.pause();
   }
 
   public seekToRatio(ratio: number) {
+    if (this.activeBackend === "youtube") {
+      youtubeEngine.seekToRatio(ratio);
+      return;
+    }
     const clamped = Math.max(0, Math.min(1, ratio));
     if (Number.isFinite(this.audio.duration) && this.audio.duration > 0) {
       this.audio.currentTime = this.audio.duration * clamped;
@@ -342,7 +551,10 @@ class AudioEngine {
   }
 
   public setVolume(volume: number) {
-    this.audio.volume = Math.max(0, Math.min(1, volume));
+    this.currentVolume = Math.max(0, Math.min(1, volume));
+    const gain = toPerceptualGain(this.currentVolume);
+    this.audio.volume = gain;
+    youtubeEngine.setGainPct(gain * 100);
   }
 }
 

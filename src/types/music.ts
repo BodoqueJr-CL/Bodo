@@ -17,6 +17,45 @@ export interface Track {
   permalinkUrl?: string | null;
   trackAuthorization?: string | null;
   transcodings?: TranscodingInfo[];
+  isLocal?: boolean;
+  localPath?: string | null;
+  sourcePlatform?: PlaylistSourcePlatform | null;
+  youtubeVideoId?: string | null;
+  audioFormat?: string | null;
+  bitrateKbps?: number | null;
+  sampleRateHz?: number | null;
+  bitDepth?: number | null;
+  customLrcPath?: string | null;
+}
+
+export interface LyricLine {
+  timeMs: number | null;
+  text: string;
+}
+
+export interface LyricsResult {
+  synced: boolean;
+  source: "custom" | "sidecar" | "embedded" | "online";
+  lines: LyricLine[];
+  filePath?: string | null;
+}
+
+export type PlaylistSourcePlatform = "soundcloud" | "spotify" | "youtube" | "local";
+
+export type PlaylistCreateMode = "menu" | "import" | "local" | "empty";
+
+export interface ImportProgress {
+  platform: string;
+  stage: string;
+  current: number;
+  total: number;
+  matched: number;
+  title?: string | null;
+}
+
+export interface SpotifyCredentialsStatus {
+  configured: boolean;
+  clientIdPreview?: string | null;
 }
 
 export interface Playlist {
@@ -27,6 +66,10 @@ export interface Playlist {
   creatorVerified?: boolean;
   artworkUrl?: string | null;
   sourceUrl?: string | null;
+  sourcePlatform?: PlaylistSourcePlatform | null;
+  localFolderPath?: string | null;
+  totalSourceTracks?: number | null;
+  truncatedAtLimit?: boolean | null;
   isImported?: boolean;
   isRemotePreview?: boolean;
   trackCount?: number;
@@ -71,6 +114,9 @@ export interface ResolvedPlaylistPayload {
   permalinkUrl: string;
   trackCount: number;
   tracks: Track[];
+  sourcePlatform?: PlaylistSourcePlatform | null;
+  totalSourceTracks?: number | null;
+  truncatedAtLimit?: boolean | null;
 }
 
 export type ResolvedResource =
@@ -83,6 +129,34 @@ export interface StreamResult {
   mimeType: string;
 }
 
+export interface YouTubeAudioResult {
+  videoId: string;
+  streamKey: string;
+  url: string;
+  protocol: string;
+  mimeType: string;
+  durationMs: number;
+  abrKbps?: number | null;
+}
+
+export interface YtDlpStatus {
+  available: boolean;
+  version?: string | null;
+  source?: string | null;
+  path?: string | null;
+}
+
+export interface YtDlpEvent {
+  state: string;
+  message: string;
+  status?: YtDlpStatus | null;
+}
+
+export interface AudioCacheInfo {
+  fileCount: number;
+  totalBytes: number;
+}
+
 export interface AppInfo {
   name: string;
   version: string;
@@ -90,7 +164,7 @@ export interface AppInfo {
 }
 
 export type AudioQuality = "high" | "standard" | "auto";
-export type AccentTheme = "orange" | "amber" | "emerald" | "violet" | "pink" | "cyan";
+export type AccentTheme = "red" | "amber" | "emerald" | "violet" | "pink" | "cyan";
 export type InterfaceDensity = "comfortable" | "compact";
 export type MotionMode = "smooth" | "reduced";
 export type EqPreset = "flat" | "bass" | "electronic" | "vocal" | "lofi" | "custom";
@@ -127,7 +201,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   normalizeVolume: false,
   playbackRate: 1,
   lowRamBuffer: false,
-  accentTheme: "orange",
+  accentTheme: "red",
   density: "comfortable",
   motion: "smooth",
   ambientGlow: true,
@@ -139,9 +213,11 @@ export type RepeatMode = "off" | "all" | "one";
 
 export type ActiveView = "home" | "search" | "library" | "liked" | "playlist" | "settings";
 
+export type LibraryTab = "playlists" | "local";
+
 export type SettingsTab = "audio" | "appearance" | "app" | "about";
 
-export type QueueTab = "queue" | "history";
+export type QueueTab = "queue" | "history" | "lyrics";
 
 export type AudioStatus = "idle" | "loading" | "playing" | "paused" | "error";
 
