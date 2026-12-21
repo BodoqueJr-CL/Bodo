@@ -39,6 +39,15 @@ body,
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 input,
@@ -74,6 +83,10 @@ span.bg-accent {
 .bodo-shell {
   background-color: var(--bodo-bg);
   transition: background-color 260ms var(--sc-ease-out);
+}
+.bodo-mobile-nav {
+  background-color: color-mix(in srgb, var(--bodo-player) 96%, transparent);
+  border-color: rgba(255, 255, 255, 0.08);
 }
 .bodo-sidebar {
   background-color: var(--bodo-sidebar);
@@ -245,6 +258,37 @@ html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-modal {
 }
 html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-input {
   background-color: rgba(255, 255, 255, 0.085);
+}
+
+@media (max-width: 767px) {
+  html[data-theme="liquid-glass"] .bodo-workspace {
+    padding: 6px 6px 4px 6px;
+    gap: 6px;
+  }
+  html[data-theme="liquid-glass"] .bodo-content-col {
+    gap: 6px;
+  }
+  html[data-theme="liquid-glass"] .bodo-player {
+    margin: 0 6px 4px 6px;
+    height: 64px;
+    border-radius: 18px;
+  }
+  html[data-theme="liquid-glass"] .bodo-mobile-nav {
+    margin: 0 6px calc(6px + env(safe-area-inset-bottom, 0px)) 6px;
+    padding-bottom: 0;
+    border-radius: 18px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background-color: color-mix(in srgb, var(--bodo-player) 65%, transparent);
+    backdrop-filter: blur(26px) saturate(190%);
+    -webkit-backdrop-filter: blur(26px) saturate(190%);
+  }
+  html[data-theme="greenify"] .bodo-workspace {
+    padding: 4px 4px 0 4px;
+    gap: 4px;
+  }
+  html[data-theme="greenify"] .bodo-content-col {
+    gap: 4px;
+  }
 }
 
 /* ====== Tema: Greenify ====== */

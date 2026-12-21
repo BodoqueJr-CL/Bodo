@@ -150,7 +150,7 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
         ref={containerRef}
         onWheel={startReading}
         onTouchMove={startReading}
-        className="lyrics-scroll relative min-h-0 flex-1 overflow-y-auto px-5"
+        className="lyrics-scroll relative min-h-0 flex-1 overflow-y-auto px-4 sm:px-5"
         style={{
           maskImage:
             "linear-gradient(to bottom, transparent 0, #000 9%, #000 86%, transparent 100%)",
@@ -176,12 +176,12 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
           </div>
         ) : (
           <div
-            className={`flex flex-col ${full ? "gap-7 py-[36vh]" : "gap-4 py-[38%]"}`}
+            className={`flex flex-col ${full ? "gap-5 sm:gap-7 py-[26vh] sm:py-[36vh]" : "gap-4 py-[38%]"}`}
           >
             {lyrics.lines.map((line, i) => {
               const isGap = !line.text;
               const sizeClass = full
-                ? "text-[clamp(28px,3.2vw,44px)] leading-[1.18]"
+                ? "text-[clamp(22px,6vw,42px)] leading-[1.2]"
                 : "text-[19px] leading-[1.25]";
 
               if (!lyrics.synced || line.timeMs === null) {

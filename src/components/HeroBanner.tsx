@@ -72,7 +72,7 @@ export function HeroBanner() {
 
   return (
     <section
-      className="bodo-hero app-chrome relative flex h-[200px] w-full items-center overflow-hidden rounded-2xl px-8 ring-1 ring-white/[0.08] transition-[background] duration-700"
+      className="bodo-hero app-chrome relative flex min-h-[156px] sm:h-[200px] w-full items-center overflow-hidden rounded-2xl px-4 py-4 pb-8 sm:px-8 sm:py-0 ring-1 ring-white/[0.08] transition-[background] duration-700"
       style={{ background: slide.gradient }}
     >
       <div
@@ -119,18 +119,18 @@ export function HeroBanner() {
         </div>
 
         <div key={activeSlide} className="animate-view-enter flex min-w-0 flex-1 flex-col items-start">
-          <h1 className="text-2xl sm:text-[28px] font-extrabold leading-tight tracking-tight text-white drop-shadow-sm">
+          <h1 className="text-[20px] sm:text-[28px] font-extrabold leading-tight tracking-tight text-white drop-shadow-sm">
             {slide.title}
           </h1>
-          <p className="mt-1.5 max-w-md text-[13.5px] font-medium text-white/85">
+          <p className="mt-1 sm:mt-1.5 max-w-md text-[12.5px] sm:text-[13.5px] leading-snug font-medium text-white/85">
             {slide.subtitle}
           </p>
 
-          <div className="mt-4">
+          <div className="mt-3 sm:mt-4">
             <button
               type="button"
               onClick={handlePrimaryCta}
-              className="bg-accent accent-shadow inline-flex items-center gap-2 rounded-full px-5 py-2 text-[13px] font-bold text-white transition-all hover:scale-[1.03] active:scale-[0.97]"
+              className="bg-accent accent-shadow inline-flex items-center gap-2 rounded-full px-4 py-1.5 sm:px-5 sm:py-2 text-[12.5px] sm:text-[13px] font-bold text-white transition-all hover:scale-[1.03] active:scale-[0.97]"
             >
               <CtaIcon className={`h-3.5 w-3.5 ${activeSlide === 0 ? "fill-current" : ""}`} />
               {slide.cta}
@@ -140,7 +140,7 @@ export function HeroBanner() {
       </div>
 
       {/* Puntos del carrusel */}
-      <div className="relative z-10 mt-auto mb-3.5 flex items-center gap-1.5 self-end">
+      <div className="absolute right-4 bottom-3 z-10 sm:static sm:mt-auto sm:mb-3.5 flex items-center gap-1.5 sm:self-end">
         {SLIDES.map((_, idx) => (
           <button
             key={idx}

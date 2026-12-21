@@ -201,11 +201,11 @@ export function CreatePlaylistModal() {
 
   return (
     <div
-      className="animate-backdrop-fade fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="animate-backdrop-fade fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 backdrop-blur-sm"
       onClick={handleClose}
     >
       <div
-        className="bodo-modal animate-modal-pop w-full max-w-md rounded-2xl border border-white/[0.1] p-6 shadow-2xl"
+        className="bodo-modal animate-modal-pop max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-white/[0.1] p-5 sm:p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cabecera común */}
@@ -234,7 +234,7 @@ export function CreatePlaylistModal() {
                   : mode === "import"
                     ? "Importar desde enlace"
                     : mode === "local"
-                      ? "Playlist desde tu PC"
+                      ? "Playlist de música local"
                       : "Playlist vacía"}
               </h2>
               <p className="truncate text-[12px] text-zinc-400">
@@ -292,7 +292,7 @@ export function CreatePlaylistModal() {
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-[13.5px] font-semibold text-white">
-                  Crear desde tu PC
+                  Música local
                 </p>
                 <p className="mt-0.5 text-[11.5px] text-zinc-400">
                   Elige una carpeta o archivos locales (MP3, FLAC, WAV, M4A...)

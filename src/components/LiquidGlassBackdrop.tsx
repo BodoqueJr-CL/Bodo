@@ -90,7 +90,8 @@ export function LiquidGlassBackdrop() {
     document.documentElement.dataset.liquidWebgl = "on";
 
     const syncAll = () => {
-      engine.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
+      const mobileCap = window.innerWidth < 768 ? 1 : (window.devicePixelRatio || 1);
+      engine.resize(window.innerWidth, window.innerHeight, mobileCap);
       engine.setPanels(measureLiquidPanels());
     };
 

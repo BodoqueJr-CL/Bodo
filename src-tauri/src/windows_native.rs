@@ -1,3 +1,4 @@
+#[cfg(windows)]
 use std::sync::Arc;
 #[cfg(windows)]
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -10,10 +11,12 @@ use tauri::Manager;
 
 /// Si es `true`, al cerrar la ventana la app pasa a segundo plano (bandeja del sistema).
 pub static CLOSE_TO_TRAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+#[cfg(desktop)]
 static BACKGROUND_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Oculta el WebView2 (deja de renderizar y de usar GPU) cuando la ventana está
 /// minimizada o en la bandeja, y lo restaura al volver. El audio sigue sonando.
+#[cfg(desktop)]
 pub fn apply_background_visibility(window: &tauri::WebviewWindow, hidden: bool) {
     if BACKGROUND_HIDDEN.swap(hidden, std::sync::atomic::Ordering::Relaxed) == hidden {
         return;

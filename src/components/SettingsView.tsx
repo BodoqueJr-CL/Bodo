@@ -1,4 +1,5 @@
 import {
+  ArrowLeftRight,
   Check,
   ChevronDown,
   Cpu,
@@ -30,10 +31,12 @@ import {
 } from "../types/music";
 import { ColorPicker } from "./ColorPicker";
 import { SmoothSlider } from "./SmoothSlider";
+import { SyncPanel } from "./SyncPanel";
 
 const TABS: { id: SettingsTab; label: string; icon: typeof SlidersHorizontal }[] = [
   { id: "audio", label: "Sonido", icon: SlidersHorizontal },
   { id: "appearance", label: "Diseño", icon: Palette },
+  { id: "sync", label: "Sincronizar", icon: ArrowLeftRight },
   { id: "app", label: "Sistema", icon: Cpu },
   { id: "about", label: "Acerca de", icon: Info },
 ];
@@ -243,17 +246,17 @@ function SettingCard({
   children: React.ReactNode;
 }) {
   return (
-    <section className="bodo-surface-card rounded-2xl p-5 ring-1 ring-white/[0.06]">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h3 className="text-[15px] font-bold text-white">{title}</h3>
+    <section className="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[14.5px] sm:text-[15px] font-bold text-white">{title}</h3>
           {subtitle && (
-            <p className="mt-0.5 text-[12.5px] text-zinc-400">{subtitle}</p>
+            <p className="mt-0.5 text-[12px] sm:text-[12.5px] text-zinc-400">{subtitle}</p>
           )}
         </div>
         {right && <div className="shrink-0">{right}</div>}
       </div>
-      <div className="mt-4">{children}</div>
+      <div className="mt-3.5 sm:mt-4">{children}</div>
     </section>
   );
 }
@@ -446,21 +449,22 @@ export function SettingsView() {
 
   const cacheBytes = audioCacheInfo?.totalBytes ?? 0;
   const cacheFiles = audioCacheInfo?.fileCount ?? 0;
+  const isAndroid = appInfo?.os?.toLowerCase() === "android";
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 pb-10">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 sm:gap-6 pb-8 sm:pb-10">
       <div>
-        <h1 className="text-2xl font-extrabold tracking-tight text-white">
+        <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">
           Ajustes
         </h1>
-        <p className="mt-1 text-[13px] text-zinc-400">
-          Personaliza el sonido, la apariencia y el mantenimiento local de tu reproductor.
+        <p className="mt-0.5 sm:mt-1 text-[12.5px] sm:text-[13px] text-zinc-400">
+          Personaliza el sonido, la apariencia y la sincronización de tu reproductor.
         </p>
       </div>
 
-      <div className="flex flex-col gap-6 md:flex-row">
-        {/* Rail izquierdo de secciones */}
-        <nav className="app-chrome flex md:w-52 shrink-0 flex-row md:flex-col gap-1 overflow-x-auto pb-1 md:pb-0">
+      <div className="flex flex-col gap-4 sm:gap-6 md:flex-row">
+        {/* Rail izquierdo de secciones (horizontal scrollable en móvil) */}
+        <nav className="no-scrollbar app-chrome -mx-1 flex md:mx-0 md:w-52 shrink-0 flex-row md:flex-col gap-1.5 md:gap-1 overflow-x-auto px-1 pb-1 md:px-0 md:pb-0">
           {TABS.map(({ id, label, icon: Icon }) => {
             const active = settingsTab === id;
             return (
@@ -468,10 +472,10 @@ export function SettingsView() {
                 key={id}
                 type="button"
                 onClick={() => openSettings(id)}
-                className={`relative flex shrink-0 items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-[13px] font-medium transition-all duration-200 ${
+                className={`relative flex shrink-0 items-center gap-2 md:gap-2.5 rounded-full md:rounded-xl px-3.5 py-2 md:py-2.5 text-[12.5px] md:text-[13px] font-medium transition-all duration-200 ${
                   active
-                    ? "nav-active-pill text-white"
-                    : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
+                    ? "nav-active-pill text-white ring-1 ring-white/[0.08] md:ring-0"
+                    : "bg-white/[0.03] md:bg-transparent text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
                 }`}
               >
                 <Icon className={`h-4 w-4 ${active ? "text-accent-soft" : ""}`} />
@@ -590,8 +594,8 @@ export function SettingsView() {
                     {EQ_BAND_LABELS.map((bandLabel, idx) => {
                       const val = settings.eqBands[idx];
                       return (
-                        <div key={bandLabel} className="flex items-center gap-3">
-                          <span className="w-14 text-[12px] font-medium tabular-nums text-zinc-400">
+                        <div key={bandLabel} className="flex items-center gap-2 sm:gap-3">
+                          <span className="w-11 sm:w-14 shrink-0 text-[11.5px] sm:text-[12px] font-medium tabular-nums text-zinc-400">
                             {bandLabel}
                           </span>
                           <SmoothSlider
@@ -602,9 +606,9 @@ export function SettingsView() {
                             ariaLabel={`Banda ${bandLabel}`}
                             formatTooltip={(v) => `${v > 0 ? `+${v}` : v} dB`}
                             onChange={(nextVal) => handleBandChange(idx, nextVal)}
-                            className="flex-1 px-1.5"
+                            className="flex-1 px-1 sm:px-1.5"
                           />
-                          <span className="w-14 text-right text-[12px] tabular-nums text-zinc-200">
+                          <span className="w-11 sm:w-14 shrink-0 text-right text-[11.5px] sm:text-[12px] tabular-nums text-zinc-200">
                             {val > 0 ? `+${val}` : val} dB
                           </span>
                         </div>
@@ -757,10 +761,15 @@ export function SettingsView() {
                     }
                   >
                     <div className="flex flex-col gap-3.5">
-                      <div className="flex items-center gap-3">
-                        <span className="w-36 shrink-0 text-[12.5px] font-medium text-zinc-200">
-                          Desenfoque
-                        </span>
+                      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                        <div className="flex items-center justify-between sm:w-36 sm:shrink-0">
+                          <span className="text-[12.5px] font-medium text-zinc-200">
+                            Desenfoque
+                          </span>
+                          <span className="sm:hidden text-[12px] tabular-nums text-zinc-300">
+                            {settings.glassBlur} px
+                          </span>
+                        </div>
                         <SmoothSlider
                           value={settings.glassBlur}
                           min={0}
@@ -769,17 +778,22 @@ export function SettingsView() {
                           ariaLabel="Desenfoque Liquid Glass"
                           formatTooltip={(v) => `${v} px`}
                           onChange={(v) => updateSettings({ glassBlur: v })}
-                          className="flex-1 px-1.5"
+                          className="flex-1 sm:px-1.5"
                         />
-                        <span className="w-14 text-right text-[12px] tabular-nums text-zinc-300">
+                        <span className="hidden sm:inline w-14 text-right text-[12px] tabular-nums text-zinc-300">
                           {settings.glassBlur} px
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-3">
-                        <span className="w-36 shrink-0 text-[12.5px] font-medium text-zinc-200">
-                          Refracción
-                        </span>
+                      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                        <div className="flex items-center justify-between sm:w-36 sm:shrink-0">
+                          <span className="text-[12.5px] font-medium text-zinc-200">
+                            Refracción
+                          </span>
+                          <span className="sm:hidden text-[12px] tabular-nums text-zinc-300">
+                            {settings.glassRefraction}%
+                          </span>
+                        </div>
                         <SmoothSlider
                           value={settings.glassRefraction}
                           min={0}
@@ -788,17 +802,22 @@ export function SettingsView() {
                           ariaLabel="Refracción Liquid Glass"
                           formatTooltip={(v) => `${v}%`}
                           onChange={(v) => updateSettings({ glassRefraction: v })}
-                          className="flex-1 px-1.5"
+                          className="flex-1 sm:px-1.5"
                         />
-                        <span className="w-14 text-right text-[12px] tabular-nums text-zinc-300">
+                        <span className="hidden sm:inline w-14 text-right text-[12px] tabular-nums text-zinc-300">
                           {settings.glassRefraction}%
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-3">
-                        <span className="w-36 shrink-0 text-[12.5px] font-medium text-zinc-200">
-                          Dispersión cromática
-                        </span>
+                      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                        <div className="flex items-center justify-between sm:w-36 sm:shrink-0">
+                          <span className="text-[12.5px] font-medium text-zinc-200">
+                            Dispersión cromática
+                          </span>
+                          <span className="sm:hidden text-[12px] tabular-nums text-zinc-300">
+                            {settings.glassDispersion}%
+                          </span>
+                        </div>
                         <SmoothSlider
                           value={settings.glassDispersion}
                           min={0}
@@ -807,17 +826,22 @@ export function SettingsView() {
                           ariaLabel="Dispersión cromática Liquid Glass"
                           formatTooltip={(v) => `${v}%`}
                           onChange={(v) => updateSettings({ glassDispersion: v })}
-                          className="flex-1 px-1.5"
+                          className="flex-1 sm:px-1.5"
                         />
-                        <span className="w-14 text-right text-[12px] tabular-nums text-zinc-300">
+                        <span className="hidden sm:inline w-14 text-right text-[12px] tabular-nums text-zinc-300">
                           {settings.glassDispersion}%
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-3">
-                        <span className="w-36 shrink-0 text-[12.5px] font-medium text-zinc-200">
-                          Brillo especular
-                        </span>
+                      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                        <div className="flex items-center justify-between sm:w-36 sm:shrink-0">
+                          <span className="text-[12.5px] font-medium text-zinc-200">
+                            Brillo especular
+                          </span>
+                          <span className="sm:hidden text-[12px] tabular-nums text-zinc-300">
+                            {settings.glassGlare}%
+                          </span>
+                        </div>
                         <SmoothSlider
                           value={settings.glassGlare}
                           min={0}
@@ -826,9 +850,9 @@ export function SettingsView() {
                           ariaLabel="Brillo especular Liquid Glass"
                           formatTooltip={(v) => `${v}%`}
                           onChange={(v) => updateSettings({ glassGlare: v })}
-                          className="flex-1 px-1.5"
+                          className="flex-1 sm:px-1.5"
                         />
-                        <span className="w-14 text-right text-[12px] tabular-nums text-zinc-300">
+                        <span className="hidden sm:inline w-14 text-right text-[12px] tabular-nums text-zinc-300">
                           {settings.glassGlare}%
                         </span>
                       </div>
@@ -1003,33 +1027,44 @@ export function SettingsView() {
                     label="Banner de bienvenida en Inicio"
                     description="Ocultarlo deja más espacio para las playlists recomendadas."
                   />
-                  <Toggle
-                    checked={settings.openQueueOnStart}
-                    onChange={(v) => updateSettings({ openQueueOnStart: v })}
-                    label="Abrir panel de Cola al iniciar"
-                    description="Controla si el panel derecho aparece abierto al lanzar la app."
-                  />
+                  {!isAndroid && (
+                    <Toggle
+                      checked={settings.openQueueOnStart}
+                      onChange={(v) => updateSettings({ openQueueOnStart: v })}
+                      label="Abrir panel de Cola al iniciar"
+                      description="Controla si el panel derecho aparece abierto al lanzar la app."
+                    />
+                  )}
                 </div>
               </SettingCard>
               </>
             );
           })()}
 
+          {/* SINCRONIZAR PC <-> ANDROID */}
+          {settingsTab === "sync" && <SyncPanel />}
+
           {/* SISTEMA */}
           {settingsTab === "app" && (
             <>
-              <SettingCard title="Segundo plano">
-                <Toggle
-                  checked={settings.closeToTray}
-                  onChange={(v) => updateSettings({ closeToTray: v })}
-                  label="Seguir sonando al cerrar la ventana"
-                  description="Al pulsar cerrar, Bodo pasa a la bandeja del sistema sin consumir GPU. Para salir usa clic derecho en su icono → Salir."
-                />
-              </SettingCard>
+              {!isAndroid && (
+                <SettingCard title="Segundo plano">
+                  <Toggle
+                    checked={settings.closeToTray}
+                    onChange={(v) => updateSettings({ closeToTray: v })}
+                    label="Seguir sonando al cerrar la ventana"
+                    description="Al pulsar cerrar, Bodo pasa a la bandeja del sistema sin consumir GPU. Para salir usa clic derecho en su icono → Salir."
+                  />
+                </SettingCard>
+              )}
 
               <SettingCard
-                title="Motor de audio YouTube (yt-dlp)"
-                subtitle="Reproduce audio puro desde YouTube usando los metadatos de tus playlists de Spotify."
+                title={
+                  isAndroid
+                    ? "Motor de audio YouTube (Nativo Android)"
+                    : "Motor de audio YouTube (yt-dlp)"
+                }
+                subtitle="Reproduce solo el audio directo desde YouTube usando los metadatos de tus playlists de Spotify."
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div
@@ -1038,48 +1073,54 @@ export function SettingsView() {
                   >
                     <span
                       className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold ring-1 ${
-                        ytDlpStatus?.available
+                        isAndroid || ytDlpStatus?.available
                           ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"
                           : "bg-white/[0.05] text-zinc-300 ring-white/[0.1]"
                       }`}
                     >
                       <span
                         className={`h-2 w-2 rounded-full ${
-                          ytDlpStatus?.available ? "bg-emerald-400" : "bg-zinc-500"
+                          isAndroid || ytDlpStatus?.available
+                            ? "bg-emerald-400"
+                            : "bg-zinc-500"
                         }`}
                       />
-                      {ytDlpStatus?.available
-                        ? `Listo · v${ytDlpStatus.version}`
-                        : "Descarga automática"}
+                      {isAndroid
+                        ? "Listo · Audio directo nativo"
+                        : ytDlpStatus?.available
+                          ? `Listo · v${ytDlpStatus.version}`
+                          : "Descarga automática"}
                     </span>
-                    {ytDlpStatus?.available && (
+                    {!isAndroid && ytDlpStatus?.available && (
                       <span className="text-[12px] text-zinc-500">
                         {ytDlpStatus.source === "managed" ? "gestionado" : "sistema"}
                       </span>
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={isUpdatingYtDlp}
-                    onClick={() => void installOrUpdateYtDlp()}
-                    className="bg-accent inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-[12.5px] font-bold text-white transition active:scale-95 disabled:opacity-50"
-                  >
-                    {isUpdatingYtDlp && (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    )}
-                    {isUpdatingYtDlp
-                      ? "Descargando..."
-                      : ytDlpStatus?.available
-                        ? "Actualizar"
-                        : "Instalar"}
-                  </button>
+                  {!isAndroid && (
+                    <button
+                      type="button"
+                      disabled={isUpdatingYtDlp}
+                      onClick={() => void installOrUpdateYtDlp()}
+                      className="bg-accent inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-[12.5px] font-bold text-white transition active:scale-95 disabled:opacity-50"
+                    >
+                      {isUpdatingYtDlp && (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      )}
+                      {isUpdatingYtDlp
+                        ? "Descargando..."
+                        : ytDlpStatus?.available
+                          ? "Actualizar"
+                          : "Instalar"}
+                    </button>
+                  )}
                 </div>
               </SettingCard>
 
               <SettingCard
                 title="Almacenamiento y mantenimiento"
-                subtitle="Todo se guarda localmente en tu PC. La caché de audio se autolimita a 500 MB."
+                subtitle="Todo se guarda localmente en tu dispositivo. La caché de audio se autolimita a 500 MB."
               >
                 <div className="mb-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
                   <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.05]">
@@ -1240,27 +1281,29 @@ export function SettingsView() {
                 )}
               </SettingCard>
 
-              <SettingCard
-                title="Atajos de teclado"
-                subtitle="Controla la reproducción rápidamente desde cualquier vista."
-              >
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {SHORTCUTS.map((s) => (
-                    <div
-                      key={s.keys}
-                      className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.025] px-3.5 py-2 ring-1 ring-white/[0.05]"
-                    >
-                      <span className="inline-flex items-center gap-2 text-[12.5px] text-zinc-300">
-                        <Keyboard className="h-3.5 w-3.5 text-zinc-500" />
-                        {s.desc}
-                      </span>
-                      <kbd className="shrink-0 rounded-md bg-black/40 px-2 py-0.5 text-[11px] font-semibold text-zinc-200 ring-1 ring-white/10">
-                        {s.keys}
-                      </kbd>
-                    </div>
-                  ))}
-                </div>
-              </SettingCard>
+              {!isAndroid && (
+                <SettingCard
+                  title="Atajos de teclado"
+                  subtitle="Controla la reproducción rápidamente desde cualquier vista."
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {SHORTCUTS.map((s) => (
+                      <div
+                        key={s.keys}
+                        className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.025] px-3.5 py-2 ring-1 ring-white/[0.05]"
+                      >
+                        <span className="inline-flex items-center gap-2 text-[12.5px] text-zinc-300">
+                          <Keyboard className="h-3.5 w-3.5 text-zinc-500" />
+                          {s.desc}
+                        </span>
+                        <kbd className="shrink-0 rounded-md bg-black/40 px-2 py-0.5 text-[11px] font-semibold text-zinc-200 ring-1 ring-white/10">
+                          {s.keys}
+                        </kbd>
+                      </div>
+                    ))}
+                  </div>
+                </SettingCard>
+              )}
             </>
           )}
 
@@ -1283,7 +1326,7 @@ export function SettingsView() {
                     </span>
                   </div>
                   <p className="mt-1 text-[13px] text-zinc-400">
-                    Reproductor de escritorio para SoundCloud, Spotify, YouTube y música local.
+                    Reproductor nativo para SoundCloud, Spotify, YouTube y música local.
                   </p>
                 </div>
               </div>

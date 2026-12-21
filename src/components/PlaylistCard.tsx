@@ -20,7 +20,7 @@ export function PlaylistCard({ card, index = 0, onOpen, onPlay }: PlaylistCardPr
     <article
       onClick={() => onOpen(card)}
       style={{ "--stagger": Math.min(index, 6) } as CSSProperties}
-      className="bodo-playlist-card animate-card-enter group flex cursor-pointer flex-col rounded-2xl p-2.5 -m-2.5 hover:-translate-y-1"
+      className="bodo-playlist-card animate-card-enter group m-0 sm:-m-2.5 flex cursor-pointer flex-col rounded-2xl p-1.5 sm:p-2.5 hover:-translate-y-1"
     >
       <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-white/[0.06] ring-1 ring-white/[0.06] transition-shadow duration-300 group-hover:shadow-xl group-hover:shadow-black/45">
         {card.artworkUrl ? (
@@ -46,9 +46,9 @@ export function PlaylistCard({ card, index = 0, onOpen, onPlay }: PlaylistCardPr
             onPlay(card);
           }}
           aria-label={`Reproducir ${card.title}`}
-          className="bg-accent accent-shadow absolute right-2.5 bottom-2.5 flex h-10 w-10 translate-y-2.5 scale-90 items-center justify-center rounded-full text-white opacity-0 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-110 active:scale-95 group-hover:translate-y-0 group-hover:scale-100 group-hover:opacity-100"
+          className="bg-accent accent-shadow absolute right-2 bottom-2 sm:right-2.5 sm:bottom-2.5 flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full text-white opacity-95 sm:opacity-0 sm:translate-y-2.5 sm:scale-90 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-110 active:scale-95 sm:group-hover:translate-y-0 sm:group-hover:scale-100 sm:group-hover:opacity-100"
         >
-          <Play className="h-4.5 w-4.5 translate-x-0.5 fill-current" />
+          <Play className="h-4 w-4 sm:h-4.5 sm:w-4.5 translate-x-0.5 fill-current" />
         </button>
       </div>
 

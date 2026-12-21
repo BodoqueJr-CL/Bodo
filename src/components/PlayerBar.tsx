@@ -75,11 +75,28 @@ export function PlayerBar() {
   return (
     <footer
       data-liquid-panel="player"
-      className="bodo-player app-chrome relative flex h-[84px] shrink-0 items-center justify-between gap-4 border-t px-4 backdrop-blur-md"
+      className="bodo-player app-chrome relative flex h-[66px] md:h-[84px] shrink-0 items-center justify-between gap-2 md:gap-4 border-t px-3 md:px-4 backdrop-blur-md"
     >
+      {/* Barra de progreso delgada arriba del mini-reproductor en móvil */}
+      {currentTrack && (
+        <div className="pointer-events-none absolute top-0 right-2 left-2 h-[2.5px] overflow-hidden rounded-full bg-white/10 md:hidden">
+          <div
+            className={`bg-accent h-full transition-[width] duration-200 ${
+              audioStatus === "loading" ? "animate-pulse" : ""
+            }`}
+            style={{
+              width:
+                audioStatus === "loading"
+                  ? "38%"
+                  : `${Math.max(0, Math.min(100, progress * 100))}%`,
+            }}
+          />
+        </div>
+      )}
+
       {ambientGlow && currentTrack && (
         <div
-          className="bodo-player-glow pointer-events-none absolute top-0 right-1/4 left-1/4 h-[1px] opacity-60 transition-opacity duration-500"
+          className="bodo-player-glow pointer-events-none hidden md:block absolute top-0 right-1/4 left-1/4 h-[1px] opacity-60 transition-opacity duration-500"
           style={{
             background:
               "linear-gradient(90deg, transparent 0%, var(--sc-accent) 50%, transparent 100%)",
@@ -87,13 +104,13 @@ export function PlayerBar() {
         />
       )}
 
-      {/* Pista actual */}
-      <div className="flex w-[28%] min-w-0 items-center gap-3">
+      {/* Pista actual (en móvil tocar abre la vista expandida con letras) */}
+      <div className="flex min-w-0 flex-1 md:flex-none md:w-[28%] items-center gap-2.5 md:gap-3">
         <button
           type="button"
           onClick={() => currentTrack && setExpandedPlayerOpen(true)}
           disabled={!currentTrack}
-          className="group relative flex h-[52px] w-[52px] shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white/[0.06] text-zinc-600 ring-1 ring-white/[0.08] transition-all hover:ring-[var(--sc-accent)]/60 disabled:hover:ring-white/[0.08]"
+          className="group relative flex h-[44px] w-[44px] md:h-[52px] md:w-[52px] shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white/[0.06] text-zinc-600 ring-1 ring-white/[0.08] transition-all hover:ring-[var(--sc-accent)]/60 disabled:hover:ring-white/[0.08]"
         >
           {currentArt ? (
             <img
@@ -106,15 +123,20 @@ export function PlayerBar() {
           )}
         </button>
 
-        <div className="min-w-0 max-w-[230px]">
+        <div
+          onClick={() => currentTrack && setExpandedPlayerOpen(true)}
+          className={`min-w-0 flex-1 md:max-w-[230px] ${currentTrack ? "cursor-pointer md:cursor-default" : ""}`}
+        >
           <p className="truncate text-[13.5px] font-semibold text-white">
             {currentTrack ? currentTrack.title : "Nada reproduciéndose"}
           </p>
           <div className="flex items-center gap-1.5">
             <p className="truncate text-[12px] text-zinc-400">
               {currentTrack
-                ? currentTrack.artist
-                : "Elige una canción o agrega música local"}
+                ? audioStatus === "loading"
+                  ? `Cargando audio · ${currentTrack.artist}`
+                  : currentTrack.artist
+                : "Elige una canción para empezar"}
             </p>
             {currentTrack?.isLocal && (
               <span
@@ -139,7 +161,7 @@ export function PlayerBar() {
               toggleLikeTrack(currentTrack);
             }}
             aria-label={isLiked ? "Quitar de Me gusta" : "Añadir a Me gusta"}
-            className={`hidden sm:inline-flex shrink-0 rounded-full p-1.5 transition ${
+            className={`hidden md:inline-flex shrink-0 rounded-full p-1.5 transition ${
               isLiked ? "text-accent animate-heart-pop" : "text-zinc-400 hover:text-white"
             }`}
           >
@@ -148,8 +170,51 @@ export function PlayerBar() {
         )}
       </div>
 
-      {/* Controles y barra de progreso suave */}
-      <div className="flex w-[44%] max-w-[600px] flex-col items-center gap-1">
+      {/* Controles compactos solo en móvil */}
+      <div className="flex md:hidden shrink-0 items-center gap-1.5">
+        {currentTrack && (
+          <button
+            type="button"
+            onClick={() => {
+              setHeartKey((k) => k + 1);
+              toggleLikeTrack(currentTrack);
+            }}
+            aria-label={isLiked ? "Quitar de Me gusta" : "Añadir a Me gusta"}
+            className={`rounded-full p-2 transition ${
+              isLiked ? "text-accent" : "text-zinc-400"
+            }`}
+          >
+            <Heart className="h-4 w-4" fill={isLiked ? "currentColor" : "none"} />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={togglePlay}
+          disabled={!currentTrack}
+          aria-label={isPlaying ? "Pausar" : "Reproducir"}
+          className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-zinc-950 shadow transition active:scale-95 disabled:opacity-40"
+        >
+          {audioStatus === "loading" ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : isPlaying ? (
+            <Pause className="h-4 w-4 fill-current" />
+          ) : (
+            <Play className="h-4 w-4 translate-x-[1px] fill-current" />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => playNext(false)}
+          disabled={!currentTrack}
+          aria-label="Siguiente"
+          className="rounded-full p-2 text-zinc-200 transition active:scale-90 disabled:opacity-40"
+        >
+          <SkipForward className="h-4 w-4 fill-current" />
+        </button>
+      </div>
+
+      {/* Controles y barra de progreso suave (desktop) */}
+      <div className="hidden md:flex w-[44%] max-w-[600px] flex-col items-center gap-1">
         <div className="flex items-center gap-5">
           <button
             type="button"
@@ -227,8 +292,8 @@ export function PlayerBar() {
         </div>
       </div>
 
-      {/* Volumen perceptual suave y herramientas */}
-      <div className="flex w-[28%] items-center justify-end gap-3">
+      {/* Volumen perceptual suave y herramientas (desktop) */}
+      <div className="hidden md:flex w-[28%] items-center justify-end gap-3">
         <div className="hidden sm:flex items-center gap-2">
           <button
             type="button"

@@ -3,6 +3,7 @@ mod local_music;
 mod lyrics;
 mod soundcloud;
 mod spotify_web;
+mod sync;
 mod windows_native;
 mod ytdlp;
 
@@ -347,10 +348,58 @@ async fn fetch_image_data_url(
 }
 
 #[tauri::command]
+async fn start_sync_server(
+    app: tauri::AppHandle,
+    sync_state: tauri::State<'_, Arc<sync::SyncState>>,
+    snapshot: serde_json::Value,
+    device_name: Option<String>,
+) -> Result<sync::SyncServerInfo, String> {
+    sync_state.start_server(app, snapshot, device_name).await
+}
+
+#[tauri::command]
+async fn stop_sync_server(sync_state: tauri::State<'_, Arc<sync::SyncState>>) -> Result<(), String> {
+    sync_state.stop_server().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_sync_server_status(
+    sync_state: tauri::State<'_, Arc<sync::SyncState>>,
+) -> Result<Option<sync::SyncServerInfo>, String> {
+    Ok(sync_state.status().await)
+}
+
+#[tauri::command]
+async fn update_sync_snapshot(
+    sync_state: tauri::State<'_, Arc<sync::SyncState>>,
+    snapshot: serde_json::Value,
+) -> Result<(), String> {
+    sync_state.update_snapshot(snapshot).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn connect_and_sync(
+    sync_state: tauri::State<'_, Arc<sync::SyncState>>,
+    host: String,
+    port: u16,
+    pin: String,
+    mode: String,
+    local_payload: Option<serde_json::Value>,
+    local_device_name: Option<String>,
+) -> Result<sync::SyncExchangeResponse, String> {
+    sync_state
+        .connect_and_sync(&host, port, &pin, &mode, local_payload, local_device_name)
+        .await
+}
+
+#[tauri::command]
 fn set_close_to_tray(enabled: bool) {
     windows_native::CLOSE_TO_TRAY.store(enabled, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[cfg(desktop)]
 fn show_main_window(app: &tauri::AppHandle) {
     use tauri::Manager;
     if let Some(window) = app.get_webview_window("main") {
@@ -361,6 +410,7 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
+#[cfg(desktop)]
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -396,44 +446,50 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(Arc::new(SoundCloudState::new()))
         .manage(Arc::new(ExternalImportState::new()))
         .manage(Arc::new(YtDlpState::new()))
+        .manage(Arc::new(sync::SyncState::new()))
         .manage(Arc::new(windows_native::WindowsNativeState::new()))
         .setup(|app| {
             windows_native::init_windows_native(app);
+            #[cfg(desktop)]
             if let Err(err) = setup_tray(app) {
                 eprintln!("No se pudo crear el icono de bandeja: {err}");
             }
             Ok(())
-        })
-        .on_window_event(|window, event| {
-            use tauri::Manager;
-            if window.label() != "main" {
-                return;
+        });
+
+    #[cfg(desktop)]
+    let builder = builder.on_window_event(|window, event| {
+        use tauri::Manager;
+        if window.label() != "main" {
+            return;
+        }
+        match event {
+            tauri::WindowEvent::Resized(size) => {
+                let hidden = window.is_minimized().unwrap_or(false)
+                    || !window.is_visible().unwrap_or(true)
+                    || (size.width == 0 && size.height == 0);
+                if let Some(w) = window.app_handle().get_webview_window("main") {
+                    windows_native::apply_background_visibility(&w, hidden);
+                }
             }
-            match event {
-                tauri::WindowEvent::Resized(size) => {
-                    let hidden = window.is_minimized().unwrap_or(false)
-                        || !window.is_visible().unwrap_or(true)
-                        || (size.width == 0 && size.height == 0);
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                if windows_native::CLOSE_TO_TRAY.load(std::sync::atomic::Ordering::Relaxed) {
+                    api.prevent_close();
+                    let _ = window.hide();
                     if let Some(w) = window.app_handle().get_webview_window("main") {
-                        windows_native::apply_background_visibility(&w, hidden);
+                        windows_native::apply_background_visibility(&w, true);
                     }
                 }
-                tauri::WindowEvent::CloseRequested { api, .. } => {
-                    if windows_native::CLOSE_TO_TRAY.load(std::sync::atomic::Ordering::Relaxed) {
-                        api.prevent_close();
-                        let _ = window.hide();
-                        if let Some(w) = window.app_handle().get_webview_window("main") {
-                            windows_native::apply_background_visibility(&w, true);
-                        }
-                    }
-                }
-                _ => {}
             }
-        })
+            _ => {}
+        }
+    });
+
+    builder
         .register_asynchronous_uri_scheme_protocol("ytaudio", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -462,7 +518,12 @@ pub fn run() {
             import_local_audio,
             get_track_lyrics,
             fetch_image_data_url,
-            set_close_to_tray
+            set_close_to_tray,
+            start_sync_server,
+            stop_sync_server,
+            get_sync_server_status,
+            update_sync_snapshot,
+            connect_and_sync
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

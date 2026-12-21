@@ -1,4 +1,4 @@
-import { Heart, Home, Library, ListMusic, Plus } from "lucide-react";
+import { Heart, Home, Library, ListMusic, Plus, Search, Settings } from "lucide-react";
 import appLogo from "../assets/app-logo.png";
 import {
   formatTrackCount,
@@ -165,32 +165,71 @@ export function Sidebar() {
           )}
         </div>
       </aside>
+    </>
+  );
+}
 
-      {/* Barra compacta móvil / Android */}
-      <nav
-        data-liquid-panel="sidebar-mobile"
-        className="bodo-sidebar app-chrome flex md:hidden items-center justify-around border-b px-2 py-2"
-        aria-label="Navegación móvil"
-      >
-        {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
-          const isActive = activeView === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setActiveView(id)}
-              className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
-                isActive
-                  ? "accent-soft-bg text-accent-soft"
-                  : "text-zinc-400 hover:text-white"
+const MOBILE_NAV_ITEMS: { id: ActiveView; label: string; icon: typeof Home }[] = [
+  { id: "home", label: "Inicio", icon: Home },
+  { id: "search", label: "Buscar", icon: Search },
+  { id: "library", label: "Biblioteca", icon: Library },
+  { id: "liked", label: "Me gusta", icon: Heart },
+  { id: "settings", label: "Ajustes", icon: Settings },
+];
+
+export function MobileBottomNav() {
+  const activeView = usePlayerStore((state) => state.activeView);
+  const settingsTab = usePlayerStore((state) => state.settingsTab);
+  const playlistsCount = usePlayerStore((state) => state.playlists.length);
+  const likedCount = usePlayerStore((state) => state.likedTracks.length);
+  const setActiveView = usePlayerStore((state) => state.setActiveView);
+  const openSettings = usePlayerStore((state) => state.openSettings);
+
+  return (
+    <nav
+      className="bodo-mobile-nav app-chrome flex md:hidden shrink-0 items-center justify-around border-t px-1.5 py-1.5 backdrop-blur-xl"
+      aria-label="Navegación móvil"
+    >
+      {MOBILE_NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+        const isActive =
+          activeView === id || (id === "library" && activeView === "playlist");
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => {
+              if (id === "settings") {
+                const defaultTab =
+                  playlistsCount === 0 && likedCount === 0
+                    ? "sync"
+                    : settingsTab || "audio";
+                openSettings(defaultTab);
+              } else {
+                setActiveView(id);
+              }
+            }}
+            className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-semibold transition active:scale-95 ${
+              isActive ? "text-white" : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            <span
+              className={`flex h-7 w-11 items-center justify-center rounded-full transition-colors ${
+                isActive ? "accent-soft-bg text-accent-soft" : ""
               }`}
             >
-              <Icon className="h-4 w-4" />
-              <span className="hidden sm:inline">{label}</span>
-            </button>
-          );
-        })}
-      </nav>
-    </>
+              <Icon
+                className="h-[18px] w-[18px]"
+                fill={
+                  (id === "home" || id === "liked") && isActive
+                    ? "currentColor"
+                    : "none"
+                }
+              />
+            </span>
+            <span className="truncate">{label}</span>
+          </button>
+        );
+      })}
+    </nav>
   );
 }

@@ -288,6 +288,13 @@ class AudioEngine {
       if (this.activeBackend === "html") {
         this.checkSkipSegments();
         this.callbacks?.onPlaying();
+        if ("mediaSession" in navigator) {
+          try {
+            navigator.mediaSession.playbackState = "playing";
+          } catch {
+            // Ignore unsupported MediaSession state
+          }
+        }
         syncWindowsAudioSession();
         setTimeout(() => syncWindowsAudioSession(), 400);
       }
@@ -295,6 +302,13 @@ class AudioEngine {
 
     this.audio.addEventListener("pause", () => {
       if (this.activeBackend === "html" && !this.audio.ended) {
+        if ("mediaSession" in navigator) {
+          try {
+            navigator.mediaSession.playbackState = "paused";
+          } catch {
+            // Ignore unsupported MediaSession state
+          }
+        }
         this.callbacks?.onPause();
       }
     });
@@ -383,7 +397,12 @@ class AudioEngine {
       if (token !== this.loadToken) return;
       this.callbacks?.onResolvedYouTubeId?.(track.id, resolved.videoId);
       this.currentTrack = { ...track, youtubeVideoId: resolved.videoId };
-      const playUrl = `${convertFileSrc(resolved.streamKey, "ytaudio")}?v=${token}-retry`;
+      const baseUrl =
+        resolved.url && resolved.url.trim().length > 0
+          ? resolved.url
+          : convertFileSrc(resolved.streamKey, "ytaudio");
+      const sep = baseUrl.includes("?") ? "&" : "?";
+      const playUrl = `${baseUrl}${sep}v=${token}-retry`;
       this.skipSegments = [];
       this.skippedSegmentKeys.clear();
       this.fetchSkipSegmentsForVideo(resolved.videoId, token);
@@ -500,7 +519,12 @@ class AudioEngine {
           this.currentTrack = { ...track, youtubeVideoId: resolved.videoId };
         }
 
-        const playUrl = `${convertFileSrc(resolved.streamKey, "ytaudio")}?v=${token}`;
+        const baseUrl =
+          resolved.url && resolved.url.trim().length > 0
+            ? resolved.url
+            : convertFileSrc(resolved.streamKey, "ytaudio");
+        const sep = baseUrl.includes("?") ? "&" : "?";
+        const playUrl = `${baseUrl}${sep}v=${token}`;
         this.currentTrackViaYtDlp = true;
         this.ytDlpRetryAttempted = false;
         this.fetchSkipSegmentsForVideo(resolved.videoId, token);

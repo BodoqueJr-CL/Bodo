@@ -1,6 +1,7 @@
 import {
   AudioLines,
   BookmarkPlus,
+  Check,
   Clock3,
   Disc3,
   FolderOpen,
@@ -11,6 +12,7 @@ import {
   ListMusic,
   ListPlus,
   Loader2,
+  MoreVertical,
   Music2,
   Play,
   Plus,
@@ -18,6 +20,7 @@ import {
   Search,
   Shuffle,
   Trash2,
+  X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { usesYouTubePlayback } from "../services/audioEngine";
@@ -62,16 +65,23 @@ function TrackTable({
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
   const likedTracks = usePlayerStore((state) => state.likedTracks);
+  const playlists = usePlayerStore((state) => state.playlists);
   const density = usePlayerStore((state) => state.settings.density);
   const toggleLikeTrack = usePlayerStore((state) => state.toggleLikeTrack);
   const addToQueue = usePlayerStore((state) => state.addToQueue);
+  const addTrackToPlaylist = usePlayerStore((state) => state.addTrackToPlaylist);
   const removeTrackFromPlaylist = usePlayerStore(
     (state) => state.removeTrackFromPlaylist,
   );
+  const openCreateModal = usePlayerStore((state) => state.openCreateModal);
   const openSourcePicker = usePlayerStore((state) => state.openSourcePicker);
   const pinnedYouTubeVersions = usePlayerStore(
     (state) => state.pinnedYouTubeVersions,
   );
+
+  // Mobile bottom action sheet state
+  const [sheetTrack, setSheetTrack] = useState<Track | null>(null);
+  const [sheetPickPlaylist, setSheetPickPlaylist] = useState(false);
 
   // Pointer-based Drag & Drop state
   const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
@@ -202,13 +212,13 @@ function TrackTable({
 
   return (
     <div ref={containerRef} className="flex flex-col gap-0.5">
-      {/* Cabecera de columnas */}
-      <div className="mb-1 flex items-center gap-3 border-b border-white/[0.06] px-3 pb-2 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+      {/* Cabecera de columnas (solo tablet/desktop) */}
+      <div className="mb-1 hidden sm:flex items-center gap-3 border-b border-white/[0.06] px-3 pb-2 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
         {onReorder && <span className="w-4 shrink-0" />}
         <span className="w-6 text-center">#</span>
         <span className="flex-1">Título</span>
         <span className="hidden md:inline w-36 text-right">{metricHeaderLabel}</span>
-        <span className="w-[132px]" />
+        <span className="hidden sm:inline w-[132px]" />
         <span className="flex w-11 justify-end">
           <Clock3 className="h-3.5 w-3.5" />
         </span>
@@ -241,10 +251,10 @@ function TrackTable({
               data-track-idx={idx}
               onClick={() => onPlayTrack(track, idx)}
               style={shouldVirtualize ? { height: rowHeight } : undefined}
-              className={`group relative flex cursor-pointer items-center gap-3 rounded-xl px-3 transition-all duration-150 ${
+              className={`group relative flex cursor-pointer items-center gap-2.5 sm:gap-3 rounded-xl px-2 sm:px-3 transition-all duration-150 ${
                 shouldVirtualize ? "py-0" : "track-row"
               } ${
-                isCurrent ? "queue-active-row" : "hover:bg-white/[0.055]"
+                isCurrent ? "queue-active-row" : "hover:bg-white/[0.055] active:bg-white/[0.07]"
               } ${isDraggingThis ? "opacity-40 scale-[0.99]" : "opacity-100"}`}
             >
               {isDropTarget && !insertAfter && (
@@ -264,13 +274,13 @@ function TrackTable({
                     setDragOverIdx(idx);
                   }}
                   title="Arrastrar para cambiar orden"
-                  className="flex h-6 w-4 shrink-0 cursor-grab items-center justify-center text-zinc-600 opacity-0 transition hover:text-zinc-200 group-hover:opacity-100 active:cursor-grabbing"
+                  className="hidden sm:flex h-6 w-4 shrink-0 cursor-grab items-center justify-center text-zinc-600 opacity-0 transition hover:text-zinc-200 group-hover:opacity-100 active:cursor-grabbing"
                 >
                   <GripVertical className="h-3.5 w-3.5" />
                 </button>
               )}
 
-              <div className="flex w-6 shrink-0 items-center justify-center text-[12px] tabular-nums text-zinc-500">
+              <div className="hidden sm:flex w-6 shrink-0 items-center justify-center text-[12px] tabular-nums text-zinc-500">
                 {isCurrent ? (
                   <EqualizerBars playing={isPlaying} />
                 ) : (
@@ -281,13 +291,13 @@ function TrackTable({
                 )}
               </div>
 
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/[0.06]">
+              <div className="relative flex h-11 w-11 sm:h-10 sm:w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/[0.06]">
                 {thumbArt ? (
                   <img
                     src={thumbArt}
                     alt={track.title}
-                    width={40}
-                    height={40}
+                    width={44}
+                    height={44}
                     loading="lazy"
                     decoding="async"
                     onError={(e) => {
@@ -300,137 +310,351 @@ function TrackTable({
                 ) : (
                   <Disc3 className="h-4 w-4 text-zinc-500" />
                 )}
+                {isCurrent && (
+                  <div className="absolute inset-0 flex sm:hidden items-center justify-center bg-black/50">
+                    <EqualizerBars playing={isPlaying} />
+                  </div>
+                )}
               </div>
 
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <p
-                  className={`truncate text-[13.5px] font-medium ${
-                    isCurrent ? "text-accent-soft" : "text-zinc-100"
-                  }`}
-                >
-                  {track.title}
-                </p>
-                {track.isLocal && (
-                  <span
-                    title={formatLocalAudioTooltip(track)}
-                    className={`shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wide uppercase ${getAudioBadgeClasses(track)}`}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 sm:gap-2">
+                  <p
+                    className={`truncate text-[13.5px] font-medium ${
+                      isCurrent ? "text-accent-soft" : "text-zinc-100"
+                    }`}
                   >
-                    {getTrackAudioFormat(track) ?? "Local"}
-                  </span>
-                )}
-                {!track.isLocal && track.sourcePlatform === "spotify" && (
-                  <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wide text-emerald-300 uppercase">
-                    Spotify
-                  </span>
-                )}
-                {!track.isLocal && track.sourcePlatform === "youtube" && (
-                  <span className="shrink-0 rounded bg-red-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wide text-red-300 uppercase">
-                    YT
-                  </span>
-                )}
+                    {track.title}
+                  </p>
+                  {track.isLocal && (
+                    <span
+                      title={formatLocalAudioTooltip(track)}
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wide uppercase ${getAudioBadgeClasses(track)}`}
+                    >
+                      {getTrackAudioFormat(track) ?? "Local"}
+                    </span>
+                  )}
+                  {!track.isLocal && track.sourcePlatform === "spotify" && (
+                    <span className="hidden sm:inline shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wide text-emerald-300 uppercase">
+                      Spotify
+                    </span>
+                  )}
+                  {!track.isLocal && track.sourcePlatform === "youtube" && (
+                    <span className="hidden sm:inline shrink-0 rounded bg-red-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wide text-red-300 uppercase">
+                      YT
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <p className="truncate text-[12px] text-zinc-400">{track.artist}</p>
+                  {track.artistVerified && <VerifiedBadge className="h-3 w-3 shrink-0" />}
+                </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <p className="truncate text-[12px] text-zinc-400">{track.artist}</p>
-                {track.artistVerified && <VerifiedBadge className="h-3 w-3" />}
-              </div>
-            </div>
 
-            <span
-              title={track.isLocal ? formatLocalAudioTooltip(track) : undefined}
-              className="hidden md:inline w-36 shrink-0 truncate text-right text-[11.5px] tabular-nums text-zinc-400"
-            >
-              {track.isLocal
-                ? formatLocalAudioQuality(track) || "Original"
-                : track.playbackCount
-                  ? formatPlayCount(track.playbackCount).replace(" reproducciones", "")
-                  : "—"}
-            </span>
+              <span
+                title={track.isLocal ? formatLocalAudioTooltip(track) : undefined}
+                className="hidden md:inline w-36 shrink-0 truncate text-right text-[11.5px] tabular-nums text-zinc-400"
+              >
+                {track.isLocal
+                  ? formatLocalAudioQuality(track) || "Original"
+                  : track.playbackCount
+                    ? formatPlayCount(track.playbackCount).replace(" reproducciones", "")
+                    : "—"}
+              </span>
 
-            <div className="flex w-[132px] items-center justify-end gap-0.5">
-              {usesYouTubePlayback(track) && (
+              {/* Acciones desktop (hover) */}
+              <div className="hidden sm:flex shrink-0 sm:w-[132px] items-center justify-end gap-0.5">
+                {usesYouTubePlayback(track) && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openSourcePicker(track);
+                    }}
+                    title={
+                      pinnedYouTubeVersions[track.id]
+                        ? "Versión guardada · cambiar"
+                        : "Elegir versión de YouTube"
+                    }
+                    aria-label="Elegir versión de YouTube"
+                    className={`rounded-full p-1.5 transition hover:text-white ${
+                      pinnedYouTubeVersions[track.id]
+                        ? "text-emerald-400"
+                        : "text-zinc-500 opacity-0 group-hover:opacity-100"
+                    }`}
+                  >
+                    <AudioLines className="h-4 w-4" />
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    openSourcePicker(track);
+                    toggleLikeTrack(track);
                   }}
-                  title={
-                    pinnedYouTubeVersions[track.id]
-                      ? "Versión guardada · cambiar"
-                      : "Elegir versión de YouTube"
-                  }
-                  aria-label="Elegir versión de YouTube"
-                  className={`rounded-full p-1.5 transition hover:text-white ${
-                    pinnedYouTubeVersions[track.id]
-                      ? "text-emerald-400"
-                      : "text-zinc-500 opacity-0 group-hover:opacity-100"
+                  title={isLiked ? "Quitar de Me gusta" : "Añadir a Me gusta"}
+                  className={`rounded-full p-1.5 transition active:scale-90 ${
+                    isLiked
+                      ? "text-accent"
+                      : "text-zinc-500 opacity-0 hover:text-white group-hover:opacity-100"
                   }`}
                 >
-                  <AudioLines className="h-4 w-4" />
+                  <Heart className="h-4 w-4" fill={isLiked ? "currentColor" : "none"} />
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  toggleLikeTrack(track);
-                }}
-                title={isLiked ? "Quitar de Me gusta" : "Añadir a Me gusta"}
-                className={`rounded-full p-1.5 transition active:scale-90 ${
-                  isLiked
-                    ? "text-accent"
-                    : "text-zinc-500 opacity-0 hover:text-white group-hover:opacity-100"
-                }`}
-              >
-                <Heart className="h-4 w-4" fill={isLiked ? "currentColor" : "none"} />
-              </button>
+                <AddToPlaylistMenu track={track} />
 
-              <AddToPlaylistMenu track={track} />
-
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  addToQueue(track);
-                }}
-                title="Añadir a la cola"
-                className="rounded-full p-1.5 text-zinc-500 opacity-0 transition hover:text-white group-hover:opacity-100"
-              >
-                <ListPlus className="h-4 w-4" />
-              </button>
-
-              {canRemove && (
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (onRemoveTrack) {
-                      onRemoveTrack(track.id);
-                    } else if (removablePlaylistId) {
-                      removeTrackFromPlaylist(removablePlaylistId, track.id);
-                    }
+                    addToQueue(track);
                   }}
-                  title="Quitar"
-                  className="rounded-full p-1.5 text-zinc-500 opacity-0 transition hover:text-red-400 group-hover:opacity-100"
+                  title="Añadir a la cola"
+                  className="rounded-full p-1.5 text-zinc-500 opacity-0 transition hover:text-white group-hover:opacity-100"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <ListPlus className="h-4 w-4" />
                 </button>
+
+                {canRemove && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (onRemoveTrack) {
+                        onRemoveTrack(track.id);
+                      } else if (removablePlaylistId) {
+                        removeTrackFromPlaylist(removablePlaylistId, track.id);
+                      }
+                    }}
+                    title="Quitar"
+                    className="rounded-full p-1.5 text-zinc-500 opacity-0 transition hover:text-red-400 group-hover:opacity-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <span className="shrink-0 text-right text-[11px] sm:text-[12px] sm:w-11 tabular-nums text-zinc-500 sm:text-zinc-400">
+                {formatDuration(track.durationMs)}
+              </span>
+
+              {/* Acciones táctiles en móvil (sin depender de hover) */}
+              <div className="flex sm:hidden shrink-0 items-center">
+                {isLiked && (
+                  <Heart
+                    className="text-accent mr-0.5 h-3.5 w-3.5 shrink-0"
+                    fill="currentColor"
+                  />
+                )}
+                <button
+                  type="button"
+                  aria-label="Opciones de canción"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSheetPickPlaylist(false);
+                    setSheetTrack(track);
+                  }}
+                  className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 transition active:bg-white/10 active:text-white"
+                >
+                  <MoreVertical className="h-4 w-4" />
+                </button>
+              </div>
+
+              {isDropTarget && insertAfter && (
+                <span className="bg-accent pointer-events-none absolute right-3 bottom-0 left-3 z-10 h-[2px] rounded-full shadow-[0_0_8px_var(--sc-accent)]" />
               )}
             </div>
-
-            <span className="w-11 shrink-0 text-right text-[12px] tabular-nums text-zinc-400">
-              {formatDuration(track.durationMs)}
-            </span>
-
-            {isDropTarget && insertAfter && (
-              <span className="bg-accent pointer-events-none absolute right-3 bottom-0 left-3 z-10 h-[2px] rounded-full shadow-[0_0_8px_var(--sc-accent)]" />
-            )}
-          </div>
           );
         })}
       </div>
+
+      {/* Hoja de acciones táctil para móvil */}
+      {sheetTrack && (() => {
+        const sheetLiked = likedTracks.some((t) => t.id === sheetTrack.id);
+        const sheetArt = resolveThumbnailSrc(sheetTrack.artworkUrl);
+        const sheetPinned = Boolean(pinnedYouTubeVersions[sheetTrack.id]);
+        const sheetCanRemove = Boolean(removablePlaylistId || onRemoveTrack);
+        const closeSheet = () => {
+          setSheetTrack(null);
+          setSheetPickPlaylist(false);
+        };
+
+        return (
+          <div
+            className="animate-backdrop-fade fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:hidden"
+            onClick={closeSheet}
+          >
+            <div
+              className="bodo-modal animate-overlay-up w-full rounded-t-3xl border-t border-white/[0.12] px-4 pt-3 pb-6 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mx-auto mb-3.5 h-1 w-10 rounded-full bg-white/20" />
+
+              <div className="flex items-center gap-3 border-b border-white/[0.07] pb-3.5">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-zinc-800 ring-1 ring-white/10">
+                  {sheetArt ? (
+                    <img
+                      src={sheetArt}
+                      alt={sheetTrack.title}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <Disc3 className="h-5 w-5 text-zinc-500" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[14px] font-bold text-white">
+                    {sheetTrack.title}
+                  </p>
+                  <p className="truncate text-[12px] text-zinc-400">
+                    {sheetTrack.artist} · {formatDuration(sheetTrack.durationMs)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeSheet}
+                  aria-label="Cerrar"
+                  className="rounded-full p-1.5 text-zinc-400 active:bg-white/10 active:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {sheetPickPlaylist ? (
+                <div className="mt-3 flex flex-col gap-1">
+                  <div className="mb-1 flex items-center justify-between px-1">
+                    <span className="text-[11px] font-bold tracking-wider text-zinc-400 uppercase">
+                      Agregar a playlist
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSheetPickPlaylist(false)}
+                      className="text-[12px] font-semibold text-zinc-300"
+                    >
+                      Volver
+                    </button>
+                  </div>
+                  <div className="max-h-52 overflow-y-auto">
+                    {playlists.map((pl) => {
+                      const alreadyIn = pl.tracks.some((t) => t.id === sheetTrack.id);
+                      return (
+                        <button
+                          key={pl.id}
+                          type="button"
+                          onClick={() => {
+                            if (alreadyIn) {
+                              removeTrackFromPlaylist(pl.id, sheetTrack.id);
+                            } else {
+                              addTrackToPlaylist(pl.id, sheetTrack);
+                            }
+                            closeSheet();
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-3 text-left text-[13.5px] font-medium text-zinc-100 active:bg-white/10"
+                        >
+                          <span className="truncate">{pl.name}</span>
+                          {alreadyIn && (
+                            <Check className="text-accent h-4 w-4 shrink-0" strokeWidth={3} />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeSheet();
+                      openCreateModal("menu");
+                    }}
+                    className="text-accent-soft mt-1 flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[13.5px] font-semibold active:bg-white/10"
+                  >
+                    <FolderPlus className="h-4 w-4" />
+                    Nueva playlist
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-2 flex flex-col gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleLikeTrack(sheetTrack);
+                      closeSheet();
+                    }}
+                    className="flex w-full items-center gap-3.5 rounded-xl px-3 py-3 text-left text-[14px] font-medium text-zinc-100 active:bg-white/10"
+                  >
+                    <Heart
+                      className={`h-4.5 w-4.5 ${sheetLiked ? "text-accent" : "text-zinc-400"}`}
+                      fill={sheetLiked ? "currentColor" : "none"}
+                    />
+                    <span>{sheetLiked ? "Quitar de Me gusta" : "Añadir a Me gusta"}</span>
+                  </button>
+
+                  {usesYouTubePlayback(sheetTrack) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = sheetTrack;
+                        closeSheet();
+                        openSourcePicker(target);
+                      }}
+                      className="flex w-full items-center gap-3.5 rounded-xl px-3 py-3 text-left text-[14px] font-medium text-zinc-100 active:bg-white/10"
+                    >
+                      <AudioLines
+                        className={`h-4.5 w-4.5 ${sheetPinned ? "text-emerald-400" : "text-zinc-400"}`}
+                      />
+                      <span>
+                        {sheetPinned
+                          ? "Cambiar versión de audio guardada"
+                          : "Elegir versión de YouTube"}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      addToQueue(sheetTrack);
+                      closeSheet();
+                    }}
+                    className="flex w-full items-center gap-3.5 rounded-xl px-3 py-3 text-left text-[14px] font-medium text-zinc-100 active:bg-white/10"
+                  >
+                    <ListPlus className="h-4.5 w-4.5 text-zinc-400" />
+                    <span>Añadir a la cola</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSheetPickPlaylist(true)}
+                    className="flex w-full items-center gap-3.5 rounded-xl px-3 py-3 text-left text-[14px] font-medium text-zinc-100 active:bg-white/10"
+                  >
+                    <Plus className="h-4.5 w-4.5 text-zinc-400" />
+                    <span>Agregar a playlist</span>
+                  </button>
+
+                  {sheetCanRemove && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onRemoveTrack) {
+                          onRemoveTrack(sheetTrack.id);
+                        } else if (removablePlaylistId) {
+                          removeTrackFromPlaylist(removablePlaylistId, sheetTrack.id);
+                        }
+                        closeSheet();
+                      }}
+                      className="flex w-full items-center gap-3.5 rounded-xl px-3 py-3 text-left text-[14px] font-medium text-red-300 active:bg-red-500/15"
+                    >
+                      <Trash2 className="h-4.5 w-4.5" />
+                      <span>Quitar de esta lista</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
@@ -456,6 +680,8 @@ function HomeSkeletonSection({ title }: { title: string }) {
 
 function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
   const [filterText, setFilterText] = useState("");
+  const appInfo = usePlayerStore((state) => state.appInfo);
+  const isAndroid = appInfo?.os?.toLowerCase() === "android";
   const isSyncingPlaylistId = usePlayerStore((state) => state.isSyncingPlaylistId);
   const isImportingLocal = usePlayerStore((state) => state.isImportingLocal);
   const isLoadingRemotePlaylist = usePlayerStore(
@@ -499,7 +725,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
   return (
     <div className="flex flex-col gap-6 pb-8">
       {/* Cabecera de playlist */}
-      <div className="bodo-surface-card relative flex flex-col sm:flex-row items-start sm:items-end gap-6 overflow-hidden rounded-2xl p-6 ring-1 ring-white/[0.06]">
+      <div className="bodo-surface-card relative flex flex-col sm:flex-row items-center sm:items-end text-center sm:text-left gap-4 sm:gap-6 overflow-hidden rounded-2xl p-4 sm:p-6 ring-1 ring-white/[0.06]">
         {ambientGlow && coverArt && (
           <div
             className="pointer-events-none absolute -inset-6 scale-110 bg-cover bg-center opacity-28 blur-3xl transition-opacity duration-500"
@@ -514,7 +740,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
           }}
         />
 
-        <div className="relative z-10 flex h-40 w-40 sm:h-44 sm:w-44 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-zinc-800/80 shadow-2xl ring-1 ring-white/10">
+        <div className="relative z-10 flex h-36 w-36 sm:h-44 sm:w-44 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-zinc-800/80 shadow-2xl ring-1 ring-white/10">
           {coverArt ? (
             <img
               src={coverArt}
@@ -526,7 +752,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
           )}
         </div>
 
-        <div className="relative z-10 flex min-w-0 flex-1 flex-col gap-2">
+        <div className="relative z-10 flex min-w-0 w-full flex-1 flex-col items-center sm:items-start gap-2">
           <span className="text-accent-soft text-[11px] font-bold tracking-[0.14em] uppercase">
             {playlist.isRemotePreview
               ? "Playlist de SoundCloud"
@@ -538,15 +764,15 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
                     ? "Playlist de SoundCloud"
                     : "Playlist local"}
           </span>
-          <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
+          <h1 className="text-[22px] sm:text-4xl font-extrabold leading-tight tracking-tight text-white">
             {playlist.name}
           </h1>
           {playlist.description && (
-            <p className="line-clamp-2 max-w-2xl text-[13px] text-zinc-200/80">
+            <p className="line-clamp-2 max-w-2xl text-[12.5px] sm:text-[13px] text-zinc-200/80">
               {playlist.description}
             </p>
           )}
-          <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-zinc-200">
+          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-[12px] sm:text-[12.5px] text-zinc-200">
             <span className="inline-flex items-center gap-1 font-semibold text-white">
               {playlist.creator || "SoundCloud"}
               {playlist.creatorVerified && <VerifiedBadge className="h-3.5 w-3.5" />}
@@ -580,7 +806,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
             })()}
           </div>
 
-          <div className="mt-2 flex flex-wrap items-center gap-2.5">
+          <div className="mt-2 flex flex-wrap items-center justify-center sm:justify-start gap-2">
             <button
               type="button"
               disabled={playlist.tracks.length === 0}
@@ -613,21 +839,23 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
               </button>
             ) : (
               <>
-                <button
-                  type="button"
-                  disabled={isImportingLocal}
-                  onClick={() => void handleAddLocalToPlaylist()}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.1] px-4 py-2 text-[12.5px] font-semibold text-zinc-100 backdrop-blur transition hover:bg-white/[0.16] disabled:opacity-60"
-                >
-                  {isImportingLocal ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <FolderPlus className="h-3.5 w-3.5" />
-                  )}
-                  Música local
-                </button>
+                {!isAndroid && (
+                  <button
+                    type="button"
+                    disabled={isImportingLocal}
+                    onClick={() => void handleAddLocalToPlaylist()}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.1] px-4 py-2 text-[12.5px] font-semibold text-zinc-100 backdrop-blur transition hover:bg-white/[0.16] disabled:opacity-60"
+                  >
+                    {isImportingLocal ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <FolderPlus className="h-3.5 w-3.5" />
+                    )}
+                    Música local
+                  </button>
+                )}
 
-                {(playlist.sourceUrl || playlist.localFolderPath) && (
+                {(playlist.sourceUrl || (!isAndroid && playlist.localFolderPath)) && (
                   <button
                     type="button"
                     disabled={isSyncing}
@@ -689,7 +917,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
             />
           </div>
           {!playlist.isRemotePreview && !isFiltered && playlist.tracks.length > 1 && (
-            <span className="text-[11.5px] text-zinc-500">
+            <span className="hidden sm:inline text-[11.5px] text-zinc-500">
               Arrastra desde <GripVertical className="inline h-3 w-3 align-text-bottom" /> para reordenar
             </span>
           )}
@@ -831,7 +1059,7 @@ export function MainView() {
   return (
     <main
       data-liquid-panel="main"
-      className="bodo-main flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-5"
+      className="bodo-main flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-3.5 py-3.5 md:px-6 md:py-5"
     >
       <div key={viewKey} className="animate-view-enter flex flex-col">
         {/* VISTA INICIO */}
@@ -861,13 +1089,13 @@ export function MainView() {
               ) : (
                 homeSections.slice(0, 4).map((section) => (
                   <section key={section.id}>
-                    <div className="mb-4 flex items-center justify-between">
-                      <h2 className="text-[19px] font-bold tracking-tight text-white">
+                    <div className="mb-3 sm:mb-4 flex items-center justify-between">
+                      <h2 className="text-[17px] sm:text-[19px] font-bold tracking-tight text-white">
                         {section.title}
                       </h2>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+                    <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
                       {section.items.slice(0, 5).map((card, idx) => (
                         <PlaylistCard
                           key={card.id}
@@ -944,8 +1172,8 @@ export function MainView() {
               <>
                 {searchResults.playlists.length > 0 && (
                   <section>
-                    <h2 className="mb-4 text-[17px] font-bold text-white">Playlists</h2>
-                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+                    <h2 className="mb-3 sm:mb-4 text-[17px] font-bold text-white">Playlists</h2>
+                    <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
                       {searchResults.playlists.slice(0, 5).map((card, idx) => (
                         <PlaylistCard
                           key={card.id}
@@ -1085,7 +1313,7 @@ export function MainView() {
                   </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+                <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
                   {playlists.map((pl, idx) => {
                     const art = resolveMediaSrc(pl.artworkUrl);
                     return (
@@ -1093,7 +1321,7 @@ export function MainView() {
                         key={pl.id}
                         onClick={() => openPlaylist(pl.id)}
                         style={{ "--stagger": Math.min(idx, 8) } as React.CSSProperties}
-                        className="bodo-playlist-card animate-card-enter group -m-2.5 flex cursor-pointer flex-col rounded-2xl p-2.5 transition-all duration-200 hover:-translate-y-1 hover:bg-white/[0.045]"
+                        className="bodo-playlist-card animate-card-enter group m-0 sm:-m-2.5 flex cursor-pointer flex-col rounded-2xl p-1.5 sm:p-2.5 transition-all duration-200 hover:-translate-y-1 hover:bg-white/[0.045]"
                       >
                         <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-white/[0.06] ring-1 ring-white/[0.06] group-hover:shadow-xl group-hover:shadow-black/45">
                           {art ? (
@@ -1120,9 +1348,9 @@ export function MainView() {
                                 openPlaylist(pl.id);
                               }
                             }}
-                            className="bg-accent accent-shadow absolute right-2.5 bottom-2.5 flex h-10 w-10 translate-y-2.5 scale-90 items-center justify-center rounded-full text-white opacity-0 transition-all duration-300 group-hover:translate-y-0 group-hover:scale-100 group-hover:opacity-100"
+                            className="bg-accent accent-shadow absolute right-2 bottom-2 sm:right-2.5 sm:bottom-2.5 flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full text-white opacity-95 sm:opacity-0 sm:translate-y-2.5 sm:scale-90 transition-all duration-300 active:scale-95 sm:group-hover:translate-y-0 sm:group-hover:scale-100 sm:group-hover:opacity-100"
                           >
-                            <Play className="h-4.5 w-4.5 translate-x-0.5 fill-current" />
+                            <Play className="h-4 w-4 sm:h-4.5 sm:w-4.5 translate-x-0.5 fill-current" />
                           </button>
                         </div>
                         <div className="mt-2.5 min-w-0 px-0.5">
@@ -1221,26 +1449,26 @@ export function MainView() {
         {activeView === "liked" && (
           <div className="flex flex-col gap-6 pb-8">
             <div
-              className="bodo-surface-card relative flex items-end gap-5 overflow-hidden rounded-2xl p-6 ring-1 ring-white/[0.06]"
+              className="bodo-surface-card relative flex flex-col sm:flex-row items-center sm:items-end text-center sm:text-left gap-4 sm:gap-5 overflow-hidden rounded-2xl p-5 sm:p-6 ring-1 ring-white/[0.06]"
               style={{
                 background:
                   "linear-gradient(135deg, rgba(var(--sc-accent-rgb), 0.34) 0%, color-mix(in srgb, var(--bodo-surface) 78%, rgba(var(--sc-accent-rgb), 0.16)) 52%, var(--bodo-surface) 100%)",
               }}
             >
               <div
-                className="flex h-36 w-36 shrink-0 items-center justify-center rounded-xl text-white shadow-2xl"
+                className="flex h-28 w-28 sm:h-36 sm:w-36 shrink-0 items-center justify-center rounded-xl text-white shadow-2xl"
                 style={{
                   background:
                     "linear-gradient(135deg, var(--sc-accent) 0%, color-mix(in srgb, var(--sc-accent) 52%, #000000) 100%)",
                 }}
               >
-                <Heart className="h-14 w-14 fill-current" />
+                <Heart className="h-11 w-11 sm:h-14 sm:w-14 fill-current" />
               </div>
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col items-center sm:items-start gap-1.5 sm:gap-2">
                 <span className="text-accent-soft text-[11px] font-bold tracking-[0.14em] uppercase">
                   Colección
                 </span>
-                <h1 className="text-3xl font-extrabold tracking-tight text-white">
+                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
                   Me gusta
                 </h1>
                 <p className="text-[13px] text-zinc-200">

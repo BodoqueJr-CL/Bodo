@@ -264,7 +264,7 @@ export type ActiveView = "home" | "search" | "library" | "liked" | "playlist" | 
 
 export type LibraryTab = "playlists" | "local";
 
-export type SettingsTab = "audio" | "appearance" | "app" | "about";
+export type SettingsTab = "audio" | "appearance" | "sync" | "app" | "about";
 
 export type QueueTab = "queue" | "history" | "lyrics";
 
@@ -274,4 +274,40 @@ export interface ToastMessage {
   id: number;
   text: string;
   tone: "info" | "success" | "error";
+}
+
+export type SyncMode = "merge" | "push" | "pull";
+
+export interface SyncServerInfo {
+  running: boolean;
+  ip: string;
+  port: number;
+  pin: string;
+  deviceName: string;
+  os: string;
+  pairCode: string;
+}
+
+export interface SyncPayload {
+  schemaVersion: number;
+  exportedAt: number;
+  sourceOs?: string;
+  playlists: Playlist[];
+  likedTracks: Track[];
+  history: Track[];
+  pinnedYouTubeVersions: Record<string, PinnedYouTubeVersion>;
+  settings?: Partial<AppSettings>;
+}
+
+export interface SyncIncomingEvent {
+  mode: SyncMode;
+  fromDevice: string;
+  fromOs: string;
+  payload: SyncPayload;
+}
+
+export interface SyncExchangeResponse {
+  deviceName: string;
+  os: string;
+  payload?: SyncPayload | null;
 }

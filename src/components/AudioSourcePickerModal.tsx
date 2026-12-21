@@ -174,15 +174,15 @@ export function AudioSourcePickerModal() {
 
   return (
     <div
-      className="animate-backdrop-fade fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="animate-backdrop-fade fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4 backdrop-blur-sm"
       onClick={closeSourcePicker}
     >
       <div
-        className="bodo-modal animate-modal-pop flex max-h-[82vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl shadow-2xl ring-1 ring-white/10"
+        className="bodo-modal animate-modal-pop flex max-h-[88dvh] sm:max-h-[82vh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl shadow-2xl ring-1 ring-white/10"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cabecera */}
-        <div className="flex items-start justify-between gap-3 border-b border-white/[0.06] px-5 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-white/[0.06] px-4 py-3.5 sm:px-5 sm:py-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <AudioLines className="text-accent h-4 w-4 shrink-0" />
@@ -227,7 +227,7 @@ export function AudioSourcePickerModal() {
         {/* Buscador o enlace directo */}
         <form
           onSubmit={handleSubmit}
-          className="flex items-center gap-2 border-b border-white/[0.06] px-5 py-3"
+          className="flex items-center gap-2 border-b border-white/[0.06] px-4 py-3 sm:px-5"
         >
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />

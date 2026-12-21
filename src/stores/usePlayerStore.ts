@@ -27,6 +27,15 @@ import {
   setSpotifyCredentials,
 } from "../services/soundcloud";
 import {
+  buildSyncPayload,
+  connectAndSync,
+  getSyncServerStatus,
+  mergeSyncPayloads,
+  startSyncServer,
+  stopSyncServer,
+  updateSyncSnapshot,
+} from "../services/sync";
+import {
   DEFAULT_SETTINGS,
   type ActiveView,
   type AppInfo,
@@ -48,6 +57,10 @@ import {
   type SearchResults,
   type SettingsTab,
   type SpotifyCredentialsStatus,
+  type SyncIncomingEvent,
+  type SyncMode,
+  type SyncPayload,
+  type SyncServerInfo,
   type ToastMessage,
   type Track,
   type YtDlpEvent,
@@ -130,6 +143,28 @@ interface PlayerState {
   attachCustomLrc: () => Promise<void>;
   clearCustomLrc: () => Promise<void>;
   toggleLyricsPanel: () => void;
+
+  // PC <-> Android Sync
+  syncServerInfo: SyncServerInfo | null;
+  isSyncBusy: boolean;
+  lastSyncSummary: string | null;
+  refreshLanSyncStatus: () => Promise<void>;
+  startLanSyncHost: (includeSettings?: boolean) => Promise<SyncServerInfo | null>;
+  stopLanSyncHost: () => Promise<void>;
+  syncWithPeer: (
+    host: string,
+    port: number,
+    pin: string,
+    mode: SyncMode,
+    includeSettings?: boolean,
+  ) => Promise<boolean>;
+  applyIncomingSyncPayload: (
+    payload: SyncPayload,
+    mode: SyncMode,
+    includeSettings?: boolean,
+    sourceLabel?: string,
+  ) => { playlists: number; likes: number; pinned: number };
+  exportSyncBackup: (includeSettings?: boolean) => SyncPayload;
 
   initAudioEngine: () => void;
   initAppData: () => Promise<void>;
@@ -552,6 +587,180 @@ export const usePlayerStore = create<PlayerState>()(
       lyricsKey: null,
       isLoadingLyrics: false,
 
+      syncServerInfo: null,
+      isSyncBusy: false,
+      lastSyncSummary: null,
+
+      refreshLanSyncStatus: async () => {
+        try {
+          const status = await getSyncServerStatus();
+          set({ syncServerInfo: status });
+          if (status?.running) {
+            const s = get();
+            const payload = buildSyncPayload(
+              {
+                playlists: s.playlists,
+                likedTracks: s.likedTracks,
+                history: s.history,
+                pinnedYouTubeVersions: s.pinnedYouTubeVersions,
+                settings: s.settings,
+                os: s.appInfo?.os,
+              },
+              true,
+            );
+            await updateSyncSnapshot(payload);
+          }
+        } catch {
+          // Ignore outside Tauri runtime.
+        }
+      },
+
+      exportSyncBackup: (includeSettings = true) => {
+        const s = get();
+        return buildSyncPayload(
+          {
+            playlists: s.playlists,
+            likedTracks: s.likedTracks,
+            history: s.history,
+            pinnedYouTubeVersions: s.pinnedYouTubeVersions,
+            settings: s.settings,
+            os: s.appInfo?.os,
+          },
+          includeSettings,
+        );
+      },
+
+      applyIncomingSyncPayload: (
+        payload,
+        mode,
+        includeSettings = true,
+        sourceLabel = "otro dispositivo",
+      ) => {
+        const s = get();
+        const merged = mergeSyncPayloads(
+          {
+            playlists: s.playlists,
+            likedTracks: s.likedTracks,
+            history: s.history,
+            pinnedYouTubeVersions: s.pinnedYouTubeVersions,
+            settings: s.settings,
+            os: s.appInfo?.os,
+          },
+          payload,
+          mode,
+          includeSettings,
+        );
+
+        const summary = `Sincronizado con ${sourceLabel}: ${merged.stats.playlistsCount} playlists · ${merged.stats.likesCount} Me gusta`;
+        set({
+          playlists: merged.playlists,
+          likedTracks: merged.likedTracks,
+          history: merged.history,
+          pinnedYouTubeVersions: merged.pinnedYouTubeVersions,
+          settings: merged.settings,
+          lastSyncSummary: summary,
+        });
+
+        applyThemeAttributes(merged.settings, get().dynamicAccentColor);
+        audioEngine.applyAudioSettings(merged.settings);
+
+        // Keep host snapshot updated if hosting is active
+        if (get().syncServerInfo?.running) {
+          const nextSnap = get().exportSyncBackup(true);
+          void updateSyncSnapshot(nextSnap).catch(() => {});
+        }
+
+        return {
+          playlists: merged.stats.playlistsCount,
+          likes: merged.stats.likesCount,
+          pinned: merged.stats.pinnedCount,
+        };
+      },
+
+      startLanSyncHost: async (includeSettings = true) => {
+        set({ isSyncBusy: true });
+        try {
+          const snapshot = get().exportSyncBackup(includeSettings);
+          const info = await startSyncServer(snapshot);
+          set({ syncServerInfo: info, isSyncBusy: false });
+          get().showToast(
+            `Wi-Fi Sync activo en ${info.ip}:${info.port}`,
+            "success",
+          );
+          return info;
+        } catch (error) {
+          set({ isSyncBusy: false });
+          get().showToast(
+            formatErrorMessage(error, "No se pudo iniciar la sincronización Wi-Fi."),
+            "error",
+          );
+          return null;
+        }
+      },
+
+      stopLanSyncHost: async () => {
+        set({ isSyncBusy: true });
+        try {
+          await stopSyncServer();
+          set({ syncServerInfo: null, isSyncBusy: false });
+          get().showToast("Sincronización Wi-Fi detenida", "info");
+        } catch {
+          set({ isSyncBusy: false });
+        }
+      },
+
+      syncWithPeer: async (
+        host,
+        port,
+        pin,
+        mode,
+        includeSettings = true,
+      ) => {
+        set({ isSyncBusy: true });
+        try {
+          const localPayload =
+            mode === "pull" ? null : get().exportSyncBackup(includeSettings);
+          const res = await connectAndSync({
+            host,
+            port,
+            pin,
+            mode,
+            localPayload,
+          });
+          const peerLabel = res.deviceName || res.os || host;
+
+          if (mode !== "push" && res.payload) {
+            const stats = get().applyIncomingSyncPayload(
+              res.payload,
+              mode,
+              includeSettings,
+              peerLabel,
+            );
+            get().showToast(
+              `Sincronizado con ${peerLabel}: ${stats.playlists} playlists · ${stats.likes} Me gusta`,
+              "success",
+            );
+          } else {
+            const summary = `Biblioteca enviada a ${peerLabel}`;
+            set({ lastSyncSummary: summary });
+            get().showToast(summary, "success");
+          }
+
+          set({ isSyncBusy: false });
+          return true;
+        } catch (error) {
+          set({ isSyncBusy: false });
+          get().showToast(
+            formatErrorMessage(
+              error,
+              "No se pudo conectar con el otro dispositivo.",
+            ),
+            "error",
+          );
+          return false;
+        }
+      },
+
       loadLyricsForCurrent: async () => {
         const track = get().currentTrack;
         if (!track) {
@@ -700,6 +909,22 @@ export const usePlayerStore = create<PlayerState>()(
             } else if (payload.state === "error") {
               get().showToast(payload.message, "error");
             }
+          });
+          await listen<SyncIncomingEvent>("bodo-sync-received", (event) => {
+            const ev = event.payload;
+            if (!ev?.payload) return;
+            const incomingMode: SyncMode =
+              ev.mode === "push" ? "pull" : "merge";
+            const stats = get().applyIncomingSyncPayload(
+              ev.payload,
+              incomingMode,
+              true,
+              ev.fromDevice || ev.fromOs || "otro dispositivo",
+            );
+            get().showToast(
+              `Recibido de ${ev.fromDevice || "otro dispositivo"}: ${stats.playlists} playlists · ${stats.likes} Me gusta`,
+              "success",
+            );
           });
         } catch {
           // Ignore outside Tauri runtime.

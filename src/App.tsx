@@ -7,7 +7,7 @@ import { LiquidGlassBackdrop } from "./components/LiquidGlassBackdrop";
 import { MainView } from "./components/MainView";
 import { PlayerBar } from "./components/PlayerBar";
 import { QueuePanel } from "./components/QueuePanel";
-import { Sidebar } from "./components/Sidebar";
+import { MobileBottomNav, Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { YouTubePlayerDock } from "./components/YouTubePlayerDock";
 import { extractDominantArtworkColor } from "./services/colorExtractor";
@@ -70,6 +70,38 @@ export default function App() {
   useEffect(() => {
     applyVisualTheme(settings, dynamicAccentColor);
   }, [settings, dynamicAccentColor]);
+
+  // Botón Atrás nativo de Android (cierra modales / reproductor / vuelve atrás antes de minimizar)
+  useEffect(() => {
+    const win = window as unknown as { __bodoHandleBack?: () => boolean };
+    win.__bodoHandleBack = () => {
+      const store = usePlayerStore.getState();
+      if (store.sourcePickerTrack) {
+        store.closeSourcePicker();
+        return true;
+      }
+      if (store.isCreateModalOpen) {
+        store.setCreateModalOpen(false);
+        return true;
+      }
+      if (store.isExpandedPlayerOpen) {
+        store.setExpandedPlayerOpen(false);
+        return true;
+      }
+      if (store.activeView === "playlist") {
+        store.setActiveView("library");
+        return true;
+      }
+      if (store.activeView !== "home") {
+        store.setActiveView("home");
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete win.__bodoHandleBack;
+    };
+  }, []);
 
   // Bloquear menú contextual nativo del navegador / WebView2
   useEffect(() => {
@@ -167,7 +199,7 @@ export default function App() {
   }, []);
 
   return (
-    <div className="bodo-shell relative flex h-screen flex-col overflow-hidden text-zinc-100">
+    <div className="bodo-shell relative flex h-dvh flex-col overflow-hidden text-zinc-100">
       {settings.appTheme === "liquid-glass" && <LiquidGlassBackdrop />}
 
       <div className="bodo-workspace relative z-10 flex min-h-0 flex-1 flex-col md:flex-row">
@@ -184,6 +216,7 @@ export default function App() {
 
       <div className="relative z-10">
         <PlayerBar />
+        <MobileBottomNav />
       </div>
 
       {/* Modales, reproductor YouTube y vista expandida */}
@@ -196,7 +229,7 @@ export default function App() {
       {toast && (
         <div
           key={toast.id}
-          className={`animate-toast-in fixed right-5 bottom-24 z-50 flex items-center gap-3 rounded-xl border px-4 py-2.5 text-[13px] font-medium shadow-2xl backdrop-blur-xl ${
+          className={`animate-toast-in fixed right-3 bottom-[132px] left-3 md:right-5 md:bottom-24 md:left-auto z-50 flex items-center justify-between md:justify-start gap-3 rounded-xl border px-4 py-2.5 text-[13px] font-medium shadow-2xl backdrop-blur-xl ${
             toast.tone === "error"
               ? "border-red-500/35 bg-[#231417]/95 text-red-100"
               : toast.tone === "success"

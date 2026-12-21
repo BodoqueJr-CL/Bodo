@@ -1,24 +1,31 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use reqwest::{Client, Method};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tauri::http::{Request, Response, StatusCode, header};
-use tauri::{AppHandle, Emitter, Manager};
+#[cfg(not(target_os = "android"))]
+use tauri::Emitter;
+use tauri::{AppHandle, Manager};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+#[cfg(not(target_os = "android"))]
 use tokio::process::Command;
 use tokio::sync::{Mutex, RwLock};
+#[cfg(not(target_os = "android"))]
 use tokio::time::timeout;
 
+#[cfg(not(target_os = "android"))]
 use crate::external_import::{
     YouTubeSearchCandidate, build_search_query, classify_source_kind, rank_youtube_candidates,
-    search_youtube_candidates,
 };
+use crate::external_import::search_youtube_candidates;
 
 const MAX_MATCH_CACHE_ENTRIES: usize = 500;
 const MAX_CACHE_BYTES: u64 = 500 * 1024 * 1024; // 500 MiB
@@ -26,12 +33,22 @@ const MAX_CACHE_FILES: usize = 150;
 const MIN_VALID_AUDIO_BYTES: u64 = 10_240; // 10 KiB
 const OPEN_RANGE_CHUNK_BYTES: u64 = 1_048_575; // 1 MiB - 1
 const MAX_RANGE_CHUNK_BYTES: u64 = 2_097_151; // 2 MiB - 1
+#[cfg(not(target_os = "android"))]
 const MIN_VALID_BINARY_BYTES: u64 = 1_000_000;
-const CACHE_EXTENSIONS: &[&str] = &["webm", "m4a", "opus", "ogg", "mp3", "mp4"];
+const CACHE_EXTENSIONS: &[&str] = &["m4a", "webm", "opus", "ogg", "mp3", "mp4"];
+const INNERTUBE_CHUNK_BYTES: u64 = 1_048_576; // 1 MiB chunks bypass YouTube throttling
+const INNERTUBE_MAX_AUDIO_BYTES: u64 = 80 * 1024 * 1024; // 80 MiB safety cap
+const VISITOR_DATA_TTL: Duration = Duration::from_secs(20 * 60);
 
-#[cfg(windows)]
+const WATCH_PAGE_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36";
+const VISIONOS_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+const VISIONOS_CLIENT_NAME: &str = "VISIONOS";
+const VISIONOS_CLIENT_ID: &str = "101";
+const VISIONOS_CLIENT_VERSION: &str = "1.02";
+
+#[cfg(all(not(target_os = "android"), windows))]
 const BIN_NAME: &str = "yt-dlp.exe";
-#[cfg(not(windows))]
+#[cfg(all(not(target_os = "android"), not(windows)))]
 const BIN_NAME: &str = "yt-dlp";
 
 #[derive(Debug, Clone, Serialize)]
@@ -79,47 +96,121 @@ pub struct CachedAudioFile {
 }
 
 impl CachedAudioFile {
-    fn to_result(&self, stream_key: String, duration_ms: u64) -> YouTubeAudioResult {
-        YouTubeAudioResult {
-            video_id: self.video_id.clone(),
-            stream_key,
-            url: String::new(),
-            protocol: "ytaudio".to_string(),
-            mime_type: self.mime_type.clone(),
-            duration_ms,
-            abr_kbps: None,
+    fn to_result(
+        &self,
+        stream_key: String,
+        duration_ms: u64,
+        local_http_port: Option<u16>,
+    ) -> YouTubeAudioResult {
+        if let Some(port) = local_http_port {
+            YouTubeAudioResult {
+                video_id: self.video_id.clone(),
+                url: format!("http://127.0.0.1:{port}/audio/{stream_key}"),
+                stream_key,
+                protocol: "http".to_string(),
+                mime_type: self.mime_type.clone(),
+                duration_ms,
+                abr_kbps: None,
+            }
+        } else {
+            YouTubeAudioResult {
+                video_id: self.video_id.clone(),
+                stream_key,
+                url: String::new(),
+                protocol: "ytaudio".to_string(),
+                mime_type: self.mime_type.clone(),
+                duration_ms,
+                abr_kbps: None,
+            }
         }
     }
 }
 
 pub struct YtDlpState {
+    #[cfg(not(target_os = "android"))]
     client: Client,
+    yt_cookie_client: Client,
+    visitor_data: RwLock<Option<(String, Instant)>>,
+    visitor_refresh_lock: Mutex<()>,
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    local_audio_port: Mutex<Option<u16>>,
     stream_cache: RwLock<HashMap<String, CachedAudioFile>>,
     match_cache: RwLock<HashMap<String, String>>,
     inflight_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    #[cfg(not(target_os = "android"))]
     install_lock: Mutex<()>,
     download_seq: AtomicU64,
 }
 
 impl YtDlpState {
     pub fn new() -> Self {
+        #[cfg(not(target_os = "android"))]
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .timeout(Duration::from_secs(120))
             .build()
             .expect("failed to build yt-dlp HTTP client");
 
+        let yt_cookie_client = Client::builder()
+            .cookie_store(true)
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(45))
+            .build()
+            .expect("failed to build YouTube cookie HTTP client");
+
         Self {
+            #[cfg(not(target_os = "android"))]
             client,
+            yt_cookie_client,
+            visitor_data: RwLock::new(None),
+            visitor_refresh_lock: Mutex::new(()),
+            local_audio_port: Mutex::new(None),
             stream_cache: RwLock::new(HashMap::new()),
             match_cache: RwLock::new(HashMap::new()),
             inflight_locks: Mutex::new(HashMap::new()),
+            #[cfg(not(target_os = "android"))]
             install_lock: Mutex::new(()),
             download_seq: AtomicU64::new(1),
         }
     }
 
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub async fn ensure_local_audio_server(&self, cache_dir: PathBuf) -> Result<u16, String> {
+        let mut guard = self.local_audio_port.lock().await;
+        if let Some(port) = *guard {
+            return Ok(port);
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| format!("No se pudo iniciar el servidor de audio local: {e}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| format!("No se pudo leer el puerto local de audio: {e}"))?
+            .port();
+
+        *guard = Some(port);
+        drop(guard);
+
+        tokio::spawn(async move {
+            run_local_audio_http_server(listener, cache_dir).await;
+        });
+
+        Ok(port)
+    }
+
     pub async fn get_status(&self, app: &AppHandle) -> YtDlpStatus {
+        #[cfg(target_os = "android")]
+        {
+            let _ = app;
+            return YtDlpStatus {
+                available: true,
+                version: Some("Nativo Android".to_string()),
+                source: Some("innertube".to_string()),
+                path: None,
+            };
+        }
+        #[cfg(not(target_os = "android"))]
         match find_binary(app).await {
             Some((path, source, version)) => YtDlpStatus {
                 available: true,
@@ -188,35 +279,43 @@ impl YtDlpState {
     }
 
     pub async fn install_or_update(&self, app: &AppHandle) -> Result<YtDlpStatus, String> {
-        let _guard = self.install_lock.lock().await;
-        emit_status(app, "downloading", "Descargando yt-dlp...", None);
+        #[cfg(target_os = "android")]
+        {
+            return Ok(self.get_status(app).await);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _guard = self.install_lock.lock().await;
+            emit_status(app, "downloading", "Descargando yt-dlp...", None);
 
-        match download_managed_binary(app, &self.client).await {
-            Ok(path) => {
-                let version = probe_version(&path)
-                    .await
-                    .ok_or_else(|| "yt-dlp se descargó pero no pudo ejecutarse.".to_string())?;
-                let status = YtDlpStatus {
-                    available: true,
-                    version: Some(version.clone()),
-                    source: Some("managed".to_string()),
-                    path: Some(path.to_string_lossy().into_owned()),
-                };
-                emit_status(
-                    app,
-                    "ready",
-                    &format!("yt-dlp {version} listo"),
-                    Some(status.clone()),
-                );
-                Ok(status)
-            }
-            Err(err) => {
-                emit_status(app, "error", &err, None);
-                Err(err)
+            match download_managed_binary(app, &self.client).await {
+                Ok(path) => {
+                    let version = probe_version(&path)
+                        .await
+                        .ok_or_else(|| "yt-dlp se descargó pero no pudo ejecutarse.".to_string())?;
+                    let status = YtDlpStatus {
+                        available: true,
+                        version: Some(version.clone()),
+                        source: Some("managed".to_string()),
+                        path: Some(path.to_string_lossy().into_owned()),
+                    };
+                    emit_status(
+                        app,
+                        "ready",
+                        &format!("yt-dlp {version} listo"),
+                        Some(status.clone()),
+                    );
+                    Ok(status)
+                }
+                Err(err) => {
+                    emit_status(app, "error", &err, None);
+                    Err(err)
+                }
             }
         }
     }
 
+    #[cfg(not(target_os = "android"))]
     pub async fn ensure_binary(&self, app: &AppHandle) -> Result<PathBuf, String> {
         if let Some((path, _, _)) = find_binary(app).await {
             return Ok(path);
@@ -316,134 +415,200 @@ impl YtDlpState {
         fs::create_dir_all(&cache_dir)
             .map_err(|e| format!("No se pudo crear la caché de audio: {e}"))?;
 
+        #[cfg(target_os = "android")]
+        let local_port = Some(self.ensure_local_audio_server(cache_dir.clone()).await?);
+        #[cfg(not(target_os = "android"))]
+        let local_port: Option<u16> = None;
+
         // Fast path: check in-memory + disk cache
         if !force_refresh {
             if let Some(ref vid) = provided_vid {
                 let key = format!("{vid}-{quality}");
                 if let Some(entry) = self.get_cached_file(&cache_dir, &key).await {
-                    return Ok(entry.to_result(key, duration_ms));
+                    return Ok(entry.to_result(key, duration_ms, local_port));
                 }
             } else if let Some(cached_vid) = self.match_cache.read().await.get(&meta_key).cloned() {
                 let key = format!("{cached_vid}-{quality}");
                 if let Some(entry) = self.get_cached_file(&cache_dir, &key).await {
-                    return Ok(entry.to_result(key, duration_ms));
+                    return Ok(entry.to_result(key, duration_ms, local_port));
                 }
             }
         }
 
-        let bin = self.ensure_binary(app).await?;
-        let format_selector = format_selector_for_quality(quality);
-        let mut attempted: HashSet<String> = HashSet::new();
-        let mut last_error = String::from("No se pudo descargar el audio con yt-dlp.");
+        #[cfg(target_os = "android")]
+        {
+            let mut attempted: HashSet<String> = HashSet::new();
+            let mut last_error =
+                String::from("No se pudo obtener el audio de YouTube en Android.");
 
-        // 1. Try cached/provided video_id first
-        if let Some(ref vid) = provided_vid {
-            attempted.insert(vid.clone());
-            match self
-                .ensure_video_downloaded(
-                    &bin,
-                    &cache_dir,
-                    vid,
-                    quality,
-                    format_selector,
-                    force_refresh,
-                )
-                .await
-            {
-                Ok(entry) => {
-                    let stream_key = format!("{vid}-{quality}");
-                    self.insert_match_cache(meta_key, vid.clone()).await;
-                    return Ok(entry.to_result(stream_key, duration_ms));
-                }
-                Err(err) => {
-                    if strict_video_id {
-                        return Err(format_ytdlp_user_error(&err));
+            if let Some(ref vid) = provided_vid {
+                attempted.insert(vid.clone());
+                match self
+                    .ensure_video_downloaded_native(&cache_dir, vid, quality, force_refresh)
+                    .await
+                {
+                    Ok(entry) => {
+                        let stream_key = format!("{vid}-{quality}");
+                        self.insert_match_cache(meta_key, vid.clone()).await;
+                        return Ok(entry.to_result(stream_key, duration_ms, local_port));
                     }
-                    last_error = err;
-                }
-            }
-        }
-
-        // 2. Fresh metadata search (YouTube HTML first, then yt-dlp flat search)
-        let mut candidates = search_youtube_candidates(sc_client, title, artist, duration_ms)
-            .await
-            .unwrap_or_default();
-
-        if candidates.is_empty() || candidates.iter().all(|id| attempted.contains(id)) {
-            if let Ok(yt_cands) = search_via_ytdlp(&bin, title, artist, duration_ms).await {
-                for id in yt_cands {
-                    if !candidates.contains(&id) {
-                        candidates.push(id);
-                    }
-                }
-            }
-        }
-
-        let mut tried_fresh = 0usize;
-        for vid in candidates {
-            if !attempted.insert(vid.clone()) {
-                continue;
-            }
-            tried_fresh += 1;
-            match self
-                .ensure_video_downloaded(
-                    &bin,
-                    &cache_dir,
-                    &vid,
-                    quality,
-                    format_selector,
-                    force_refresh,
-                )
-                .await
-            {
-                Ok(entry) => {
-                    let stream_key = format!("{vid}-{quality}");
-                    self.insert_match_cache(meta_key, vid).await;
-                    return Ok(entry.to_result(stream_key, duration_ms));
-                }
-                Err(err) => {
-                    last_error = err;
-                }
-            }
-            if tried_fresh >= 5 {
-                break;
-            }
-        }
-
-        // If HTML search returned candidates that all failed, also give yt-dlp search a shot
-        if tried_fresh == 0 || !attempted.is_empty() {
-            if let Ok(yt_cands) = search_via_ytdlp(&bin, title, artist, duration_ms).await {
-                for vid in yt_cands.into_iter().take(2) {
-                    if !attempted.insert(vid.clone()) {
-                        continue;
-                    }
-                    match self
-                        .ensure_video_downloaded(
-                            &bin,
-                            &cache_dir,
-                            &vid,
-                            quality,
-                            format_selector,
-                            force_refresh,
-                        )
-                        .await
-                    {
-                        Ok(entry) => {
-                            let stream_key = format!("{vid}-{quality}");
-                            self.insert_match_cache(meta_key, vid).await;
-                            return Ok(entry.to_result(stream_key, duration_ms));
+                    Err(err) => {
+                        if strict_video_id {
+                            return Err(format_ytdlp_user_error(&err));
                         }
-                        Err(err) => {
-                            last_error = err;
+                        last_error = err;
+                    }
+                }
+            }
+
+            let candidates = search_youtube_candidates(sc_client, title, artist, duration_ms)
+                .await
+                .unwrap_or_default();
+
+            let mut tried_fresh = 0usize;
+            for vid in candidates {
+                if !attempted.insert(vid.clone()) {
+                    continue;
+                }
+                tried_fresh += 1;
+                match self
+                    .ensure_video_downloaded_native(&cache_dir, &vid, quality, force_refresh)
+                    .await
+                {
+                    Ok(entry) => {
+                        let stream_key = format!("{vid}-{quality}");
+                        self.insert_match_cache(meta_key, vid).await;
+                        return Ok(entry.to_result(stream_key, duration_ms, local_port));
+                    }
+                    Err(err) => {
+                        last_error = err;
+                    }
+                }
+                if tried_fresh >= 5 {
+                    break;
+                }
+            }
+
+            return Err(format_ytdlp_user_error(&last_error));
+        }
+
+        #[cfg(not(target_os = "android"))]
+        {
+            let bin = self.ensure_binary(app).await?;
+            let format_selector = format_selector_for_quality(quality);
+            let mut attempted: HashSet<String> = HashSet::new();
+            let mut last_error = String::from("No se pudo descargar el audio con yt-dlp.");
+
+            // 1. Try cached/provided video_id first
+            if let Some(ref vid) = provided_vid {
+                attempted.insert(vid.clone());
+                match self
+                    .ensure_video_downloaded(
+                        &bin,
+                        &cache_dir,
+                        vid,
+                        quality,
+                        format_selector,
+                        force_refresh,
+                    )
+                    .await
+                {
+                    Ok(entry) => {
+                        let stream_key = format!("{vid}-{quality}");
+                        self.insert_match_cache(meta_key, vid.clone()).await;
+                        return Ok(entry.to_result(stream_key, duration_ms, local_port));
+                    }
+                    Err(err) => {
+                        if strict_video_id {
+                            return Err(format_ytdlp_user_error(&err));
+                        }
+                        last_error = err;
+                    }
+                }
+            }
+
+            // 2. Fresh metadata search (YouTube HTML first, then yt-dlp flat search)
+            let mut candidates = search_youtube_candidates(sc_client, title, artist, duration_ms)
+                .await
+                .unwrap_or_default();
+
+            if candidates.is_empty() || candidates.iter().all(|id| attempted.contains(id)) {
+                if let Ok(yt_cands) = search_via_ytdlp(&bin, title, artist, duration_ms).await {
+                    for id in yt_cands {
+                        if !candidates.contains(&id) {
+                            candidates.push(id);
                         }
                     }
                 }
             }
-        }
 
-        Err(last_error)
+            let mut tried_fresh = 0usize;
+            for vid in candidates {
+                if !attempted.insert(vid.clone()) {
+                    continue;
+                }
+                tried_fresh += 1;
+                match self
+                    .ensure_video_downloaded(
+                        &bin,
+                        &cache_dir,
+                        &vid,
+                        quality,
+                        format_selector,
+                        force_refresh,
+                    )
+                    .await
+                {
+                    Ok(entry) => {
+                        let stream_key = format!("{vid}-{quality}");
+                        self.insert_match_cache(meta_key, vid).await;
+                        return Ok(entry.to_result(stream_key, duration_ms, local_port));
+                    }
+                    Err(err) => {
+                        last_error = err;
+                    }
+                }
+                if tried_fresh >= 5 {
+                    break;
+                }
+            }
+
+            // If HTML search returned candidates that all failed, also give yt-dlp search a shot
+            if tried_fresh == 0 || !attempted.is_empty() {
+                if let Ok(yt_cands) = search_via_ytdlp(&bin, title, artist, duration_ms).await {
+                    for vid in yt_cands.into_iter().take(2) {
+                        if !attempted.insert(vid.clone()) {
+                            continue;
+                        }
+                        match self
+                            .ensure_video_downloaded(
+                                &bin,
+                                &cache_dir,
+                                &vid,
+                                quality,
+                                format_selector,
+                                force_refresh,
+                            )
+                            .await
+                        {
+                            Ok(entry) => {
+                                let stream_key = format!("{vid}-{quality}");
+                                self.insert_match_cache(meta_key, vid).await;
+                                return Ok(entry.to_result(stream_key, duration_ms, local_port));
+                            }
+                            Err(err) => {
+                                last_error = err;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Err(last_error)
+        }
     }
 
+    #[cfg(not(target_os = "android"))]
     async fn ensure_video_downloaded(
         &self,
         bin: &Path,
@@ -475,6 +640,208 @@ impl YtDlpState {
         Ok(entry)
     }
 
+    async fn get_or_refresh_visitor_data(&self, video_id: &str, force: bool) -> Option<String> {
+        if !force {
+            if let Some((vis, fetched_at)) = self.visitor_data.read().await.as_ref() {
+                if fetched_at.elapsed() < VISITOR_DATA_TTL && !vis.is_empty() {
+                    return Some(vis.clone());
+                }
+            }
+        }
+
+        let _guard = self.visitor_refresh_lock.lock().await;
+        if !force {
+            if let Some((vis, fetched_at)) = self.visitor_data.read().await.as_ref() {
+                if fetched_at.elapsed() < VISITOR_DATA_TTL && !vis.is_empty() {
+                    return Some(vis.clone());
+                }
+            }
+        }
+
+        let watch_url =
+            format!("https://www.youtube.com/watch?v={video_id}&bpctr=9999999999&has_verified=1");
+        let resp = self
+            .yt_cookie_client
+            .get(&watch_url)
+            .header("User-Agent", WATCH_PAGE_UA)
+            .header("Accept-Language", "en-US,en;q=0.5")
+            .header("Cookie", "PREF=hl=en&tz=UTC; SOCS=CAI")
+            .send()
+            .await
+            .ok()?;
+
+        let html = resp.text().await.ok()?;
+        let vis = extract_visitor_data(&html)?;
+        *self.visitor_data.write().await = Some((vis.clone(), Instant::now()));
+        Some(vis)
+    }
+
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    async fn ensure_video_downloaded_native(
+        &self,
+        cache_dir: &Path,
+        video_id: &str,
+        quality: &str,
+        force_refresh: bool,
+    ) -> Result<CachedAudioFile, String> {
+        let stream_key = format!("{video_id}-{quality}");
+        let lock = self.get_inflight_lock(&stream_key).await;
+        let _guard = lock.lock().await;
+
+        if force_refresh {
+            self.stream_cache.write().await.remove(&stream_key);
+            remove_cached_files_for_key(cache_dir, &stream_key);
+        } else if let Some(entry) = self.get_cached_file(cache_dir, &stream_key).await {
+            return Ok(entry);
+        }
+
+        let seq = self.download_seq.fetch_add(1, Ordering::Relaxed);
+        let entry = self
+            .download_audio_via_visionos(cache_dir, video_id, &stream_key, quality, seq)
+            .await?;
+        self.stream_cache
+            .write()
+            .await
+            .insert(stream_key, entry.clone());
+        Ok(entry)
+    }
+
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    async fn download_audio_via_visionos(
+        &self,
+        cache_dir: &Path,
+        video_id: &str,
+        stream_key: &str,
+        quality: &str,
+        seq: u64,
+    ) -> Result<CachedAudioFile, String> {
+        let mut last_err =
+            "No se encontró un stream de audio compatible para esta canción.".to_string();
+
+        // Attempt 0 uses cached cookies+visitorData if warm; attempt 1 forces a fresh /watch handshake
+        // (same exact 2-step VISIONOS protocol used by yt-dlp 2026.12.12).
+        for attempt in 0..2 {
+            let force_watch = attempt == 1;
+            let visitor_id = self
+                .get_or_refresh_visitor_data(video_id, force_watch)
+                .await;
+
+            let payload = json!({
+                "context": {
+                    "client": {
+                        "clientName": VISIONOS_CLIENT_NAME,
+                        "clientVersion": VISIONOS_CLIENT_VERSION,
+                        "deviceMake": "Apple",
+                        "deviceModel": "RealityDevice17,1",
+                        "userAgent": VISIONOS_UA,
+                        "osName": "visionOS",
+                        "osVersion": "26.5.23O471",
+                        "hl": "en",
+                        "timeZone": "UTC",
+                        "utcOffsetMinutes": 0
+                    }
+                },
+                "videoId": video_id,
+                "playbackContext": {
+                    "contentPlaybackContext": {
+                        "html5Preference": "HTML5_PREF_WANTS"
+                    }
+                },
+                "contentCheckOk": true,
+                "racyCheckOk": true
+            });
+
+            let mut req = self
+                .yt_cookie_client
+                .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .header("User-Agent", VISIONOS_UA)
+                .header("X-Youtube-Client-Name", VISIONOS_CLIENT_ID)
+                .header("X-Youtube-Client-Version", VISIONOS_CLIENT_VERSION)
+                .header("Origin", "https://www.youtube.com");
+
+            if let Some(ref vis) = visitor_id {
+                req = req.header("X-Goog-Visitor-Id", vis);
+            }
+
+            let resp = match req.json(&payload).send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    last_err = format!("Error de red con YouTube: {e}");
+                    continue;
+                }
+            };
+
+            if !resp.status().is_success() {
+                last_err = format!("YouTube respondió HTTP {}", resp.status());
+                continue;
+            }
+
+            let Ok(body) = resp.json::<Value>().await else {
+                last_err = "Respuesta inválida del servidor de YouTube.".to_string();
+                continue;
+            };
+
+            let status = body
+                .get("playabilityStatus")
+                .and_then(|p| p.get("status"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if status != "OK" {
+                if let Some(reason) = body
+                    .get("playabilityStatus")
+                    .and_then(|p| p.get("reason"))
+                    .and_then(Value::as_str)
+                {
+                    last_err = reason.to_string();
+                } else {
+                    last_err = format!("YouTube devolvió estado {status}.");
+                }
+                continue;
+            }
+
+            let formats = pick_ranked_innertube_audio_formats(&body, quality, true);
+            if formats.is_empty() {
+                last_err = "No hay pistas de solo audio disponibles para esta versión.".to_string();
+                continue;
+            }
+
+            for chosen in formats.into_iter().take(2) {
+                let tmp_path = cache_dir.join(format!(".tmp-{stream_key}-{seq}.{}", chosen.ext));
+                match download_chunked_audio(
+                    &self.yt_cookie_client,
+                    &chosen.url,
+                    VISIONOS_UA,
+                    chosen.content_length,
+                    &tmp_path,
+                )
+                .await
+                {
+                    Ok(written_bytes) => {
+                        let final_path = cache_dir.join(format!("{stream_key}.{}", chosen.ext));
+                        remove_cached_files_for_key(cache_dir, stream_key);
+                        if let Err(err) = fs::rename(&tmp_path, &final_path) {
+                            let _ = fs::remove_file(&tmp_path);
+                            return Err(format!("No se pudo guardar el audio en caché: {err}"));
+                        }
+                        prune_audio_cache(cache_dir, &final_path);
+                        return Ok(CachedAudioFile {
+                            video_id: video_id.to_string(),
+                            file_path: final_path,
+                            mime_type: chosen.mime.to_string(),
+                            file_size: written_bytes,
+                        });
+                    }
+                    Err(err) => {
+                        let _ = fs::remove_file(&tmp_path);
+                        last_err = err;
+                    }
+                }
+            }
+        }
+
+        Err(last_err)
+    }
+
     async fn insert_match_cache(&self, key: String, video_id: String) {
         if key.is_empty() {
             return;
@@ -489,6 +856,7 @@ impl YtDlpState {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn emit_status(app: &AppHandle, state: &str, message: &str, status: Option<YtDlpStatus>) {
     let _ = app.emit(
         "ytdlp-status",
@@ -529,6 +897,7 @@ fn build_meta_key(title: &str, artist: &str, duration_ms: u64) -> String {
     format!("{t}|{a}|{}", duration_ms / 1000)
 }
 
+#[cfg(not(target_os = "android"))]
 fn configure_command(cmd: &mut Command) {
     cmd.kill_on_drop(true);
     #[cfg(windows)]
@@ -538,6 +907,7 @@ fn configure_command(cmd: &mut Command) {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn managed_binary_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
@@ -584,6 +954,7 @@ fn remove_cached_files_for_key(cache_dir: &Path, stream_key: &str) {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn cleanup_tmp_prefix(cache_dir: &Path, tmp_prefix: &str) {
     let Ok(entries) = fs::read_dir(cache_dir) else {
         return;
@@ -643,6 +1014,7 @@ fn prune_audio_cache(cache_dir: &Path, keep_path: &Path) {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn download_url() -> &'static str {
     #[cfg(target_os = "windows")]
     {
@@ -666,6 +1038,7 @@ fn download_url() -> &'static str {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 async fn probe_version(bin: &Path) -> Option<String> {
     let mut cmd = Command::new(bin);
     cmd.arg("--version");
@@ -686,6 +1059,7 @@ async fn probe_version(bin: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
+#[cfg(not(target_os = "android"))]
 async fn detect_js_runtime() -> Option<&'static str> {
     for runtime in ["deno", "bun", "node"] {
         let mut cmd = Command::new(runtime);
@@ -700,6 +1074,7 @@ async fn detect_js_runtime() -> Option<&'static str> {
     None
 }
 
+#[cfg(not(target_os = "android"))]
 async fn find_binary(app: &AppHandle) -> Option<(PathBuf, &'static str, String)> {
     if let Ok(managed) = managed_binary_path(app) {
         if managed.is_file() {
@@ -717,6 +1092,7 @@ async fn find_binary(app: &AppHandle) -> Option<(PathBuf, &'static str, String)>
     None
 }
 
+#[cfg(not(target_os = "android"))]
 async fn download_managed_binary(app: &AppHandle, client: &Client) -> Result<PathBuf, String> {
     let dest = managed_binary_path(app)?;
     if let Some(parent) = dest.parent() {
@@ -773,6 +1149,7 @@ async fn download_managed_binary(app: &AppHandle, client: &Client) -> Result<Pat
     Ok(dest)
 }
 
+#[cfg(not(target_os = "android"))]
 fn format_selector_for_quality(quality: &str) -> &'static str {
     if quality == "standard" {
         return "bestaudio[abr<=100][ext=m4a]/bestaudio[abr<=100][ext=webm]/bestaudio[abr<=100]/bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio";
@@ -788,6 +1165,7 @@ fn format_selector_for_quality(quality: &str) -> &'static str {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 async fn search_via_ytdlp(
     bin: &Path,
     title: &str,
@@ -821,6 +1199,7 @@ async fn search_via_ytdlp(
     .await
 }
 
+#[cfg(not(target_os = "android"))]
 async fn run_ytdlp_search(
     bin: &Path,
     search_spec: &str,
@@ -860,6 +1239,7 @@ async fn run_ytdlp_search(
     ))
 }
 
+#[cfg(not(target_os = "android"))]
 pub fn parse_ytdlp_search_output(stdout: &str) -> Vec<YouTubeSearchCandidate> {
     let mut out = Vec::new();
     for line in stdout.lines() {
@@ -917,6 +1297,7 @@ pub fn parse_ytdlp_search_output(stdout: &str) -> Vec<YouTubeSearchCandidate> {
     out
 }
 
+#[cfg(not(target_os = "android"))]
 async fn download_audio_for_video(
     bin: &Path,
     cache_dir: &Path,
@@ -956,6 +1337,7 @@ async fn download_audio_for_video(
     }
 }
 
+#[cfg(not(target_os = "android"))]
 async fn run_ytdlp_download(
     bin: &Path,
     cache_dir: &Path,
@@ -1018,6 +1400,7 @@ async fn run_ytdlp_download(
     Err("yt-dlp finalizó pero no generó un archivo de audio.".to_string())
 }
 
+#[cfg(not(target_os = "android"))]
 fn finalize_download(
     cache_dir: &Path,
     video_id: &str,
@@ -1245,6 +1628,391 @@ pub async fn handle_ytaudio_protocol(
         .unwrap_or_else(|_| simple_response(StatusCode::INTERNAL_SERVER_ERROR, "Response error"))
 }
 
+#[derive(Debug, Clone)]
+struct InnerTubeAudioStream {
+    url: String,
+    ext: &'static str,
+    mime: &'static str,
+    bitrate: u64,
+    content_length: Option<u64>,
+}
+
+fn extract_visitor_data(html: &str) -> Option<String> {
+    let marker = "\"visitorData\":\"";
+    let start = html.find(marker)? + marker.len();
+    let rest = &html[start..];
+    let end = rest.find('"')?;
+    let val = &rest[..end];
+    if val.len() >= 10 {
+        Some(val.to_string())
+    } else {
+        None
+    }
+}
+
+fn append_range_param(url: &str, start: u64, end: u64) -> String {
+    let sep = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{sep}range={start}-{end}")
+}
+
+fn pick_ranked_innertube_audio_formats(
+    player_json: &Value,
+    quality: &str,
+    prefer_m4a_high: bool,
+) -> Vec<InnerTubeAudioStream> {
+    let Some(formats) = player_json
+        .get("streamingData")
+        .and_then(|s| s.get("adaptiveFormats"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+
+    let mut candidates: Vec<InnerTubeAudioStream> = Vec::new();
+    for fmt in formats {
+        let Some(url) = fmt.get("url").and_then(Value::as_str) else {
+            continue;
+        };
+        if url.trim().is_empty() {
+            continue;
+        }
+        let mime_raw = fmt
+            .get("mimeType")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !mime_raw.starts_with("audio/") {
+            continue;
+        }
+        let (ext, mime) = if mime_raw.contains("audio/mp4") {
+            ("m4a", "audio/mp4")
+        } else if mime_raw.contains("audio/webm") {
+            ("webm", "audio/webm")
+        } else if mime_raw.contains("audio/ogg") {
+            ("ogg", "audio/ogg")
+        } else {
+            continue;
+        };
+        let bitrate = fmt
+            .get("averageBitrate")
+            .or_else(|| fmt.get("bitrate"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let content_length = fmt.get("contentLength").and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+        });
+        candidates.push(InnerTubeAudioStream {
+            url: url.to_string(),
+            ext,
+            mime,
+            bitrate,
+            content_length,
+        });
+    }
+
+    if candidates.is_empty() {
+        return candidates;
+    }
+
+    let prefer_standard = quality == "standard";
+    candidates.sort_by(|a, b| {
+        let a_mp4 = a.ext == "m4a";
+        let b_mp4 = b.ext == "m4a";
+        if prefer_standard {
+            let a_under = a.bitrate <= 105_000;
+            let b_under = b.bitrate <= 105_000;
+            b_under
+                .cmp(&a_under)
+                .then_with(|| b.bitrate.cmp(&a.bitrate))
+                .then_with(|| b_mp4.cmp(&a_mp4))
+        } else if prefer_m4a_high {
+            // On Android, M4A/AAC (itag 140, ~130 kbps) has universal hardware decode and
+            // instant seeking across every OEM WebView; prefer M4A when >= 96 kbps, else highest.
+            let a_hi_m4a = a_mp4 && a.bitrate >= 96_000;
+            let b_hi_m4a = b_mp4 && b.bitrate >= 96_000;
+            b_hi_m4a
+                .cmp(&a_hi_m4a)
+                .then_with(|| b.bitrate.cmp(&a.bitrate))
+                .then_with(|| b_mp4.cmp(&a_mp4))
+        } else {
+            b.bitrate.cmp(&a.bitrate).then_with(|| b_mp4.cmp(&a_mp4))
+        }
+    });
+
+    candidates
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+async fn download_chunked_audio(
+    client: &Client,
+    url: &str,
+    user_agent: &str,
+    content_length: Option<u64>,
+    tmp_path: &Path,
+) -> Result<u64, String> {
+    let mut file = File::create(tmp_path)
+        .map_err(|e| format!("No se pudo crear archivo temporal de audio: {e}"))?;
+
+    let mut offset: u64 = 0;
+    let mut total_written: u64 = 0;
+
+    loop {
+        if let Some(expected) = content_length {
+            if offset >= expected {
+                break;
+            }
+        }
+        if total_written >= INNERTUBE_MAX_AUDIO_BYTES {
+            break;
+        }
+
+        let end = match content_length {
+            Some(expected) => (offset + INNERTUBE_CHUNK_BYTES - 1).min(expected.saturating_sub(1)),
+            None => offset + INNERTUBE_CHUNK_BYTES - 1,
+        };
+        let chunk_url = append_range_param(url, offset, end);
+
+        let mut chunk_bytes: Option<Vec<u8>> = None;
+        let mut last_chunk_err = String::new();
+        let mut hit_eof = false;
+
+        for attempt in 0..3 {
+            match client
+                .get(&chunk_url)
+                .header("User-Agent", user_agent)
+                .send()
+                .await
+            {
+                Ok(resp) => {
+                    let status = resp.status();
+                    if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+                        hit_eof = true;
+                        break;
+                    }
+                    if !status.is_success() {
+                        last_chunk_err = format!("Error descargando audio (HTTP {status})");
+                        if status == reqwest::StatusCode::FORBIDDEN
+                            || status == reqwest::StatusCode::NOT_FOUND
+                        {
+                            break;
+                        }
+                        if attempt < 2 {
+                            tokio::time::sleep(Duration::from_millis(250 * (attempt + 1))).await;
+                        }
+                        continue;
+                    }
+                    match resp.bytes().await {
+                        Ok(b) => {
+                            chunk_bytes = Some(b.to_vec());
+                            break;
+                        }
+                        Err(e) => {
+                            last_chunk_err = format!("Error leyendo fragmento de audio: {e}");
+                        }
+                    }
+                }
+                Err(e) => {
+                    last_chunk_err = format!("Error de red descargando audio: {e}");
+                }
+            }
+            if attempt < 2 {
+                tokio::time::sleep(Duration::from_millis(250 * (attempt + 1))).await;
+            }
+        }
+
+        if hit_eof {
+            break;
+        }
+
+        let Some(bytes) = chunk_bytes else {
+            return Err(if last_chunk_err.is_empty() {
+                "No se pudo completar la descarga del audio.".to_string()
+            } else {
+                last_chunk_err
+            });
+        };
+
+        if bytes.is_empty() {
+            break;
+        }
+
+        file.write_all(&bytes)
+            .map_err(|e| format!("Error escribiendo audio en caché: {e}"))?;
+        let n = bytes.len() as u64;
+        total_written = total_written.saturating_add(n);
+        offset = offset.saturating_add(n);
+
+        if content_length.is_none() && n < INNERTUBE_CHUNK_BYTES {
+            break;
+        }
+    }
+
+    file.flush()
+        .map_err(|e| format!("Error finalizando archivo de audio: {e}"))?;
+    drop(file);
+
+    if total_written < MIN_VALID_AUDIO_BYTES {
+        return Err("El archivo de audio descargado está vacío o incompleto.".to_string());
+    }
+
+    if let Some(expected) = content_length {
+        let min_ok = expected.saturating_mul(95) / 100;
+        if expected > MIN_VALID_AUDIO_BYTES && total_written < min_ok {
+            return Err(format!(
+                "Descarga de audio incompleta ({total_written}/{expected} bytes)."
+            ));
+        }
+    }
+
+    Ok(total_written)
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+async fn run_local_audio_http_server(listener: TcpListener, cache_dir: PathBuf) {
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            continue;
+        };
+        let dir = cache_dir.clone();
+        tokio::spawn(async move {
+            let _ = handle_local_audio_http_conn(stream, &dir).await;
+        });
+    }
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+async fn handle_local_audio_http_conn(
+    mut stream: TcpStream,
+    cache_dir: &Path,
+) -> std::io::Result<()> {
+    let mut buf = vec![0u8; 8192];
+    let mut filled = 0usize;
+
+    loop {
+        let n = stream.read(&mut buf[filled..]).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        filled += n;
+        if buf[..filled].windows(4).any(|w| w == b"\r\n\r\n") || filled >= buf.len() {
+            break;
+        }
+    }
+
+    let req_str = String::from_utf8_lossy(&buf[..filled]);
+    let mut lines = req_str.split("\r\n");
+    let request_line = lines.next().unwrap_or("");
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let raw_target = parts.next().unwrap_or("");
+
+    let mut range_header: Option<String> = None;
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("range") {
+                range_header = Some(v.trim().to_string());
+            }
+        }
+    }
+
+    if method.eq_ignore_ascii_case("OPTIONS") {
+        let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range, Content-Type\r\nConnection: close\r\n\r\n";
+        stream.write_all(resp.as_bytes()).await?;
+        return Ok(());
+    }
+
+    let is_head = method.eq_ignore_ascii_case("HEAD");
+    if !method.eq_ignore_ascii_case("GET") && !is_head {
+        let resp = "HTTP/1.1 405 Method Not Allowed\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        stream.write_all(resp.as_bytes()).await?;
+        return Ok(());
+    }
+
+    let path_only = raw_target.split('?').next().unwrap_or("");
+    let stream_key = path_only
+        .strip_prefix("/audio/")
+        .unwrap_or("")
+        .trim_matches('/');
+
+    // Reject path traversal cleanly
+    if stream_key.is_empty()
+        || stream_key.contains('/')
+        || stream_key.contains('\\')
+        || stream_key.contains("..")
+    {
+        let resp = "HTTP/1.1 400 Bad Request\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        stream.write_all(resp.as_bytes()).await?;
+        return Ok(());
+    }
+
+    let Some(entry) = find_cached_file_on_disk(cache_dir, stream_key) else {
+        let resp = "HTTP/1.1 404 Not Found\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        stream.write_all(resp.as_bytes()).await?;
+        return Ok(());
+    };
+
+    let file_size = entry.file_size;
+    let parsed_range = match parse_local_range(range_header.as_deref(), file_size) {
+        Ok(r) => r,
+        Err(()) => {
+            let resp = format!(
+                "HTTP/1.1 416 Range Not Satisfiable\r\nAccess-Control-Allow-Origin: *\r\nContent-Range: bytes */{file_size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(resp.as_bytes()).await?;
+            return Ok(());
+        }
+    };
+
+    let (status_line, start, length, content_range_hdr) = match parsed_range {
+        Some((s, e)) => (
+            "HTTP/1.1 206 Partial Content",
+            s,
+            e - s + 1,
+            format!("Content-Range: bytes {s}-{e}/{file_size}\r\n"),
+        ),
+        None => ("HTTP/1.1 200 OK", 0, file_size, String::new()),
+    };
+
+    let header_block = format!(
+        "{status_line}\r\n\
+         Content-Type: {}\r\n\
+         Content-Length: {length}\r\n\
+         Accept-Ranges: bytes\r\n\
+         {content_range_hdr}\
+         Access-Control-Allow-Origin: *\r\n\
+         Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, Content-Type\r\n\
+         Cache-Control: no-store\r\n\
+         Connection: close\r\n\r\n",
+        entry.mime_type
+    );
+    stream.write_all(header_block.as_bytes()).await?;
+
+    if is_head || length == 0 {
+        stream.flush().await?;
+        return Ok(());
+    }
+
+    let file_path = entry.file_path;
+    let chunk_data = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
+        let mut f = File::open(&file_path)?;
+        f.seek(SeekFrom::Start(start))?;
+        let mut out = vec![0u8; length as usize];
+        f.read_exact(&mut out)?;
+        Ok(out)
+    })
+    .await
+    .map_err(std::io::Error::other)??;
+
+    stream.write_all(&chunk_data).await?;
+    stream.flush().await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1285,6 +2053,7 @@ mod tests {
         assert_eq!(mime_from_ext("mp3"), "audio/mpeg");
     }
 
+    #[cfg(not(target_os = "android"))]
     #[test]
     fn parses_ytdlp_ndjson_search_output() {
         let raw = r#"
@@ -1300,5 +2069,191 @@ not json
         assert_eq!(out[1].video_id, "vid2");
         assert_eq!(out[1].channel, "Artist Two");
         assert_eq!(out[1].duration_ms, 185_400);
+    }
+
+    #[test]
+    fn extracts_visitor_data_and_appends_range_param() {
+        let html = r#"<html><script>var x={"visitorData":"Cgt1234567890abcdef==","foo":1};</script></html>"#;
+        assert_eq!(
+            extract_visitor_data(html).as_deref(),
+            Some("Cgt1234567890abcdef==")
+        );
+        assert_eq!(extract_visitor_data("no visitor here"), None);
+        assert_eq!(
+            append_range_param("https://rr1.googlevideo.com/videoplayback?id=1", 0, 1023),
+            "https://rr1.googlevideo.com/videoplayback?id=1&range=0-1023"
+        );
+        assert_eq!(
+            append_range_param("https://example.com/audio", 1024, 2047),
+            "https://example.com/audio?range=1024-2047"
+        );
+    }
+
+    #[test]
+    fn picks_best_innertube_audio_format_by_quality_and_android_preference() {
+        let player = json!({
+            "streamingData": {
+                "adaptiveFormats": [
+                    { "url": "https://example.com/v.mp4", "mimeType": "video/mp4; codecs=\"avc1\"", "bitrate": 1_500_000 },
+                    { "url": "https://example.com/low.m4a", "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "averageBitrate": 64_000, "contentLength": "1200000" },
+                    { "url": "https://example.com/high.webm", "mimeType": "audio/webm; codecs=\"opus\"", "averageBitrate": 160_000, "contentLength": "3240470" },
+                    { "url": "https://example.com/mid.m4a", "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "averageBitrate": 130_000, "contentLength": "3208460" }
+                ]
+            }
+        });
+
+        let desktop_high = pick_ranked_innertube_audio_formats(&player, "high", false);
+        assert_eq!(desktop_high[0].ext, "webm");
+        assert_eq!(desktop_high[0].bitrate, 160_000);
+        assert_eq!(desktop_high[0].content_length, Some(3_240_470));
+
+        // On Android, prefer universally hardware-decoded M4A when >= 96 kbps
+        let android_high = pick_ranked_innertube_audio_formats(&player, "high", true);
+        assert_eq!(android_high[0].ext, "m4a");
+        assert_eq!(android_high[0].bitrate, 130_000);
+        assert_eq!(android_high[0].content_length, Some(3_208_460));
+        assert_eq!(android_high[1].ext, "webm");
+
+        let std_fmt = pick_ranked_innertube_audio_formats(&player, "standard", true);
+        assert_eq!(std_fmt[0].ext, "m4a");
+        assert_eq!(std_fmt[0].bitrate, 64_000);
+    }
+
+    #[tokio::test]
+    async fn local_audio_http_server_serves_full_and_range_requests() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "bodo-audio-http-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let payload: Vec<u8> = (0..16_384u32).map(|i| (i % 251) as u8).collect();
+        fs::write(temp_dir.join("abc123-high.m4a"), &payload).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let dir_clone = temp_dir.clone();
+        let server_task = tokio::spawn(async move {
+            run_local_audio_http_server(listener, dir_clone).await;
+        });
+
+        let client = Client::new();
+        let base = format!("http://127.0.0.1:{port}/audio/abc123-high?v=1");
+
+        // Full GET
+        let resp = client.get(&base).send().await.unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("audio/mp4")
+        );
+        assert_eq!(
+            resp.headers()
+                .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .and_then(|v| v.to_str().ok()),
+            Some("*")
+        );
+        let body = resp.bytes().await.unwrap();
+        assert_eq!(body.as_ref(), payload.as_slice());
+
+        // Range 206 GET
+        let range_resp = client
+            .get(&base)
+            .header(reqwest::header::RANGE, "bytes=100-1099")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(range_resp.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            range_resp
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok()),
+            Some("bytes 100-1099/16384")
+        );
+        let range_body = range_resp.bytes().await.unwrap();
+        assert_eq!(range_body.as_ref(), &payload[100..1100]);
+
+        // Missing file -> 404
+        let not_found = client
+            .get(format!("http://127.0.0.1:{port}/audio/doesnotexist-high"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(not_found.status(), reqwest::StatusCode::NOT_FOUND);
+
+        server_task.abort();
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    #[ignore = "Live network test against YouTube VISIONOS extractor"]
+    async fn live_visionos_downloads_real_playable_audio_and_serves_over_http() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "bodo-visionos-live-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let state = YtDlpState::new();
+        let port = state
+            .ensure_local_audio_server(temp_dir.clone())
+            .await
+            .expect("local audio server should start");
+
+        for vid in ["7NK_JOkuSVY", "lAwYodrBr2Q"] {
+            let t0 = Instant::now();
+            let entry = state
+                .ensure_video_downloaded_native(&temp_dir, vid, "high", true)
+                .await
+                .unwrap_or_else(|e| panic!("VISIONOS download failed for {vid}: {e}"));
+            let elapsed = t0.elapsed();
+            assert!(
+                entry.file_size > 500_000,
+                "Audio file too small for {vid}: {}",
+                entry.file_size
+            );
+
+            // Verify valid M4A (ftyp at offset 4) or WebM (0x1A 0x45 0xDF 0xA3) magic bytes
+            let mut header = [0u8; 16];
+            File::open(&entry.file_path)
+                .unwrap()
+                .read_exact(&mut header)
+                .unwrap();
+            let is_mp4 = &header[4..8] == b"ftyp";
+            let is_webm = header[0..4] == [0x1A, 0x45, 0xDF, 0xA3];
+            assert!(
+                is_mp4 || is_webm,
+                "Invalid audio magic header for {vid}: {:02x?}",
+                header
+            );
+
+            // Verify serving over local 127.0.0.1 HTTP Range server (Android WebView path!)
+            let url = format!("http://127.0.0.1:{port}/audio/{vid}-high?v=1");
+            let resp = Client::new()
+                .get(&url)
+                .header(reqwest::header::RANGE, "bytes=0-4095")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+            let chunk = resp.bytes().await.unwrap();
+            assert_eq!(chunk.len(), 4096);
+            assert_eq!(&chunk[..16], &header);
+
+            eprintln!(
+                "LIVE OK {vid}: {} bytes ({}, mime={}) in {:.2}s",
+                entry.file_size,
+                if is_mp4 { "M4A/ftyp" } else { "WebM/EBML" },
+                entry.mime_type,
+                elapsed.as_secs_f64()
+            );
+        }
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }
