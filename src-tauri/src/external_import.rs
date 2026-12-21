@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::RwLock;
 
@@ -14,25 +14,116 @@ use crate::soundcloud::{PlaylistPayload, ResolvedResource, TrackPayload};
 use crate::spotify_web::SpotifyWebClient;
 
 const MAX_SPOTIFY_API_TRACKS: usize = 10_000;
+const MAX_SKIP_CACHE_ENTRIES: usize = 500;
 
-const VERSION_GUARD_TERMS: &[&str] = &[
-    "remix",
+const HARD_MISMATCH_TERMS: &[&str] = &[
+    "instrumental",
+    "karaoke",
+    "pista",
+    "sin voz",
+    "backing track",
+    "minus one",
+    "off vocal",
+    "no vocals",
+    "acapella",
+    "a capella",
+    "a cappella",
+    "vocals only",
+    "solo voz",
+    "type beat",
+    "free beat",
     "sped up",
+    "speed up",
     "slowed",
-    "nightcore",
     "reverb",
+    "nightcore",
+    "daycore",
+    "8d",
+    "bass boosted",
+    "bass boost",
+    "pitched",
+    "1 hour",
+    "1 hora",
+    "looped",
+    "extended",
     "cover",
+    "tribute",
+    "parody",
+    "parodia",
+    "orchestral",
+    "lullaby",
+    "8 bit",
+    "music box",
+    "midi",
+    "tutorial",
+    "reaction",
+    "reaccion",
+    "review",
+    "teaser",
+    "trailer",
+    "behind the scenes",
+    "making of",
+    "interview",
+    "entrevista",
+    "piano",
+    "guitar",
+    "violin",
+    "drum",
+];
+
+const ALT_VERSION_TERMS: &[&str] = &[
+    "remix",
+    "live",
+    "en vivo",
+    "en directo",
+    "concierto",
+    "concert",
+    "unplugged",
+    "acoustic",
+    "acustico",
+    "acustica",
+    "mashup",
+    "bootleg",
+    "flip",
+    "demo",
+    "tiny desk",
+    "colors show",
+    "mtv",
+    "festival",
+    "medley",
+    "megamix",
+    "radio edit",
+    "clean version",
+    "tiktok",
+    "shorts",
+];
+
+const EXPLICIT_SEED_VERSION_TERMS: &[&str] = &[
+    "remix",
+    "live",
+    "acoustic",
+    "acustico",
+    "acustica",
+    "unplugged",
+    "demo",
+];
+
+const CHANNEL_GUARD_TERMS: &[&str] = &[
     "karaoke",
     "instrumental",
-    "8d",
-    "acoustic",
-    "live",
-    "mashup",
-    "flip",
-    "reaction",
-    "tutorial",
-    "piano",
+    "covers",
+    "nightcore",
+    "slowed",
+    "sped up",
+    "type beat",
 ];
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkipSegment {
+    pub start_sec: f64,
+    pub end_sec: f64,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpotifyCredentials {
@@ -52,6 +143,7 @@ pub struct ExternalImportState {
     spotify_token: RwLock<Option<(String, Instant)>>,
     loaded_from_disk: RwLock<bool>,
     spotify_web: SpotifyWebClient,
+    skip_segments_cache: RwLock<HashMap<String, Vec<SkipSegment>>>,
 }
 
 impl ExternalImportState {
@@ -61,6 +153,7 @@ impl ExternalImportState {
             spotify_token: RwLock::new(None),
             loaded_from_disk: RwLock::new(false),
             spotify_web: SpotifyWebClient::new(),
+            skip_segments_cache: RwLock::new(HashMap::new()),
         }
     }
 
@@ -1316,12 +1409,344 @@ fn parse_youtube_rss(xml: &str) -> Option<(String, String, Vec<TrackPayload>)> {
     Some((playlist_title, playlist_creator, tracks))
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct YouTubeSearchCandidate {
     pub video_id: String,
     pub title: String,
     pub channel: String,
+    pub album: Option<String>,
     pub duration_ms: u64,
+    pub thumbnail_url: Option<String>,
+    pub source_kind: String,
+}
+
+pub fn fold_accents(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars().flat_map(|c| c.to_lowercase()) {
+        let mapped = match ch {
+            'á' | 'à' | 'ä' | 'â' | 'ã' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            'ç' => 'c',
+            other => other,
+        };
+        out.push(mapped);
+    }
+    out
+}
+
+pub fn normalize_words(input: &str) -> String {
+    let folded = fold_accents(input);
+    let mut words = Vec::new();
+    let mut current = String::new();
+    for ch in folded.chars() {
+        if ch.is_alphanumeric() {
+            current.push(ch);
+        } else if !current.is_empty() {
+            words.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    if words.is_empty() {
+        String::new()
+    } else {
+        format!(" {} ", words.join(" "))
+    }
+}
+
+fn contains_term(haystack_words: &str, term: &str) -> bool {
+    if haystack_words.is_empty() {
+        return false;
+    }
+    let needle = normalize_words(term);
+    !needle.is_empty() && haystack_words.contains(&needle)
+}
+
+pub fn classify_source_kind(
+    title: &str,
+    channel: &str,
+    music_video_type: Option<&str>,
+) -> String {
+    if music_video_type == Some("MUSIC_VIDEO_TYPE_ATV") {
+        return "ytmusic_song".to_string();
+    }
+    if music_video_type == Some("MUSIC_VIDEO_TYPE_OMV") {
+        return "music_video".to_string();
+    }
+    let channel_lower = channel.trim().to_lowercase();
+    if channel_lower.ends_with("- topic") {
+        return "topic".to_string();
+    }
+    let title_norm = normalize_words(title);
+    for mv_term in [
+        "official music video",
+        "official video",
+        "video oficial",
+        "videoclip",
+        "music video",
+        "m v",
+        "mv",
+    ] {
+        if contains_term(&title_norm, mv_term) {
+            return "music_video".to_string();
+        }
+    }
+    for oa_term in ["official audio", "audio oficial"] {
+        if contains_term(&title_norm, oa_term) {
+            return "official_audio".to_string();
+        }
+    }
+    "other".to_string()
+}
+
+fn source_kind_priority(kind: &str) -> u8 {
+    match kind {
+        "ytmusic_song" => 4,
+        "topic" => 3,
+        "official_audio" => 2,
+        "other" => 1,
+        "music_video" => 0,
+        _ => 0,
+    }
+}
+
+fn merge_candidates(
+    primary: Vec<YouTubeSearchCandidate>,
+    secondary: Vec<YouTubeSearchCandidate>,
+) -> Vec<YouTubeSearchCandidate> {
+    let mut by_id: HashMap<String, YouTubeSearchCandidate> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for cand in primary.into_iter().chain(secondary.into_iter()) {
+        if let Some(existing) = by_id.get_mut(&cand.video_id) {
+            let incoming_prio = source_kind_priority(&cand.source_kind);
+            let existing_prio = source_kind_priority(&existing.source_kind);
+            if incoming_prio > existing_prio {
+                *existing = cand;
+            } else {
+                if existing.album.is_none() && cand.album.is_some() {
+                    existing.album = cand.album;
+                }
+                if existing.thumbnail_url.is_none() && cand.thumbnail_url.is_some() {
+                    existing.thumbnail_url = cand.thumbnail_url;
+                }
+                if existing.duration_ms == 0 && cand.duration_ms > 0 {
+                    existing.duration_ms = cand.duration_ms;
+                }
+            }
+        } else {
+            order.push(cand.video_id.clone());
+            by_id.insert(cand.video_id.clone(), cand);
+        }
+    }
+    order
+        .into_iter()
+        .filter_map(|id| by_id.remove(&id))
+        .collect()
+}
+
+async fn search_ytmusic_songs(client: &Client, query: &str) -> Vec<YouTubeSearchCandidate> {
+    let body = json!({
+        "context": {
+            "client": {
+                "clientName": "WEB_REMIX",
+                "clientVersion": "1.20241201.01.00",
+                "hl": "en",
+                "gl": "US"
+            }
+        },
+        "query": query,
+        "params": "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
+    });
+
+    let Ok(resp) = client
+        .post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
+        .header("Origin", "https://music.youtube.com")
+        .header("Referer", "https://music.youtube.com/")
+        .header("Accept-Language", "en-US,en;q=0.9")
+        .header("Content-Type", "application/json")
+        .timeout(Duration::from_secs(8))
+        .json(&body)
+        .send()
+        .await
+    else {
+        return Vec::new();
+    };
+
+    if !resp.status().is_success() {
+        return Vec::new();
+    }
+
+    let Ok(data) = resp.json::<Value>().await else {
+        return Vec::new();
+    };
+
+    parse_ytmusic_search_json(&data)
+}
+
+pub fn parse_ytmusic_search_json(data: &Value) -> Vec<YouTubeSearchCandidate> {
+    let Some(sections) = data
+        .pointer("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::new();
+    for section in sections {
+        let Some(items) = section
+            .pointer("/musicShelfRenderer/contents")
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+
+        for item in items {
+            let Some(renderer) = item.get("musicResponsiveListItemRenderer") else {
+                continue;
+            };
+
+            let video_id = renderer
+                .pointer("/playlistItemData/videoId")
+                .or_else(|| {
+                    renderer.pointer(
+                        "/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs/0/navigationEndpoint/watchEndpoint/videoId",
+                    )
+                })
+                .or_else(|| {
+                    renderer.pointer(
+                        "/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint/videoId",
+                    )
+                })
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+
+            if video_id.is_empty() {
+                continue;
+            }
+
+            let music_video_type = renderer
+                .pointer(
+                    "/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs/0/navigationEndpoint/watchEndpoint/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType",
+                )
+                .or_else(|| {
+                    renderer.pointer(
+                        "/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint/watchEndpointMusicSupportedConfigs/watchEndpointMusicConfig/musicVideoType",
+                    )
+                })
+                .and_then(Value::as_str);
+
+            let title = renderer
+                .pointer("/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs")
+                .and_then(Value::as_array)
+                .map(|runs| {
+                    runs.iter()
+                        .filter_map(|r| r.get("text").and_then(Value::as_str))
+                        .collect::<String>()
+                })
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+
+            if title.is_empty() {
+                continue;
+            }
+
+            let mut artists: Vec<String> = Vec::new();
+            let mut album: Option<String> = None;
+            let mut duration_ms: u64 = 0;
+            let mut fallback_parts: Vec<String> = Vec::new();
+            let mut seen_sep = false;
+
+            if let Some(runs) = renderer
+                .pointer("/flexColumns/1/musicResponsiveListItemFlexColumnRenderer/text/runs")
+                .and_then(Value::as_array)
+            {
+                for run in runs {
+                    let Some(text) = run.get("text").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let trimmed = text.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+
+                    let page_type = run
+                        .pointer(
+                            "/navigationEndpoint/browseEndpoint/browseEndpointContextSupportedConfigs/browseEndpointContextMusicConfig/pageType",
+                        )
+                        .and_then(Value::as_str);
+
+                    if page_type == Some("MUSIC_PAGE_TYPE_ARTIST") {
+                        artists.push(trimmed.to_string());
+                    } else if page_type == Some("MUSIC_PAGE_TYPE_ALBUM") && album.is_none() {
+                        album = Some(trimmed.to_string());
+                    }
+
+                    let parsed_dur = parse_duration_badge(trimmed);
+                    if parsed_dur > 0 {
+                        duration_ms = parsed_dur;
+                    }
+
+                    if trimmed == "•" || text.contains(" • ") {
+                        seen_sep = true;
+                        continue;
+                    }
+
+                    if !seen_sep
+                        && !matches!(
+                            trimmed.to_ascii_lowercase().as_str(),
+                            "song" | "video" | "single" | "ep"
+                        )
+                    {
+                        fallback_parts.push(trimmed.to_string());
+                    }
+                }
+            }
+
+            let channel = if !artists.is_empty() {
+                artists.join(", ")
+            } else {
+                fallback_parts.join(" ")
+            };
+
+            let thumbnail_url = renderer
+                .pointer("/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails")
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.last())
+                .and_then(|t| t.get("url"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+
+            let source_kind = if music_video_type == Some("MUSIC_VIDEO_TYPE_OMV") {
+                "music_video".to_string()
+            } else if music_video_type == Some("MUSIC_VIDEO_TYPE_ATV")
+                || music_video_type.is_none()
+            {
+                "ytmusic_song".to_string()
+            } else {
+                classify_source_kind(&title, &channel, music_video_type)
+            };
+
+            out.push(YouTubeSearchCandidate {
+                video_id: video_id.to_string(),
+                title,
+                channel,
+                album,
+                duration_ms,
+                thumbnail_url,
+                source_kind,
+            });
+        }
+    }
+
+    out
 }
 
 pub async fn search_youtube_candidates(
@@ -1335,12 +1760,34 @@ pub async fn search_youtube_candidates(
         return Err("La canción no tiene título para buscar en YouTube.".to_string());
     }
 
-    let primary_query = format!("{base_query} official audio");
-    let mut ranked = run_youtube_search(client, &primary_query, title, artist, duration_ms).await?;
-
-    if ranked.is_empty() {
-        ranked = run_youtube_search(client, &base_query, title, artist, duration_ms).await?;
+    // 1. Prefer YouTube Music Songs (official studio Art Tracks without MV intros/instrumentals)
+    let ytm_candidates = search_ytmusic_songs(client, &base_query).await;
+    if !ytm_candidates.is_empty() {
+        let scored_ytm =
+            rank_youtube_candidates_scored(ytm_candidates.clone(), title, artist, duration_ms, 8);
+        let ytm_relevant: Vec<String> = scored_ytm
+            .into_iter()
+            .filter(|(score, c)| {
+                *score >= 45.0
+                    && c.source_kind == "ytmusic_song"
+                    && candidate_title_matches_seed(c, title)
+            })
+            .map(|(_, c)| c.video_id)
+            .collect();
+        // Only skip regular YouTube when we already have at least 2 distinct matching Art Tracks,
+        // so if the sole Art Track is sign-in gated by YouTube (e.g. M83 - Wait), we still have
+        // verified regular YouTube uploads of the SAME song to fall back to.
+        if ytm_relevant.len() >= 2 {
+            return Ok(ytm_relevant.into_iter().take(6).collect());
+        }
     }
+
+    // 2. Fallback / merge with regular YouTube search (without "official audio" suffix so Art Tracks surface)
+    let yt_candidates = run_youtube_search_raw(client, &base_query)
+        .await
+        .unwrap_or_default();
+    let merged = merge_candidates(ytm_candidates, yt_candidates);
+    let ranked = rank_youtube_candidates(merged, title, artist, duration_ms);
 
     if ranked.is_empty() {
         return Err(format!("No se encontró \"{title}\" en YouTube."));
@@ -1349,17 +1796,105 @@ pub async fn search_youtube_candidates(
     Ok(ranked)
 }
 
-async fn run_youtube_search(
+pub async fn search_youtube_versions(
+    client: &Client,
+    title: &str,
+    artist: &str,
+    duration_ms: u64,
+    custom_query: Option<&str>,
+) -> Result<Vec<YouTubeSearchCandidate>, String> {
+    let custom_trimmed = custom_query.map(str::trim).filter(|s| !s.is_empty());
+
+    // Direct YouTube URL support
+    if let Some(raw_q) = custom_trimmed {
+        if let Some(ExternalTarget::YouTubeVideo(vid)) = detect_external_url(raw_q) {
+            let watch_url = format!("https://www.youtube.com/watch?v={vid}");
+            let mut item_title = "Video de YouTube".to_string();
+            let mut item_channel = "YouTube".to_string();
+            let mut thumbnail_url = Some(format!("https://i.ytimg.com/vi/{vid}/hqdefault.jpg"));
+
+            if let Ok(resp) = client
+                .get("https://www.youtube.com/oembed")
+                .query(&[("url", watch_url.as_str()), ("format", "json")])
+                .timeout(Duration::from_secs(6))
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    if let Ok(json) = resp.json::<Value>().await {
+                        if let Some(t) = json
+                            .get("title")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            item_title = t.to_string();
+                        }
+                        if let Some(a) = json
+                            .get("author_name")
+                            .and_then(Value::as_str)
+                            .map(clean_channel_name)
+                            .filter(|s| !s.is_empty())
+                        {
+                            item_channel = a;
+                        }
+                        if let Some(th) = json.get("thumbnail_url").and_then(Value::as_str) {
+                            thumbnail_url = Some(th.to_string());
+                        }
+                    }
+                }
+            }
+
+            let source_kind = classify_source_kind(&item_title, &item_channel, None);
+            return Ok(vec![YouTubeSearchCandidate {
+                video_id: vid,
+                title: item_title,
+                channel: item_channel,
+                album: None,
+                duration_ms: 0,
+                thumbnail_url,
+                source_kind,
+            }]);
+        }
+    }
+
+    let base_query = build_search_query(title, artist);
+    let q = custom_trimmed.unwrap_or(base_query.as_str());
+    if q.is_empty() {
+        return Err("Ingresa un término de búsqueda o link de YouTube.".to_string());
+    }
+
+    let (ytm_candidates, yt_res) = tokio::join!(
+        search_ytmusic_songs(client, q),
+        run_youtube_search_raw(client, q)
+    );
+    let yt_candidates = yt_res.unwrap_or_default();
+    let merged = merge_candidates(ytm_candidates, yt_candidates);
+
+    let is_custom_override = custom_trimmed.is_some_and(|cq| {
+        let cq_norm = normalize_words(cq);
+        let base_norm = normalize_words(&base_query);
+        !cq_norm.is_empty() && cq_norm != base_norm
+    });
+
+    let scored = if is_custom_override {
+        rank_youtube_candidates_scored(merged, q, "", 0, 10)
+    } else {
+        rank_youtube_candidates_scored(merged, title, artist, duration_ms, 10)
+    };
+
+    Ok(scored.into_iter().map(|(_, c)| c).collect())
+}
+
+async fn run_youtube_search_raw(
     client: &Client,
     query: &str,
-    seed_title: &str,
-    seed_artist: &str,
-    seed_duration_ms: u64,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<YouTubeSearchCandidate>, String> {
     let html = client
         .get("https://www.youtube.com/results")
         .query(&[("search_query", query)])
         .header("Accept-Language", "en-US,en;q=0.9")
+        .timeout(Duration::from_secs(10))
         .send()
         .await
         .map_err(|e| format!("Error buscando en YouTube: {e}"))?
@@ -1367,13 +1902,7 @@ async fn run_youtube_search(
         .await
         .map_err(|e| format!("Error leyendo búsqueda de YouTube: {e}"))?;
 
-    let candidates = parse_youtube_search_html(&html);
-    Ok(rank_youtube_candidates(
-        candidates,
-        seed_title,
-        seed_artist,
-        seed_duration_ms,
-    ))
+    Ok(parse_youtube_search_html(&html))
 }
 
 fn parse_youtube_search_html(html: &str) -> Vec<YouTubeSearchCandidate> {
@@ -1421,13 +1950,24 @@ fn parse_youtube_search_html(html: &str) -> Vec<YouTubeSearchCandidate> {
                 .and_then(Value::as_str)
                 .map(parse_duration_badge)
                 .unwrap_or(0);
+            let thumbnail_url = v
+                .pointer("/thumbnail/thumbnails")
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.last())
+                .and_then(|t| t.get("url"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
 
             if !video_id.is_empty() && !title.is_empty() {
+                let source_kind = classify_source_kind(&title, &channel, None);
                 out.push(YouTubeSearchCandidate {
                     video_id: video_id.to_string(),
                     title,
                     channel,
+                    album: None,
                     duration_ms,
+                    thumbnail_url,
+                    source_kind,
                 });
             }
         }
@@ -1436,33 +1976,87 @@ fn parse_youtube_search_html(html: &str) -> Vec<YouTubeSearchCandidate> {
     out
 }
 
+pub fn rank_youtube_candidates_scored(
+    candidates: Vec<YouTubeSearchCandidate>,
+    seed_title: &str,
+    seed_artist: &str,
+    seed_duration_ms: u64,
+    limit: usize,
+) -> Vec<(f64, YouTubeSearchCandidate)> {
+    let deduped = merge_candidates(candidates, Vec::new());
+    let mut scored: Vec<(f64, YouTubeSearchCandidate)> = deduped
+        .into_iter()
+        .map(|cand| {
+            let score = score_youtube_candidate(&cand, seed_title, seed_artist, seed_duration_ms);
+            (score, cand)
+        })
+        .collect();
+
+    scored.sort_by(|(a, ca), (b, cb)| {
+        b.total_cmp(a)
+            .then_with(|| source_kind_priority(&cb.source_kind).cmp(&source_kind_priority(&ca.source_kind)))
+    });
+
+    scored.truncate(limit);
+    scored
+}
+
+pub fn candidate_title_matches_seed(cand: &YouTubeSearchCandidate, seed_title: &str) -> bool {
+    let clean_seed = clean_noise_from_title(seed_title);
+    let seed_tokens = tokenize(&clean_seed);
+    if seed_tokens.is_empty() {
+        return true;
+    }
+    let cand_title_tokens = tokenize(&cand.title);
+    let hits = seed_tokens
+        .iter()
+        .filter(|tok| cand_title_tokens.contains(tok))
+        .count();
+    if seed_tokens.len() == 1 {
+        hits == 1
+    } else {
+        (hits as f64 / seed_tokens.len() as f64) >= 0.5
+    }
+}
+
 pub fn rank_youtube_candidates(
     candidates: Vec<YouTubeSearchCandidate>,
     seed_title: &str,
     seed_artist: &str,
     seed_duration_ms: u64,
 ) -> Vec<String> {
-    let mut scored: Vec<(f64, String)> = candidates
-        .into_iter()
-        .map(|cand| {
-            let score = score_youtube_candidate(&cand, seed_title, seed_artist, seed_duration_ms);
-            (score, cand.video_id)
-        })
+    let scored =
+        rank_youtube_candidates_scored(candidates, seed_title, seed_artist, seed_duration_ms, 8);
+    let relevant: Vec<(f64, YouTubeSearchCandidate)> = scored
+        .iter()
+        .filter(|(_, c)| candidate_title_matches_seed(c, seed_title))
+        .cloned()
         .collect();
 
-    scored.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+    if !relevant.is_empty() {
+        let good: Vec<String> = relevant
+            .iter()
+            .filter(|(score, _)| *score > -100.0)
+            .map(|(_, c)| c.video_id.clone())
+            .take(6)
+            .collect();
+        if !good.is_empty() {
+            return good;
+        }
+        return relevant
+            .into_iter()
+            .map(|(_, c)| c.video_id)
+            .take(6)
+            .collect();
+    }
 
-    let mut seen = HashSet::new();
-    let mut top = Vec::new();
-    for (_, vid) in scored {
-        if seen.insert(vid.clone()) {
-            top.push(vid);
-            if top.len() >= 4 {
-                break;
-            }
+    // Never return unrelated songs as fallback; only return top 1 if it actually scored decently.
+    if let Some((score, cand)) = scored.into_iter().next() {
+        if score >= 20.0 {
+            return vec![cand.video_id];
         }
     }
-    top
+    Vec::new()
 }
 
 fn score_youtube_candidate(
@@ -1473,20 +2067,29 @@ fn score_youtube_candidate(
 ) -> f64 {
     let mut score = 0.0;
 
-    let clean_seed_title = clean_noise_from_title(seed_title).to_lowercase();
+    let clean_seed_title = clean_noise_from_title(seed_title);
     let seed_title_tokens = tokenize(&clean_seed_title);
-    let seed_artist_tokens = tokenize(&seed_artist.to_lowercase());
+    let seed_artist_tokens = tokenize(seed_artist);
+    let seed_title_norm = normalize_words(&clean_seed_title);
+    let seed_combined_norm = normalize_words(&format!("{clean_seed_title} {seed_artist}"));
 
-    let cand_title_lower = cand.title.to_lowercase();
-    let cand_channel_lower = cand.channel.to_lowercase();
-    let cand_combined_tokens = tokenize(&format!("{cand_title_lower} {cand_channel_lower}"));
+    let cand_title_norm = normalize_words(&cand.title);
+    let cand_channel_norm = normalize_words(&cand.channel);
+    let cand_title_tokens = tokenize(&cand.title);
+    let cand_combined_tokens = tokenize(&format!("{} {}", cand.title, cand.channel));
 
     if !seed_title_tokens.is_empty() {
-        let hits = seed_title_tokens
+        let title_hits = seed_title_tokens
             .iter()
-            .filter(|tok| cand_combined_tokens.contains(tok))
+            .filter(|tok| cand_title_tokens.contains(tok))
             .count();
-        score += (hits as f64 / seed_title_tokens.len() as f64) * 35.0;
+        let ratio = title_hits as f64 / seed_title_tokens.len() as f64;
+        score += ratio * 35.0;
+        if title_hits == 0 {
+            score -= 220.0;
+        } else if seed_title_tokens.len() >= 2 && ratio < 0.5 {
+            score -= 120.0;
+        }
     }
 
     if !seed_artist_tokens.is_empty() {
@@ -1497,48 +2100,159 @@ fn score_youtube_candidate(
         score += (hits as f64 / seed_artist_tokens.len() as f64) * 25.0;
     }
 
-    // Prefer official Topic / audio uploads over music videos with long intros
-    if cand_channel_lower.ends_with("- topic") {
-        score += 18.0;
-    }
-    if cand_title_lower.contains("official audio") {
-        score += 14.0;
-    } else if cand_title_lower.contains("audio") {
-        score += 8.0;
-    }
-
-    let primary_artist = seed_artist
-        .split([',', '&'])
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_lowercase();
-    if !primary_artist.is_empty() && cand_channel_lower.contains(&primary_artist) {
+    let primary_artist_norm = normalize_words(
+        seed_artist
+            .split([',', '&'])
+            .next()
+            .unwrap_or("")
+            .trim(),
+    );
+    if !primary_artist_norm.is_empty() && cand_channel_norm.contains(primary_artist_norm.trim()) {
         score += 10.0;
     }
 
-    // Version guard (avoid unwanted slowed/remix/cover/live)
-    for term in VERSION_GUARD_TERMS {
-        if cand_title_lower.contains(term) && !clean_seed_title.contains(term) {
+    // Source kind weights: strongly prefer official studio Art Tracks over MVs with long intros
+    match cand.source_kind.as_str() {
+        "ytmusic_song" => score += 42.0,
+        "topic" => score += 28.0,
+        "official_audio" => score += 14.0,
+        "music_video" => {
+            if !contains_term(&seed_title_norm, "video") {
+                score -= 28.0;
+            }
+        }
+        _ => {}
+    }
+
+    // Penalize fan lyric uploads slightly when seed doesn't ask for lyrics
+    if !contains_term(&seed_title_norm, "lyrics")
+        && !contains_term(&seed_title_norm, "lyric")
+        && !contains_term(&seed_title_norm, "letra")
+        && (contains_term(&cand_title_norm, "lyric video")
+            || contains_term(&cand_title_norm, "lyrics")
+            || contains_term(&cand_title_norm, "letra"))
+    {
+        score -= 10.0;
+    }
+
+    // Hard mismatch guards (word-boundary, accent-folded, symmetric with seed)
+    for term in HARD_MISMATCH_TERMS {
+        let seed_has = contains_term(&seed_combined_norm, term);
+        let cand_has_title = contains_term(&cand_title_norm, term);
+        let cand_has_channel = contains_term(&cand_channel_norm, term);
+        if (cand_has_title || cand_has_channel) && !seed_has {
+            score -= 180.0;
+        } else if seed_has && cand_has_title {
+            score += 18.0;
+        } else if seed_has && !cand_has_title && !cand_has_channel {
             score -= 30.0;
         }
     }
 
-    // Exact duration proximity (strongest disambiguator for Spotify -> YouTube!)
-    if seed_duration_ms > 0 && cand.duration_ms > 0 {
-        let diff_ms = seed_duration_ms.abs_diff(cand.duration_ms);
-        if diff_ms <= 5_000 {
-            score += 35.0;
-        } else if diff_ms <= 12_000 {
-            score += 25.0;
-        } else if diff_ms <= 25_000 {
-            score += 12.0;
-        } else if diff_ms > 90_000 {
+    // Alternate version guards
+    for term in ALT_VERSION_TERMS {
+        let seed_has = contains_term(&seed_combined_norm, term);
+        let cand_has_title = contains_term(&cand_title_norm, term);
+        if cand_has_title && !seed_has {
+            score -= 120.0;
+        } else if seed_has && cand_has_title {
+            score += 15.0;
+        } else if seed_has && !cand_has_title && EXPLICIT_SEED_VERSION_TERMS.contains(term) {
             score -= 25.0;
         }
     }
 
+    // Channel guard (e.g. karaoke / covers / nightcore channels)
+    for term in CHANNEL_GUARD_TERMS {
+        if contains_term(&cand_channel_norm, term) && !contains_term(&seed_combined_norm, term) {
+            score -= 95.0;
+        }
+    }
+
+    // Tight duration proximity (strongest disambiguator for Spotify -> YouTube)
+    if seed_duration_ms > 0 {
+        if cand.duration_ms == 0 {
+            score -= 30.0;
+        } else {
+            let diff_ms = seed_duration_ms.abs_diff(cand.duration_ms);
+            if diff_ms <= 3_000 {
+                score += 40.0;
+            } else if diff_ms <= 7_000 {
+                score += 28.0;
+            } else if diff_ms <= 15_000 {
+                score += 10.0;
+            } else if diff_ms <= 30_000 {
+                score -= 18.0;
+            } else if diff_ms <= 60_000 {
+                score -= 45.0;
+            } else {
+                score -= 85.0;
+            }
+        }
+    }
+
     score
+}
+
+pub fn parse_sponsorblock_segments(json: &Value) -> Vec<SkipSegment> {
+    let Some(arr) = json.as_array() else {
+        return Vec::new();
+    };
+    let mut segments: Vec<SkipSegment> = arr
+        .iter()
+        .filter_map(|entry| {
+            let seg = entry.get("segment")?.as_array()?;
+            let start_sec = seg.first()?.as_f64()?;
+            let end_sec = seg.get(1)?.as_f64()?;
+            if start_sec >= 0.0 && end_sec > start_sec + 1.0 {
+                Some(SkipSegment { start_sec, end_sec })
+            } else {
+                None
+            }
+        })
+        .collect();
+    segments.sort_by(|a, b| a.start_sec.total_cmp(&b.start_sec));
+    segments
+}
+
+pub async fn fetch_youtube_skip_segments(
+    client: &Client,
+    ext_state: &ExternalImportState,
+    video_id: &str,
+) -> Vec<SkipSegment> {
+    let vid = video_id.trim();
+    if vid.is_empty() {
+        return Vec::new();
+    }
+
+    if let Some(cached) = ext_state.skip_segments_cache.read().await.get(vid).cloned() {
+        return cached;
+    }
+
+    let segments = match client
+        .get("https://sponsor.ajay.app/api/skipSegments")
+        .query(&[("videoID", vid), ("category", "music_offtopic")])
+        .timeout(Duration::from_secs(4))
+        .send()
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => resp
+            .json::<Value>()
+            .await
+            .ok()
+            .map(|v| parse_sponsorblock_segments(&v))
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+
+    let mut guard = ext_state.skip_segments_cache.write().await;
+    if guard.len() >= MAX_SKIP_CACHE_ENTRIES && !guard.contains_key(vid) {
+        if let Some(first_key) = guard.keys().next().cloned() {
+            guard.remove(&first_key);
+        }
+    }
+    guard.insert(vid.to_string(), segments.clone());
+    segments
 }
 
 fn decode_xml_entities(input: &str) -> String {
@@ -1618,7 +2332,7 @@ pub fn parse_duration_badge(text: &str) -> u64 {
 }
 
 fn tokenize(text: &str) -> Vec<String> {
-    text.to_lowercase()
+    fold_accents(text)
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.len() >= 2)
         .map(str::to_string)
@@ -1689,25 +2403,333 @@ mod tests {
                 video_id: "slowed".into(),
                 title: "One More Time (Slowed + Reverb Remix)".into(),
                 channel: "Random Channel".into(),
+                album: None,
                 duration_ms: 400_000,
+                thumbnail_url: None,
+                source_kind: classify_source_kind(
+                    "One More Time (Slowed + Reverb Remix)",
+                    "Random Channel",
+                    None,
+                ),
             },
             YouTubeSearchCandidate {
                 video_id: "topic".into(),
                 title: "One More Time".into(),
                 channel: "Daft Punk - Topic".into(),
+                album: None,
                 duration_ms: 320_000,
+                thumbnail_url: None,
+                source_kind: classify_source_kind("One More Time", "Daft Punk - Topic", None),
             },
             YouTubeSearchCandidate {
                 video_id: "mv".into(),
                 title: "Daft Punk - One More Time (Official Video)".into(),
                 channel: "Daft Punk".into(),
+                album: None,
                 duration_ms: 321_000,
+                thumbnail_url: None,
+                source_kind: classify_source_kind(
+                    "Daft Punk - One More Time (Official Video)",
+                    "Daft Punk",
+                    None,
+                ),
             },
         ];
 
         let ranked = rank_youtube_candidates(candidates, "One More Time", "Daft Punk", 320_000);
         assert_eq!(ranked[0], "topic");
-        assert_eq!(ranked.last().map(String::as_str), Some("slowed"));
+        assert!(!ranked.contains(&"slowed".to_string()));
+    }
+
+    #[test]
+    fn never_falls_back_to_unrelated_same_artist_song_for_single_word_title() {
+        let candidates = vec![
+            YouTubeSearchCandidate {
+                video_id: "iQnRCdtECl8".into(),
+                title: "Wait".into(),
+                channel: "M83".into(),
+                album: Some("Hurry up, We're Dreaming".into()),
+                duration_ms: 344_000,
+                thumbnail_url: None,
+                source_kind: "ytmusic_song".into(),
+            },
+            YouTubeSearchCandidate {
+                video_id: "iv9R6fxd11w".into(),
+                title: "Steve Mcqueen".into(),
+                channel: "M83".into(),
+                album: Some("Hurry up, We're Dreaming".into()),
+                duration_ms: 229_000,
+                thumbnail_url: None,
+                source_kind: "ytmusic_song".into(),
+            },
+            YouTubeSearchCandidate {
+                video_id: "yn_oGwobECE".into(),
+                title: "Moonchild".into(),
+                channel: "M83".into(),
+                album: Some("Before The Dawn Heals Us".into()),
+                duration_ms: 279_000,
+                thumbnail_url: None,
+                source_kind: "ytmusic_song".into(),
+            },
+            YouTubeSearchCandidate {
+                video_id: "Rw7aMVvPDmc".into(),
+                title: "M83 - Wait".into(),
+                channel: "Kevin Heyl".into(),
+                album: None,
+                duration_ms: 343_000,
+                thumbnail_url: None,
+                source_kind: "other".into(),
+            },
+        ];
+
+        let ranked = rank_youtube_candidates(candidates, "Wait", "M83", 343_000);
+        assert_eq!(ranked, vec!["iQnRCdtECl8", "Rw7aMVvPDmc"]);
+        assert!(!ranked.contains(&"iv9R6fxd11w".to_string()));
+        assert!(!ranked.contains(&"yn_oGwobECE".to_string()));
+    }
+
+    #[test]
+    fn parses_ytmusic_songs_json_response() {
+        let data = json!({
+            "contents": {
+                "tabbedSearchResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [{
+                                        "musicShelfRenderer": {
+                                            "contents": [{
+                                                "musicResponsiveListItemRenderer": {
+                                                    "playlistItemData": { "videoId": "De7tGWrL9Sg" },
+                                                    "flexColumns": [
+                                                        {
+                                                            "musicResponsiveListItemFlexColumnRenderer": {
+                                                                "text": {
+                                                                    "runs": [{
+                                                                        "text": "Soy Peor",
+                                                                        "navigationEndpoint": {
+                                                                            "watchEndpoint": {
+                                                                                "videoId": "De7tGWrL9Sg",
+                                                                                "watchEndpointMusicSupportedConfigs": {
+                                                                                    "watchEndpointMusicConfig": {
+                                                                                        "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }]
+                                                                }
+                                                            }
+                                                        },
+                                                        {
+                                                            "musicResponsiveListItemFlexColumnRenderer": {
+                                                                "text": {
+                                                                    "runs": [
+                                                                        {
+                                                                            "text": "Bad Bunny",
+                                                                            "navigationEndpoint": {
+                                                                                "browseEndpoint": {
+                                                                                    "browseEndpointContextSupportedConfigs": {
+                                                                                        "browseEndpointContextMusicConfig": {
+                                                                                            "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        { "text": " • " },
+                                                                        {
+                                                                            "text": "Soy Peor",
+                                                                            "navigationEndpoint": {
+                                                                                "browseEndpoint": {
+                                                                                    "browseEndpointContextSupportedConfigs": {
+                                                                                        "browseEndpointContextMusicConfig": {
+                                                                                            "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        { "text": " • " },
+                                                                        { "text": "4:18" }
+                                                                    ]
+                                                                }
+                                                            }
+                                                        }
+                                                    ],
+                                                    "thumbnail": {
+                                                        "musicThumbnailRenderer": {
+                                                            "thumbnail": {
+                                                                "thumbnails": [
+                                                                    { "url": "https://img/small.jpg" },
+                                                                    { "url": "https://img/large.jpg" }
+                                                                ]
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }]
+                                        }
+                                    }]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+
+        let parsed = parse_ytmusic_search_json(&data);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].video_id, "De7tGWrL9Sg");
+        assert_eq!(parsed[0].title, "Soy Peor");
+        assert_eq!(parsed[0].channel, "Bad Bunny");
+        assert_eq!(parsed[0].album.as_deref(), Some("Soy Peor"));
+        assert_eq!(parsed[0].duration_ms, 258_000);
+        assert_eq!(parsed[0].thumbnail_url.as_deref(), Some("https://img/large.jpg"));
+        assert_eq!(parsed[0].source_kind, "ytmusic_song");
+    }
+
+    #[test]
+    fn rejects_instrumental_karaoke_and_long_mv_intro() {
+        let candidates = vec![
+            YouTubeSearchCandidate {
+                video_id: "inst".into(),
+                title: "Thriller (Instrumental)".into(),
+                channel: "Beats Channel".into(),
+                album: None,
+                duration_ms: 358_000,
+                thumbnail_url: None,
+                source_kind: "other".into(),
+            },
+            YouTubeSearchCandidate {
+                video_id: "karaoke".into(),
+                title: "Michael Jackson - Thriller Karaoke".into(),
+                channel: "Sing King Karaoke".into(),
+                album: None,
+                duration_ms: 358_000,
+                thumbnail_url: None,
+                source_kind: "other".into(),
+            },
+            YouTubeSearchCandidate {
+                video_id: "mv".into(),
+                title: "Michael Jackson - Thriller (Official Music Video)".into(),
+                channel: "Michael Jackson".into(),
+                album: None,
+                duration_ms: 822_000, // 13:42 vs 5:58
+                thumbnail_url: None,
+                source_kind: "music_video".into(),
+            },
+            YouTubeSearchCandidate {
+                video_id: "studio".into(),
+                title: "Thriller".into(),
+                channel: "Michael Jackson".into(),
+                album: Some("Thriller".into()),
+                duration_ms: 358_000,
+                thumbnail_url: None,
+                source_kind: "ytmusic_song".into(),
+            },
+        ];
+
+        let ranked = rank_youtube_candidates(candidates, "Thriller", "Michael Jackson", 358_000);
+        assert_eq!(ranked[0], "studio");
+        assert_eq!(ranked[1], "mv");
+    }
+
+    #[test]
+    fn word_boundary_guard_does_not_penalize_substrings() {
+        let alive = YouTubeSearchCandidate {
+            video_id: "alive".into(),
+            title: "Stayin Alive".into(),
+            channel: "Bee Gees - Topic".into(),
+            album: None,
+            duration_ms: 285_000,
+            thumbnail_url: None,
+            source_kind: "topic".into(),
+        };
+        let live_ver = YouTubeSearchCandidate {
+            video_id: "live_ver".into(),
+            title: "Stayin Alive (Live)".into(),
+            channel: "Bee Gees".into(),
+            album: None,
+            duration_ms: 285_000,
+            thumbnail_url: None,
+            source_kind: "other".into(),
+        };
+        let s_alive = score_youtube_candidate(&alive, "Stayin Alive", "Bee Gees", 285_000);
+        let s_live = score_youtube_candidate(&live_ver, "Stayin Alive", "Bee Gees", 285_000);
+        assert!(s_alive > 80.0, "expected high score for Stayin Alive, got {s_alive}");
+        assert!(s_live < 0.0, "expected negative score for Live version, got {s_live}");
+
+        let discover = YouTubeSearchCandidate {
+            video_id: "disc".into(),
+            title: "Discover".into(),
+            channel: "Artist - Topic".into(),
+            album: None,
+            duration_ms: 200_000,
+            thumbnail_url: None,
+            source_kind: "topic".into(),
+        };
+        let s_disc = score_youtube_candidate(&discover, "Discover", "Artist", 200_000);
+        assert!(s_disc > 80.0, "Discover should not trigger 'cover' guard: {s_disc}");
+
+        let heartbeat = YouTubeSearchCandidate {
+            video_id: "hb".into(),
+            title: "Heartbeat".into(),
+            channel: "Artist - Topic".into(),
+            album: None,
+            duration_ms: 210_000,
+            thumbnail_url: None,
+            source_kind: "topic".into(),
+        };
+        let s_hb = score_youtube_candidate(&heartbeat, "Heartbeat", "Artist", 210_000);
+        assert!(s_hb > 80.0, "Heartbeat should not trigger 'beat' guard: {s_hb}");
+    }
+
+    #[test]
+    fn respects_explicit_remix_or_instrumental_in_seed() {
+        let candidates = vec![
+            YouTubeSearchCandidate {
+                video_id: "orig".into(),
+                title: "I'm Fine".into(),
+                channel: "Apashe".into(),
+                album: Some("Renaissance".into()),
+                duration_ms: 194_000,
+                thumbnail_url: None,
+                source_kind: "ytmusic_song".into(),
+            },
+            YouTubeSearchCandidate {
+                video_id: "remix".into(),
+                title: "I'm Fine (IMANU Remix)".into(),
+                channel: "Apashe".into(),
+                album: Some("Renaissance (Remixes)".into()),
+                duration_ms: 244_000,
+                thumbnail_url: None,
+                source_kind: "ytmusic_song".into(),
+            },
+        ];
+
+        let ranked =
+            rank_youtube_candidates(candidates, "I'm Fine (IMANU Remix)", "Apashe", 244_000);
+        assert_eq!(ranked[0], "remix");
+    }
+
+    #[test]
+    fn parses_sponsorblock_segments() {
+        let raw = json!([
+            { "segment": [241.7, 262.5], "category": "music_offtopic" },
+            { "segment": [0.0, 23.1], "category": "music_offtopic" },
+            { "segment": [50.0, 50.4], "category": "music_offtopic" }
+        ]);
+        let segs = parse_sponsorblock_segments(&raw);
+        assert_eq!(
+            segs,
+            vec![
+                SkipSegment { start_sec: 0.0, end_sec: 23.1 },
+                SkipSegment { start_sec: 241.7, end_sec: 262.5 }
+            ]
+        );
     }
 
     #[test]

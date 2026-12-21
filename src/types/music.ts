@@ -21,6 +21,7 @@ export interface Track {
   localPath?: string | null;
   sourcePlatform?: PlaylistSourcePlatform | null;
   youtubeVideoId?: string | null;
+  youtubeVideoPinned?: boolean;
   audioFormat?: string | null;
   bitrateKbps?: number | null;
   sampleRateHz?: number | null;
@@ -139,6 +140,34 @@ export interface YouTubeAudioResult {
   abrKbps?: number | null;
 }
 
+export type YouTubeSourceKind =
+  | "ytmusic_song"
+  | "topic"
+  | "official_audio"
+  | "music_video"
+  | "other";
+
+export interface YouTubeCandidate {
+  videoId: string;
+  title: string;
+  channel: string;
+  album?: string | null;
+  durationMs: number;
+  thumbnailUrl?: string | null;
+  sourceKind: YouTubeSourceKind;
+}
+
+export interface SkipSegment {
+  startSec: number;
+  endSec: number;
+}
+
+export interface PinnedYouTubeVersion {
+  videoId: string;
+  title?: string | null;
+  channel?: string | null;
+}
+
 export interface YtDlpStatus {
   available: boolean;
   version?: string | null;
@@ -164,7 +193,7 @@ export interface AppInfo {
 }
 
 export type AudioQuality = "high" | "standard" | "auto";
-export type AccentTheme = "red" | "amber" | "emerald" | "violet" | "pink" | "cyan";
+export type AppThemeId = "bodo" | "liquid-glass" | "greenify";
 export type InterfaceDensity = "comfortable" | "compact";
 export type MotionMode = "smooth" | "reduced";
 export type EqPreset = "flat" | "bass" | "electronic" | "vocal" | "lofi" | "custom";
@@ -177,12 +206,22 @@ export interface AppSettings {
   normalizeVolume: boolean;
   playbackRate: number;
   lowRamBuffer: boolean;
-  accentTheme: AccentTheme;
+  appTheme: AppThemeId;
+  accentColor: string;
+  dynamicAccent: boolean;
+  customBgColor: string | null;
+  customSurfaceColor: string | null;
   density: InterfaceDensity;
   motion: MotionMode;
   ambientGlow: boolean;
   showHeroBanner: boolean;
   openQueueOnStart: boolean;
+  skipMusicIntros: boolean;
+  closeToTray: boolean;
+  glassBlur: number;
+  glassRefraction: number;
+  glassDispersion: number;
+  glassGlare: number;
 }
 
 export const EQ_PRESETS: Record<Exclude<EqPreset, "custom">, [number, number, number, number, number]> = {
@@ -201,12 +240,22 @@ export const DEFAULT_SETTINGS: AppSettings = {
   normalizeVolume: false,
   playbackRate: 1,
   lowRamBuffer: false,
-  accentTheme: "red",
+  appTheme: "bodo",
+  accentColor: "#ff4b33",
+  dynamicAccent: false,
+  customBgColor: null,
+  customSurfaceColor: null,
   density: "comfortable",
   motion: "smooth",
   ambientGlow: true,
   showHeroBanner: true,
   openQueueOnStart: true,
+  skipMusicIntros: true,
+  closeToTray: true,
+  glassBlur: 15,
+  glassRefraction: 100,
+  glassDispersion: 50,
+  glassGlare: 50,
 };
 
 export type RepeatMode = "off" | "all" | "one";

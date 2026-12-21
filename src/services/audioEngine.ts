@@ -1,7 +1,8 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import Hls from "hls.js";
-import type { AppSettings, AudioQuality, Track } from "../types/music";
+import type { AppSettings, AudioQuality, SkipSegment, Track } from "../types/music";
 import {
+  getYouTubeSkipSegments,
   resolveMediaSrc,
   resolveTrackStream,
   resolveYouTubeAudioStream,
@@ -20,6 +21,7 @@ export interface AudioCallbacks {
   onNext: () => void;
   onResolvedYouTubeId?: (trackId: string, videoId: string) => void;
   onBackendChange?: (backend: "html" | "youtube") => void;
+  onSegmentSkipped?: (kind: "intro" | "outro" | "segment") => void;
 }
 
 type AudioSettingsSlice = Pick<
@@ -30,6 +32,7 @@ type AudioSettingsSlice = Pick<
   | "normalizeVolume"
   | "playbackRate"
   | "lowRamBuffer"
+  | "skipMusicIntros"
 >;
 
 const EQ_FREQUENCIES: { freq: number; type: BiquadFilterType }[] = [
@@ -80,6 +83,10 @@ class AudioEngine {
   private eqBands: [number, number, number, number, number] = [0, 0, 0, 0, 0];
   private normalizeVolume = false;
   private lowRamBuffer = false;
+  private skipMusicIntros = true;
+  private skipSegments: SkipSegment[] = [];
+  private skippedSegmentKeys = new Set<string>();
+  private manualSeekUntil = 0;
 
   constructor() {
     this.audio = new Audio();
@@ -207,6 +214,7 @@ class AudioEngine {
     this.eqBands = [...settings.eqBands] as [number, number, number, number, number];
     this.normalizeVolume = settings.normalizeVolume;
     this.lowRamBuffer = settings.lowRamBuffer;
+    this.skipMusicIntros = settings.skipMusicIntros ?? true;
     const rate = Math.max(0.5, Math.min(2, settings.playbackRate || 1));
     this.currentPlaybackRate = rate;
     this.audio.playbackRate = rate;
@@ -218,9 +226,54 @@ class AudioEngine {
     this.syncGraphParams();
   }
 
+  private checkSkipSegments() {
+    if (
+      this.activeBackend !== "html" ||
+      !this.skipMusicIntros ||
+      this.skipSegments.length === 0 ||
+      Date.now() < this.manualSeekUntil ||
+      this.audio.paused
+    ) {
+      return;
+    }
+    const cur = this.audio.currentTime || 0;
+    const dur = Number.isFinite(this.audio.duration) ? this.audio.duration : 0;
+
+    for (const seg of this.skipSegments) {
+      if (cur >= seg.startSec - 0.15 && cur < seg.endSec - 0.35) {
+        const key = `${seg.startSec.toFixed(1)}-${seg.endSec.toFixed(1)}`;
+        if (this.skippedSegmentKeys.has(key)) continue;
+        this.skippedSegmentKeys.add(key);
+
+        if (dur > 0 && seg.endSec >= dur - 1.5) {
+          this.callbacks?.onSegmentSkipped?.("outro");
+          this.callbacks?.onEnded();
+        } else {
+          this.audio.currentTime = seg.endSec;
+          this.callbacks?.onSegmentSkipped?.(seg.startSec <= 5 ? "intro" : "segment");
+        }
+        return;
+      }
+    }
+  }
+
+  private fetchSkipSegmentsForVideo(videoId: string, token: number) {
+    if (!this.skipMusicIntros || !videoId) return;
+    void getYouTubeSkipSegments(videoId)
+      .then((segments) => {
+        if (token !== this.loadToken || !Array.isArray(segments) || segments.length === 0) {
+          return;
+        }
+        this.skipSegments = segments;
+        this.checkSkipSegments();
+      })
+      .catch(() => {});
+  }
+
   private bindAudioEvents() {
     this.audio.addEventListener("timeupdate", () => {
       if (this.activeBackend !== "html" || !this.callbacks) return;
+      this.checkSkipSegments();
       const duration = Number.isFinite(this.audio.duration)
         ? this.audio.duration
         : 0;
@@ -233,6 +286,7 @@ class AudioEngine {
 
     this.audio.addEventListener("playing", () => {
       if (this.activeBackend === "html") {
+        this.checkSkipSegments();
         this.callbacks?.onPlaying();
         syncWindowsAudioSession();
         setTimeout(() => syncWindowsAudioSession(), 400);
@@ -330,6 +384,9 @@ class AudioEngine {
       this.callbacks?.onResolvedYouTubeId?.(track.id, resolved.videoId);
       this.currentTrack = { ...track, youtubeVideoId: resolved.videoId };
       const playUrl = `${convertFileSrc(resolved.streamKey, "ytaudio")}?v=${token}-retry`;
+      this.skipSegments = [];
+      this.skippedSegmentKeys.clear();
+      this.fetchSkipSegmentsForVideo(resolved.videoId, token);
       await this.playHtmlStream(playUrl, false, token);
     } catch (error) {
       if (token !== this.loadToken) return;
@@ -408,6 +465,9 @@ class AudioEngine {
     this.currentTrack = track;
     this.currentTrackViaYtDlp = false;
     this.ytDlpRetryAttempted = false;
+    this.skipSegments = [];
+    this.skippedSegmentKeys.clear();
+    this.manualSeekUntil = 0;
     this.callbacks?.onBuffering();
     this.updateMediaMetadata(track);
 
@@ -443,6 +503,7 @@ class AudioEngine {
         const playUrl = `${convertFileSrc(resolved.streamKey, "ytaudio")}?v=${token}`;
         this.currentTrackViaYtDlp = true;
         this.ytDlpRetryAttempted = false;
+        this.fetchSkipSegmentsForVideo(resolved.videoId, token);
         await this.playHtmlStream(playUrl, false, token);
       } catch (error) {
         if (token !== this.loadToken) return;
@@ -546,7 +607,14 @@ class AudioEngine {
     }
     const clamped = Math.max(0, Math.min(1, ratio));
     if (Number.isFinite(this.audio.duration) && this.audio.duration > 0) {
-      this.audio.currentTime = this.audio.duration * clamped;
+      const targetTime = this.audio.duration * clamped;
+      this.manualSeekUntil = Date.now() + 2500;
+      for (const seg of this.skipSegments) {
+        if (targetTime >= seg.startSec - 0.15 && targetTime < seg.endSec) {
+          this.skippedSegmentKeys.add(`${seg.startSec.toFixed(1)}-${seg.endSec.toFixed(1)}`);
+        }
+      }
+      this.audio.currentTime = targetTime;
     }
   }
 

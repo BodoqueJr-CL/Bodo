@@ -1,4 +1,5 @@
 import {
+  AudioLines,
   ChevronDown,
   Disc3,
   Heart,
@@ -12,7 +13,8 @@ import {
   SkipBack,
   SkipForward,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { usesYouTubePlayback } from "../services/audioEngine";
 import {
   formatDuration,
   formatLocalAudioQuality,
@@ -43,6 +45,10 @@ export function ExpandedPlayerOverlay() {
   const setExpandedPlayerOpen = usePlayerStore(
     (state) => state.setExpandedPlayerOpen,
   );
+  const openSourcePicker = usePlayerStore((state) => state.openSourcePicker);
+  const pinnedYouTubeVersions = usePlayerStore(
+    (state) => state.pinnedYouTubeVersions,
+  );
   const togglePlay = usePlayerStore((state) => state.togglePlay);
   const playNext = usePlayerStore((state) => state.playNext);
   const playPrevious = usePlayerStore((state) => state.playPrevious);
@@ -51,6 +57,17 @@ export function ExpandedPlayerOverlay() {
   const toggleShuffle = usePlayerStore((state) => state.toggleShuffle);
   const toggleLikeTrack = usePlayerStore((state) => state.toggleLikeTrack);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setExpandedPlayerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, setExpandedPlayerOpen]);
+
   if (!isOpen || !currentTrack) return null;
 
   const isLiked = likedTracks.some((t) => t.id === currentTrack.id);
@@ -58,14 +75,17 @@ export function ExpandedPlayerOverlay() {
   const art = resolveMediaSrc(currentTrack.artworkUrl);
 
   return (
-    <div className="animate-overlay-up fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#0b0c10]">
+    <div
+      className="animate-overlay-up fixed inset-0 z-40 flex flex-col overflow-hidden"
+      style={{ backgroundColor: "var(--bodo-bg)" }}
+    >
       {art && (
         <div
           className="pointer-events-none absolute inset-0 scale-110 bg-cover bg-center opacity-25 blur-3xl transition-opacity duration-700"
           style={{ backgroundImage: `url("${art}")` }}
         />
       )}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/40 via-black/60 to-[#0b0c10]" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/40 via-black/60 to-[var(--bodo-bg)]" />
 
       <div className="relative z-10 flex items-center justify-between px-6 py-5">
         <button
@@ -79,18 +99,38 @@ export function ExpandedPlayerOverlay() {
         <span className="text-[11px] font-bold tracking-[0.2em] text-zinc-400 uppercase">
           Reproduciendo ahora
         </span>
-        <button
-          type="button"
-          onClick={() => setShowLyrics((v) => !v)}
-          className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition ${
-            showLyrics
-              ? "bg-white text-zinc-900"
-              : "bg-white/[0.08] text-white hover:bg-white/[0.15]"
-          }`}
-        >
-          <MicVocal className="h-4 w-4" />
-          Letras
-        </button>
+        <div className="flex items-center gap-2">
+          {usesYouTubePlayback(currentTrack) && (
+            <button
+              type="button"
+              onClick={() => openSourcePicker(currentTrack)}
+              title={
+                pinnedYouTubeVersions[currentTrack.id]
+                  ? "Versión guardada · cambiar"
+                  : "Cambiar versión de audio"
+              }
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.08] px-3 py-1.5 text-[12.5px] font-medium text-white transition hover:bg-white/[0.15]"
+            >
+              <AudioLines className="h-4 w-4" />
+              Versión
+              {pinnedYouTubeVersions[currentTrack.id] && (
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowLyrics((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition ${
+              showLyrics
+                ? "bg-white text-zinc-900"
+                : "bg-white/[0.08] text-white hover:bg-white/[0.15]"
+            }`}
+          >
+            <MicVocal className="h-4 w-4" />
+            Letras
+          </button>
+        </div>
       </div>
 
       <div className="relative z-10 flex min-h-0 flex-1 items-center justify-center gap-14 px-6 pb-8">

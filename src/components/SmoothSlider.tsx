@@ -82,23 +82,27 @@ export function SmoothSlider({
     }
   };
 
+  const snapValue = (raw: number): number => {
+    const stepped = step > 0 ? Math.round((raw - min) / step) * step + min : raw;
+    return Math.max(min, Math.min(max, Number(stepped.toFixed(4))));
+  };
+
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (!allowWheel || disabled) return;
     e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.04 : -0.04;
-    const next = Math.max(min, Math.min(max, Number((value + delta).toFixed(3))));
-    onChange(next);
+    const rawDelta = (e.deltaY < 0 ? 1 : -1) * Math.max(step, range * 0.04);
+    onChange(snapValue(value + rawDelta));
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (disabled) return;
-    const keyboardStep = range >= 10 ? 0.5 : 0.05;
+    const keyboardStep = step >= 0.5 ? step : range >= 10 ? 1 : 0.05;
     if (e.key === "ArrowRight" || e.key === "ArrowUp") {
       e.preventDefault();
-      onChange(Math.min(max, Number((value + keyboardStep).toFixed(3))));
+      onChange(snapValue(value + keyboardStep));
     } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
       e.preventDefault();
-      onChange(Math.max(min, Number((value - keyboardStep).toFixed(3))));
+      onChange(snapValue(value - keyboardStep));
     }
   };
 
@@ -140,7 +144,7 @@ export function SmoothSlider({
       {/* Tooltip flotante */}
       {showTooltip && formatTooltip && (
         <span
-          className="pointer-events-none absolute -top-7 z-20 -translate-x-1/2 whitespace-nowrap rounded-md bg-[#1d1f28] px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-white shadow-lg ring-1 ring-white/15"
+          className="pointer-events-none absolute -top-7 z-20 -translate-x-1/2 whitespace-nowrap rounded-md bg-zinc-900/95 px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-white shadow-lg ring-1 ring-white/15 backdrop-blur-md"
           style={{
             left: `${Math.max(4, Math.min(96, tooltipRatio * 100))}%`,
             transition: isDragging ? "none" : "left 100ms ease-out",

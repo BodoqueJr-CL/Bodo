@@ -8,10 +8,49 @@ use tauri::App;
 #[cfg(windows)]
 use tauri::Manager;
 
+/// Si es `true`, al cerrar la ventana la app pasa a segundo plano (bandeja del sistema).
+pub static CLOSE_TO_TRAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static BACKGROUND_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Oculta el WebView2 (deja de renderizar y de usar GPU) cuando la ventana está
+/// minimizada o en la bandeja, y lo restaura al volver. El audio sigue sonando.
+pub fn apply_background_visibility(window: &tauri::WebviewWindow, hidden: bool) {
+    if BACKGROUND_HIDDEN.swap(hidden, std::sync::atomic::Ordering::Relaxed) == hidden {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let _ = window.with_webview(move |webview| unsafe {
+            use webview2_com::Microsoft::Web::WebView2::Win32::{
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, ICoreWebView2_19,
+            };
+            use windows::core::Interface;
+
+            let controller = webview.controller();
+            let _ = controller.SetIsVisible(!hidden);
+            if let Ok(core) = controller.CoreWebView2() {
+                if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                    let level = if hidden {
+                        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                    } else {
+                        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                    };
+                    let _ = core19.SetMemoryUsageTargetLevel(level);
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+    }
+}
+
 #[cfg(windows)]
-const APP_DISPLAY_NAME: &str = "BodoMusic";
+const APP_DISPLAY_NAME: &str = "Bodo";
 #[cfg(windows)]
-const APP_USER_MODEL_ID: &str = "com.bodomusic.app";
+const APP_USER_MODEL_ID: &str = "com.bodo.app";
 #[cfg(windows)]
 const APP_ICON_ICO: &[u8] = include_bytes!("../icons/icon.ico");
 
@@ -91,15 +130,24 @@ fn extract_app_icon(app: &App) -> Result<String, String> {
         .map_err(|e| format!("No se pudo acceder a app_data_dir: {e}"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear app_data_dir: {e}"))?;
 
-    let ico_path = dir.join("bodomusic.ico");
-    let needs_write = match std::fs::metadata(&ico_path) {
-        Ok(meta) => meta.len() != APP_ICON_ICO.len() as u64,
-        Err(_) => true,
-    };
-
-    if needs_write {
+    let hash = crate::local_music::fnv1a64(APP_ICON_ICO);
+    let filename = format!("bodo-{hash}.ico");
+    let ico_path = dir.join(&filename);
+    if !ico_path.exists() {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                if name_str.starts_with("bodo")
+                    && name_str.ends_with(".ico")
+                    && name_str != filename
+                {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
         std::fs::write(&ico_path, APP_ICON_ICO)
-            .map_err(|e| format!("No se pudo escribir bodomusic.ico: {e}"))?;
+            .map_err(|e| format!("No se pudo escribir {filename}: {e}"))?;
     }
 
     Ok(crate::local_music::strip_windows_verbatim_prefix(

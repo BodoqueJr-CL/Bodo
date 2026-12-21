@@ -16,7 +16,8 @@ use tokio::sync::{Mutex, RwLock};
 use tokio::time::timeout;
 
 use crate::external_import::{
-    YouTubeSearchCandidate, build_search_query, rank_youtube_candidates, search_youtube_candidates,
+    YouTubeSearchCandidate, build_search_query, classify_source_kind, rank_youtube_candidates,
+    search_youtube_candidates,
 };
 
 const MAX_MATCH_CACHE_ENTRIES: usize = 500;
@@ -304,6 +305,7 @@ impl YtDlpState {
         video_id: Option<String>,
         preferred_quality: Option<String>,
         force_refresh: bool,
+        strict_video_id: bool,
     ) -> Result<YouTubeAudioResult, String> {
         let quality = normalize_quality(preferred_quality.as_deref());
         let provided_vid = video_id
@@ -354,6 +356,9 @@ impl YtDlpState {
                     return Ok(entry.to_result(stream_key, duration_ms));
                 }
                 Err(err) => {
+                    if strict_video_id {
+                        return Err(format_ytdlp_user_error(&err));
+                    }
                     last_error = err;
                 }
             }
@@ -400,7 +405,7 @@ impl YtDlpState {
                     last_error = err;
                 }
             }
-            if tried_fresh >= 3 {
+            if tried_fresh >= 5 {
                 break;
             }
         }
@@ -493,6 +498,19 @@ fn emit_status(app: &AppHandle, state: &str, message: &str, status: Option<YtDlp
             status,
         },
     );
+}
+
+fn format_ytdlp_user_error(raw: &str) -> String {
+    let lower = raw.to_lowercase();
+    if lower.contains("sign in") || lower.contains("cookies") || lower.contains("confirm your age")
+    {
+        return "YouTube bloqueó esta versión (requiere inicio de sesión). Elige otra opción."
+            .to_string();
+    }
+    if lower.contains("video unavailable") || lower.contains("private video") {
+        return "Este video no está disponible en YouTube. Elige otra opción.".to_string();
+    }
+    raw.to_string()
 }
 
 fn normalize_quality(preferred: Option<&str>) -> &'static str {
@@ -783,7 +801,7 @@ async fn search_via_ytdlp(
 
     let primary = run_ytdlp_search(
         bin,
-        &format!("ytsearch5:{base_query} official audio"),
+        &format!("ytsearch6:{base_query}"),
         title,
         artist,
         duration_ms,
@@ -795,7 +813,7 @@ async fn search_via_ytdlp(
 
     run_ytdlp_search(
         bin,
-        &format!("ytsearch5:{base_query}"),
+        &format!("ytsearch5:{base_query} topic"),
         title,
         artist,
         duration_ms,
@@ -880,11 +898,20 @@ pub fn parse_ytdlp_search_output(stdout: &str) -> Vec<YouTubeSearchCandidate> {
             .map(|d| (d * 1000.0).round() as u64)
             .unwrap_or(0);
 
+        let thumbnail_url = json
+            .get("thumbnail")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let source_kind = classify_source_kind(&title, &channel, None);
+
         out.push(YouTubeSearchCandidate {
             video_id: video_id.to_string(),
             title,
             channel,
+            album: None,
             duration_ms,
+            thumbnail_url,
+            source_kind,
         });
     }
     out

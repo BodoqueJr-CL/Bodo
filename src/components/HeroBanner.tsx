@@ -1,16 +1,16 @@
 import { Link2, Play, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { usePlayerStore } from "../stores/usePlayerStore";
-import { SoundCloudWaveIcon } from "./BrandLogo";
+import appLogo from "../assets/app-logo.png";
 
 const SLIDES = [
   {
-    title: "Bienvenido a BodoMusic",
+    title: "Bienvenido a Bodo",
     subtitle: "Descubre, escucha y organiza tu música de SoundCloud, Spotify y YouTube.",
     cta: "Explorar ahora",
     icon: Play,
     gradient:
-      "linear-gradient(115deg, #1a0a0c 0%, #3d0d14 32%, #8a1420 64%, #d81a26 88%, #ff3b3b 100%)",
+      "linear-gradient(120deg, var(--bodo-surface) 0%, rgba(var(--sc-accent-rgb), 0.36) 52%, rgba(var(--sc-accent-rgb), 0.88) 100%)",
   },
   {
     title: "Importa tus playlists",
@@ -18,7 +18,7 @@ const SLIDES = [
     cta: "Importar enlace",
     icon: Link2,
     gradient:
-      "linear-gradient(115deg, #14090b 0%, #330c12 35%, #7a1220 66%, #cc1823 90%, #f53038 100%)",
+      "linear-gradient(120deg, var(--bodo-bg) 0%, rgba(var(--sc-accent-rgb), 0.48) 55%, rgba(var(--sc-accent-rgb), 0.82) 100%)",
   },
   {
     title: "Ultraligero y nativo",
@@ -26,15 +26,15 @@ const SLIDES = [
     cta: "Ajustar sonido",
     icon: SlidersHorizontal,
     gradient:
-      "linear-gradient(115deg, #12090c 0%, #2c0b13 38%, #6e101d 68%, #c0141f 92%, #ee2a33 100%)",
+      "linear-gradient(120deg, var(--bodo-surface) 0%, rgba(var(--sc-accent-rgb), 0.28) 45%, rgba(var(--sc-accent-rgb), 0.78) 100%)",
   },
   {
     title: "Tu música, a tu manera",
-    subtitle: "Personaliza temas de color, ecualizador y combina tu biblioteca local.",
+    subtitle: "Elige el diseño de la app, colores libres o acento dinámico según la portada.",
     cta: "Personalizar",
     icon: SlidersHorizontal,
     gradient:
-      "linear-gradient(115deg, #1a0a0d 0%, #3a0c14 36%, #8c1421 68%, #d4192a 90%, #ff4048 100%)",
+      "linear-gradient(120deg, var(--bodo-bg) 0%, rgba(var(--sc-accent-rgb), 0.42) 50%, rgba(var(--sc-accent-rgb), 0.92) 100%)",
   },
 ];
 
@@ -72,12 +72,12 @@ export function HeroBanner() {
 
   return (
     <section
-      className="app-chrome relative flex h-[200px] w-full items-center overflow-hidden rounded-2xl px-8 ring-1 ring-white/[0.08] transition-[background] duration-700"
+      className="bodo-hero app-chrome relative flex h-[200px] w-full items-center overflow-hidden rounded-2xl px-8 ring-1 ring-white/[0.08] transition-[background] duration-700"
       style={{ background: slide.gradient }}
     >
       <div
-        className="pointer-events-none absolute -top-16 right-10 h-64 w-64 rounded-full opacity-35 blur-3xl"
-        style={{ background: "#ff3b3b" }}
+        className="pointer-events-none absolute -top-16 right-10 h-64 w-64 rounded-full opacity-40 blur-3xl"
+        style={{ background: "var(--sc-accent)" }}
       />
 
       {/* Silueta de ciudad en el horizonte */}
@@ -111,7 +111,11 @@ export function HeroBanner() {
       {/* Contenido principal */}
       <div className="relative z-10 flex w-full items-center gap-6">
         <div className="hidden sm:flex shrink-0 items-center justify-center">
-          <SoundCloudWaveIcon className="h-[84px] w-[152px] drop-shadow-lg" color="#ffffff" />
+          <img
+            src={appLogo}
+            alt="Bodo"
+            className="h-[88px] w-[88px] object-contain drop-shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
+          />
         </div>
 
         <div key={activeSlide} className="animate-view-enter flex min-w-0 flex-1 flex-col items-start">

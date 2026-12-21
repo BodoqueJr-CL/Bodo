@@ -1,9 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "BodoMusic",
-  "mainBinaryName": "BodoMusic",
+  "productName": "Bodo",
+  "mainBinaryName": "Bodo",
   "version": "0.1.0",
-  "identifier": "com.bodomusic.app",
+  "identifier": "com.bodo.app",
   "build": {
     "beforeDevCommand": "bun run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
   "app": {
     "windows": [
       {
-        "title": "BodoMusic",
+        "title": "Bodo",
         "width": 1320,
         "height": 820,
         "minWidth": 900,

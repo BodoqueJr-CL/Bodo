@@ -1,4 +1,4 @@
-# BodoMusic
+# Bodo
 
 Reproductor de música de **SoundCloud** moderno, minimalista (inspirado en Spotify) y ultraligero, construido con **Tauri v2 + React + TypeScript + Bun**.
 

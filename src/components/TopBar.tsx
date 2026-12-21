@@ -56,7 +56,10 @@ export function TopBar() {
   };
 
   return (
-    <header className="app-chrome flex h-16 shrink-0 items-center justify-between gap-4 border-b border-white/[0.04] bg-[#0c0d10]/90 px-5 backdrop-blur-md">
+    <header
+      data-liquid-panel="topbar"
+      className="bodo-topbar app-chrome flex h-16 shrink-0 items-center justify-between gap-4 border-b px-5 backdrop-blur-md"
+    >
       {/* Barra de búsqueda global */}
       <form
         onSubmit={handleSubmit}
@@ -70,7 +73,7 @@ export function TopBar() {
           value={searchQuery}
           onChange={(e) => handleChange(e.target.value)}
           placeholder="Buscar o pegar link de Spotify, SoundCloud o YouTube..."
-          className="h-10 w-full rounded-full bg-[#1a1c22] pr-24 pl-11 text-[13px] text-zinc-100 placeholder-zinc-500 ring-1 ring-white/[0.06] outline-none transition-all duration-200 focus:bg-[#21242c] focus:ring-[var(--sc-accent)]/60"
+          className="bodo-input h-10 w-full rounded-full pr-24 pl-11 text-[13px] text-zinc-100 placeholder-zinc-500 ring-1 ring-white/[0.06] outline-none transition-all duration-200 focus:ring-[var(--sc-accent)]/60"
         />
 
         {looksLikeUrl ? (

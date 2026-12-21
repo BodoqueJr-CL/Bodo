@@ -8,11 +8,13 @@ import type {
   LyricsResult,
   ResolvedResource,
   SearchResults,
+  SkipSegment,
   SpotifyCredentialsStatus,
   StreamResult,
   Track,
   TranscodingInfo,
   YouTubeAudioResult,
+  YouTubeCandidate,
   YtDlpStatus,
 } from "../types/music";
 
@@ -63,6 +65,28 @@ export async function resolveYouTubeMatch(
   });
 }
 
+export async function searchYouTubeVersions(
+  title: string,
+  artist: string,
+  durationMs: number,
+  customQuery?: string | null,
+): Promise<YouTubeCandidate[]> {
+  return invoke<YouTubeCandidate[]>("search_youtube_versions", {
+    title,
+    artist,
+    durationMs: Math.max(0, Math.round(durationMs)),
+    customQuery: customQuery?.trim() ? customQuery.trim() : null,
+  });
+}
+
+export async function getYouTubeSkipSegments(videoId: string): Promise<SkipSegment[]> {
+  return invoke<SkipSegment[]>("get_youtube_skip_segments", { videoId });
+}
+
+export async function fetchImageDataUrl(src: string): Promise<string> {
+  return invoke<string>("fetch_image_data_url", { src });
+}
+
 export async function resolveYouTubeAudioStream(
   title: string,
   artist: string,
@@ -70,6 +94,7 @@ export async function resolveYouTubeAudioStream(
   videoId?: string | null,
   preferredQuality?: AudioQuality,
   forceRefresh = false,
+  strictVideoId = false,
 ): Promise<YouTubeAudioResult> {
   return invoke<YouTubeAudioResult>("resolve_youtube_audio_stream", {
     title,
@@ -78,6 +103,7 @@ export async function resolveYouTubeAudioStream(
     videoId: videoId ?? null,
     preferredQuality: preferredQuality ?? "high",
     forceRefresh,
+    strictVideoId,
   });
 }
 
@@ -87,6 +113,10 @@ export async function getYtDlpStatus(): Promise<YtDlpStatus> {
 
 export async function installOrUpdateYtDlp(): Promise<YtDlpStatus> {
   return invoke<YtDlpStatus>("install_or_update_ytdlp");
+}
+
+export function setCloseToTray(enabled: boolean): void {
+  void invoke("set_close_to_tray", { enabled }).catch(() => {});
 }
 
 export function syncWindowsAudioSession(): void {
@@ -191,6 +221,29 @@ export function resolveMediaSrc(src?: string | null): string | undefined {
   return convertFileSrc(src);
 }
 
+/**
+ * Devuelve una variante ligera (64-120 px) de la portada para miniaturas en listas y sidebar,
+ * reduciendo drásticamente el consumo de RAM y texturas de GPU frente a imágenes 640x640.
+ */
+export function resolveThumbnailSrc(src?: string | null): string | undefined {
+  if (!src) return undefined;
+  if (/^https?:\/\/i\.scdn\.co\/image\/ab67616d0000b273/i.test(src)) {
+    return src.replace(/ab67616d0000b273/i, "ab67616d00004851");
+  }
+  if (/^https?:\/\/i[0-9]*\.sndcdn\.com\/.*-t500x500\./i.test(src)) {
+    return src.replace(/-t500x500\./i, "-large.");
+  }
+  if (/^https?:\/\/(lh3\.googleusercontent\.com|yt3\.ggpht\.com)\//i.test(src)) {
+    if (/=w\d+-h\d+/i.test(src)) {
+      return src.replace(/=w\d+-h\d+/i, "=w120-h120");
+    }
+    if (/=s\d+/i.test(src)) {
+      return src.replace(/=s\d+/i, "=s120");
+    }
+  }
+  return resolveMediaSrc(src);
+}
+
 export type DetectedUrlPlatform = "soundcloud" | "spotify" | "youtube";
 
 export function detectUrlPlatform(value: string): DetectedUrlPlatform | null {
@@ -251,6 +304,9 @@ export function formatTotalDuration(totalMs: number): string {
 
 export function formatPlayCount(count?: number | null): string {
   if (!count || count <= 0) return "";
+  if (count >= 1_000_000_000) {
+    return `${(count / 1_000_000_000).toFixed(2).replace(/\.?0+$/, "")}B reproducciones`;
+  }
   if (count >= 1_000_000) {
     return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, "")}M reproducciones`;
   }

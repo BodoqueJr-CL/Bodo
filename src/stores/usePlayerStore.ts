@@ -1,7 +1,12 @@
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import {
+  persist,
+  type PersistStorage,
+  type StorageValue,
+} from "zustand/middleware";
 import { audioEngine } from "../services/audioEngine";
+import { APP_THEME_PRESETS, applyVisualTheme } from "../services/colorUtils";
 import {
   clearAudioCache as invokeClearAudioCache,
   detectUrlPlatform,
@@ -18,6 +23,7 @@ import {
   resolveSoundCloudUrl,
   resolveYouTubeAudioStream,
   searchSoundCloud,
+  setCloseToTray,
   setSpotifyCredentials,
 } from "../services/soundcloud";
 import {
@@ -25,6 +31,7 @@ import {
   type ActiveView,
   type AppInfo,
   type AppSettings,
+  type AppThemeId,
   type AudioCacheInfo,
   type AudioQuality,
   type AudioStatus,
@@ -33,6 +40,7 @@ import {
   type ImportProgress,
   type LibraryTab,
   type LyricsResult,
+  type PinnedYouTubeVersion,
   type Playlist,
   type PlaylistCreateMode,
   type QueueTab,
@@ -57,11 +65,15 @@ interface PlayerState {
   queueTab: QueueTab;
   isCreateModalOpen: boolean;
   createModalMode: PlaylistCreateMode;
+  sourcePickerTrack: Track | null;
+  pinnedYouTubeVersions: Record<string, PinnedYouTubeVersion>;
   isExpandedPlayerOpen: boolean;
   toast: ToastMessage | null;
+  matchEngineVersion: number;
 
   // Settings & App Info
   settings: AppSettings;
+  dynamicAccentColor: string | null;
   appInfo: AppInfo | null;
   spotifyApiStatus: SpotifyCredentialsStatus | null;
   isSavingSpotifyApi: boolean;
@@ -125,6 +137,8 @@ interface PlayerState {
   setLibraryTab: (tab: LibraryTab) => void;
   openSettings: (tab?: SettingsTab) => void;
   updateSettings: (partial: Partial<AppSettings>) => void;
+  applyAppThemePreset: (themeId: AppThemeId) => void;
+  setDynamicAccentColor: (hex: string | null) => void;
   resetSettings: () => void;
   clearHistory: () => void;
   saveSpotifyCredentials: (clientId: string, clientSecret: string) => Promise<boolean>;
@@ -139,6 +153,13 @@ interface PlayerState {
   setQueueTab: (tab: QueueTab) => void;
   openCreateModal: (mode?: PlaylistCreateMode) => void;
   setCreateModalOpen: (open: boolean) => void;
+  openSourcePicker: (track: Track) => void;
+  closeSourcePicker: () => void;
+  selectTrackYouTubeVersion: (
+    track: Track,
+    candidate: { videoId: string; title?: string; channel?: string },
+  ) => void;
+  resetTrackYouTubeVersion: (trackId: string) => void;
   setExpandedPlayerOpen: (open: boolean) => void;
   showToast: (text: string, tone?: ToastMessage["tone"]) => void;
   clearToast: () => void;
@@ -202,6 +223,115 @@ let audioInitialized = false;
 let appDataInitialized = false;
 const prefetchInFlight = new Set<string>();
 
+type PersistedPlayerState = Pick<
+  PlayerState,
+  | "playlists"
+  | "localTracks"
+  | "likedTracks"
+  | "history"
+  | "volume"
+  | "repeatMode"
+  | "isShuffled"
+  | "isQueueOpen"
+  | "settings"
+  | "matchEngineVersion"
+  | "pinnedYouTubeVersions"
+>;
+
+function hasPersistedStateChanged(
+  prev: Record<string, unknown> | null,
+  next: Record<string, unknown>,
+): boolean {
+  if (prev === null) return true;
+  const keys = Object.keys(next);
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i];
+    if (!Object.is(prev[key], next[key])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function createSmartPersistStorage(): PersistStorage<PersistedPlayerState> {
+  let lastState: Record<string, unknown> | null = null;
+  let pending: {
+    name: string;
+    value: StorageValue<PersistedPlayerState>;
+  } | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let listenersAttached = false;
+
+  const flush = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (!pending) return;
+    const item = pending;
+    pending = null;
+    try {
+      window.localStorage.setItem(item.name, JSON.stringify(item.value));
+    } catch {
+      // Ignore storage quota or private-mode errors.
+    }
+  };
+
+  const ensureFlushListeners = () => {
+    if (listenersAttached || typeof window === "undefined") return;
+    listenersAttached = true;
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", flush);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) flush();
+    });
+  };
+
+  return {
+    getItem: (name) => {
+      if (typeof window === "undefined") return null;
+      try {
+        const raw = window.localStorage.getItem(name);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as StorageValue<PersistedPlayerState>;
+        if (parsed && parsed.state && typeof parsed.state === "object") {
+          lastState = { ...(parsed.state as unknown as Record<string, unknown>) };
+        }
+        return parsed;
+      } catch {
+        return null;
+      }
+    },
+    setItem: (name, value) => {
+      if (typeof window === "undefined") return;
+      ensureFlushListeners();
+      const nextState = value.state as unknown as Record<string, unknown>;
+      if (!hasPersistedStateChanged(lastState, nextState)) {
+        return;
+      }
+      lastState = { ...nextState };
+      pending = { name, value };
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+      timer = setTimeout(flush, 450);
+    },
+    removeItem: (name) => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      pending = null;
+      lastState = null;
+      if (typeof window !== "undefined") {
+        window.localStorage.removeItem(name);
+      }
+    },
+  };
+}
+
+const smartPersistStorage = createSmartPersistStorage();
+
 function prefetchUpcomingTrack(
   queue: Track[],
   currentIndex: number,
@@ -253,17 +383,56 @@ function pushHistory(history: Track[], track: Track): Track[] {
   return [track, ...deduped].slice(0, 50);
 }
 
-function preserveCachedYouTubeIds(incoming: Track[], existing?: Track[]): Track[] {
-  if (!existing || existing.length === 0) return incoming;
-  const cached = new Map<string, string>();
-  for (const t of existing) {
-    if (t.youtubeVideoId) cached.set(t.id, t.youtubeVideoId);
+function applyPinnedToTrack(
+  track: Track,
+  pinnedMap: Record<string, PinnedYouTubeVersion>,
+): Track {
+  const pinned = pinnedMap[track.id];
+  if (!pinned?.videoId) return track;
+  if (track.youtubeVideoId === pinned.videoId && track.youtubeVideoPinned) {
+    return track;
   }
-  if (cached.size === 0) return incoming;
+  return {
+    ...track,
+    youtubeVideoId: pinned.videoId,
+    youtubeVideoPinned: true,
+  };
+}
+
+function preserveCachedYouTubeIds(
+  incoming: Track[],
+  existing?: Track[],
+  pinnedMap?: Record<string, PinnedYouTubeVersion>,
+): Track[] {
+  const cached = new Map<string, { videoId: string; pinned?: boolean }>();
+  if (existing) {
+    for (const t of existing) {
+      if (t.youtubeVideoId) {
+        cached.set(t.id, {
+          videoId: t.youtubeVideoId,
+          pinned: t.youtubeVideoPinned,
+        });
+      }
+    }
+  }
   return incoming.map((t) => {
+    const pinned = pinnedMap?.[t.id];
+    if (pinned?.videoId) {
+      return {
+        ...t,
+        youtubeVideoId: pinned.videoId,
+        youtubeVideoPinned: true,
+      };
+    }
     if (t.youtubeVideoId) return t;
-    const ytId = cached.get(t.id);
-    return ytId ? { ...t, youtubeVideoId: ytId } : t;
+    const entry = cached.get(t.id);
+    return entry
+      ? {
+          ...t,
+          youtubeVideoId: entry.videoId,
+          youtubeVideoPinned: entry.pinned,
+        }
+      : t;
   });
 }
 
@@ -309,12 +478,11 @@ function applyCustomLrc(
   }));
 }
 
-function applyThemeAttributes(settings: AppSettings) {
-  if (typeof document === "undefined") return;
-  const root = document.documentElement;
-  root.dataset.accent = settings.accentTheme;
-  root.dataset.density = settings.density;
-  root.dataset.motion = settings.motion;
+function applyThemeAttributes(
+  settings: AppSettings,
+  dynamicAccentColor: string | null = null,
+) {
+  applyVisualTheme(settings, dynamicAccentColor);
 }
 
 export const usePlayerStore = create<PlayerState>()(
@@ -329,10 +497,14 @@ export const usePlayerStore = create<PlayerState>()(
       queueTab: "queue",
       isCreateModalOpen: false,
       createModalMode: "menu",
+      sourcePickerTrack: null,
+      pinnedYouTubeVersions: {},
       isExpandedPlayerOpen: false,
       toast: null,
+      matchEngineVersion: 3,
 
       settings: { ...DEFAULT_SETTINGS },
+      dynamicAccentColor: null,
       appInfo: null,
       spotifyApiStatus: null,
       isSavingSpotifyApi: false,
@@ -440,6 +612,8 @@ export const usePlayerStore = create<PlayerState>()(
         audioEngine.init(
           {
             onTimeUpdate: (currentTimeSec, durationSec) => {
+              // En segundo plano no hace falta re-renderizar la UI
+              if (typeof document !== "undefined" && document.hidden) return;
               const currentTrack = get().currentTrack;
               const effectiveDurationMs =
                 durationSec > 0
@@ -483,6 +657,15 @@ export const usePlayerStore = create<PlayerState>()(
             onBackendChange: (backend) => {
               set({ isYouTubeIframeActive: backend === "youtube" });
             },
+            onSegmentSkipped: (kind) => {
+              const text =
+                kind === "intro"
+                  ? "Intro sin música saltada"
+                  : kind === "outro"
+                    ? "Outro sin música saltado"
+                    : "Sección sin música saltada";
+              get().showToast(text, "info");
+            },
           },
           get().volume,
         );
@@ -491,8 +674,9 @@ export const usePlayerStore = create<PlayerState>()(
 
       initAppData: async () => {
         const settings = get().settings;
-        applyThemeAttributes(settings);
+        applyThemeAttributes(settings, get().dynamicAccentColor);
         audioEngine.applyAudioSettings(settings);
+        setCloseToTray(settings.closeToTray);
         if (!settings.openQueueOnStart) {
           set({ isQueueOpen: false });
         }
@@ -550,15 +734,35 @@ export const usePlayerStore = create<PlayerState>()(
       updateSettings: (partial) => {
         const next: AppSettings = { ...get().settings, ...partial };
         set({ settings: next });
-        applyThemeAttributes(next);
+        applyThemeAttributes(next, get().dynamicAccentColor);
         audioEngine.applyAudioSettings(next);
+        if (partial.closeToTray !== undefined) {
+          setCloseToTray(next.closeToTray);
+        }
+      },
+
+      applyAppThemePreset: (themeId) => {
+        const preset = APP_THEME_PRESETS[themeId] ?? APP_THEME_PRESETS.bodo;
+        get().updateSettings({
+          appTheme: themeId,
+          accentColor: preset.accent,
+          customBgColor: null,
+          customSurfaceColor: null,
+        });
+      },
+
+      setDynamicAccentColor: (hex) => {
+        if (get().dynamicAccentColor === hex) return;
+        set({ dynamicAccentColor: hex });
+        applyThemeAttributes(get().settings, hex);
       },
 
       resetSettings: () => {
         const defaults = { ...DEFAULT_SETTINGS };
-        set({ settings: defaults });
-        applyThemeAttributes(defaults);
+        set({ settings: defaults, dynamicAccentColor: null });
+        applyThemeAttributes(defaults, null);
         audioEngine.applyAudioSettings(defaults);
+        setCloseToTray(defaults.closeToTray);
         get().showToast("Ajustes restablecidos a valores por defecto", "info");
       },
 
@@ -692,28 +896,26 @@ export const usePlayerStore = create<PlayerState>()(
       },
 
       cacheTrackYouTubeId: (trackId, videoId) => {
-        set((state) => ({
-          currentTrack:
-            state.currentTrack?.id === trackId
-              ? { ...state.currentTrack, youtubeVideoId: videoId }
-              : state.currentTrack,
-          queue: state.queue.map((t) =>
-            t.id === trackId ? { ...t, youtubeVideoId: videoId } : t,
-          ),
-          playlists: state.playlists.map((p) =>
-            p.tracks.some((t) => t.id === trackId && t.youtubeVideoId !== videoId)
-              ? {
-                  ...p,
-                  tracks: p.tracks.map((t) =>
-                    t.id === trackId ? { ...t, youtubeVideoId: videoId } : t,
-                  ),
-                }
-              : p,
-          ),
-          likedTracks: state.likedTracks.map((t) =>
-            t.id === trackId ? { ...t, youtubeVideoId: videoId } : t,
-          ),
-        }));
+        set((state) => {
+          const pinned = state.pinnedYouTubeVersions[trackId];
+          if (pinned?.videoId && pinned.videoId !== videoId) {
+            return {};
+          }
+          const patch = (t: Track): Track =>
+            t.id === trackId && !t.youtubeVideoPinned
+              ? { ...t, youtubeVideoId: videoId }
+              : t;
+          return {
+            currentTrack: state.currentTrack ? patch(state.currentTrack) : null,
+            queue: state.queue.map(patch),
+            playlists: state.playlists.map((p) =>
+              p.tracks.some((t) => t.id === trackId && t.youtubeVideoId !== videoId && !t.youtubeVideoPinned)
+                ? { ...p, tracks: p.tracks.map(patch) }
+                : p,
+            ),
+            likedTracks: state.likedTracks.map(patch),
+          };
+        });
       },
 
       openPlaylist: (id) =>
@@ -732,6 +934,103 @@ export const usePlayerStore = create<PlayerState>()(
         }),
       setCreateModalOpen: (isCreateModalOpen) =>
         set({ isCreateModalOpen, importError: null }),
+      openSourcePicker: (track) =>
+        set({
+          sourcePickerTrack: applyPinnedToTrack(track, get().pinnedYouTubeVersions),
+        }),
+      closeSourcePicker: () => set({ sourcePickerTrack: null }),
+      selectTrackYouTubeVersion: (track, candidate) => {
+        const pinnedEntry: PinnedYouTubeVersion = {
+          videoId: candidate.videoId,
+          title: candidate.title ?? null,
+          channel: candidate.channel ?? null,
+        };
+        const patch = (t: Track): Track =>
+          t.id === track.id
+            ? { ...t, youtubeVideoId: candidate.videoId, youtubeVideoPinned: true }
+            : t;
+
+        const updatedTrack = patch(track);
+        const isCurrent = get().currentTrack?.id === track.id;
+
+        set((state) => ({
+          pinnedYouTubeVersions: {
+            ...state.pinnedYouTubeVersions,
+            [track.id]: pinnedEntry,
+          },
+          currentTrack: state.currentTrack ? patch(state.currentTrack) : null,
+          queue: state.queue.map(patch),
+          likedTracks: state.likedTracks.map(patch),
+          history: state.history.map(patch),
+          playlists: state.playlists.map((p) =>
+            p.tracks.some((t) => t.id === track.id)
+              ? { ...p, tracks: p.tracks.map(patch) }
+              : p,
+          ),
+          sourcePickerTrack: null,
+          ...(isCurrent
+            ? {
+                isPlaying: true,
+                audioStatus: "loading" as AudioStatus,
+                progress: 0,
+                elapsedMs: 0,
+              }
+            : {}),
+        }));
+
+        if (isCurrent) {
+          get().initAudioEngine();
+          void audioEngine.loadAndPlay(updatedTrack);
+        } else {
+          get().playTrack(updatedTrack);
+        }
+        get().showToast(`Versión guardada para "${track.title}"`, "success");
+      },
+      resetTrackYouTubeVersion: (trackId) => {
+        const unpatch = (t: Track): Track => {
+          if (t.id !== trackId) return t;
+          if (t.sourcePlatform === "spotify") {
+            return { ...t, youtubeVideoId: null, youtubeVideoPinned: false };
+          }
+          return { ...t, youtubeVideoPinned: false };
+        };
+        const prevCurrent = get().currentTrack;
+        const isCurrent = prevCurrent?.id === trackId;
+        const updatedCurrent =
+          isCurrent && prevCurrent ? unpatch(prevCurrent) : prevCurrent;
+
+        set((state) => {
+          const nextPinned = { ...state.pinnedYouTubeVersions };
+          delete nextPinned[trackId];
+          return {
+            pinnedYouTubeVersions: nextPinned,
+            currentTrack: state.currentTrack ? unpatch(state.currentTrack) : null,
+            queue: state.queue.map(unpatch),
+            likedTracks: state.likedTracks.map(unpatch),
+            history: state.history.map(unpatch),
+            playlists: state.playlists.map((p) =>
+              p.tracks.some((t) => t.id === trackId)
+                ? { ...p, tracks: p.tracks.map(unpatch) }
+                : p,
+            ),
+            sourcePickerTrack: null,
+            ...(isCurrent
+              ? {
+                  isPlaying: true,
+                  audioStatus: "loading" as AudioStatus,
+                  progress: 0,
+                  elapsedMs: 0,
+                }
+              : {}),
+          };
+        });
+
+        if (isCurrent && updatedCurrent) {
+          get().initAudioEngine();
+          void audioEngine.loadAndPlay(updatedCurrent);
+        }
+        get().showToast("Selección automática restablecida", "info");
+      },
       setExpandedPlayerOpen: (isExpandedPlayerOpen) =>
         set({ isExpandedPlayerOpen }),
 
@@ -846,6 +1145,7 @@ export const usePlayerStore = create<PlayerState>()(
           const mergedTracks = preserveCachedYouTubeIds(
             payload.tracks,
             existing?.tracks,
+            get().pinnedYouTubeVersions,
           );
 
           const savedPlaylist: Playlist = {
@@ -1168,6 +1468,7 @@ export const usePlayerStore = create<PlayerState>()(
                 const mergedIncoming = preserveCachedYouTubeIds(
                   p.tracks,
                   item.tracks,
+                  state.pinnedYouTubeVersions,
                 );
                 const mergedTracks = [...mergedIncoming, ...localExtras];
                 return {
@@ -1351,24 +1652,28 @@ export const usePlayerStore = create<PlayerState>()(
 
       playTrack: (track, queue) => {
         get().initAudioEngine();
-        const nextQueue = queue && queue.length > 0 ? queue : get().queue;
-        const foundIndex = nextQueue.findIndex((t) => t.id === track.id);
-        const finalQueue = foundIndex >= 0 ? nextQueue : [track, ...nextQueue];
+        const pinnedMap = get().pinnedYouTubeVersions;
+        const resolvedTrack = applyPinnedToTrack(track, pinnedMap);
+        const nextQueueRaw = queue && queue.length > 0 ? queue : get().queue;
+        const nextQueue = nextQueueRaw.map((t) => applyPinnedToTrack(t, pinnedMap));
+        const foundIndex = nextQueue.findIndex((t) => t.id === resolvedTrack.id);
+        const finalQueue =
+          foundIndex >= 0 ? nextQueue : [resolvedTrack, ...nextQueue];
         const finalIndex = foundIndex >= 0 ? foundIndex : 0;
 
         set((state) => ({
-          currentTrack: track,
+          currentTrack: resolvedTrack,
           queue: finalQueue,
           queueIndex: finalIndex,
-          history: pushHistory(state.history, track),
+          history: pushHistory(state.history, resolvedTrack),
           isPlaying: true,
           audioStatus: "loading",
           progress: 0,
           elapsedMs: 0,
-          durationMs: track.durationMs,
+          durationMs: resolvedTrack.durationMs,
         }));
 
-        void audioEngine.loadAndPlay(track);
+        void audioEngine.loadAndPlay(resolvedTrack);
 
         // Pre-resolve the next Spotify/YouTube track audio stream in the background
         prefetchUpcomingTrack(
@@ -1432,7 +1737,10 @@ export const usePlayerStore = create<PlayerState>()(
           }
         }
 
-        const nextTrack = queue[nextIndex];
+        const nextTrack = applyPinnedToTrack(
+          queue[nextIndex],
+          get().pinnedYouTubeVersions,
+        );
         set((state) => ({
           currentTrack: nextTrack,
           queueIndex: nextIndex,
@@ -1463,7 +1771,10 @@ export const usePlayerStore = create<PlayerState>()(
         }
 
         const prevIndex = queueIndex <= 0 ? queue.length - 1 : queueIndex - 1;
-        const prevTrack = queue[prevIndex];
+        const prevTrack = applyPinnedToTrack(
+          queue[prevIndex],
+          get().pinnedYouTubeVersions,
+        );
         set((state) => ({
           currentTrack: prevTrack,
           queueIndex: prevIndex,
@@ -1478,9 +1789,10 @@ export const usePlayerStore = create<PlayerState>()(
       },
 
       jumpToQueueIndex: (index) => {
-        const { queue } = get();
-        const track = queue[index];
-        if (!track) return;
+        const { queue, pinnedYouTubeVersions } = get();
+        const rawTrack = queue[index];
+        if (!rawTrack) return;
+        const track = applyPinnedToTrack(rawTrack, pinnedYouTubeVersions);
         get().initAudioEngine();
         set((state) => ({
           currentTrack: track,
@@ -1561,8 +1873,9 @@ export const usePlayerStore = create<PlayerState>()(
         set((state) => ({ isShuffled: !state.isShuffled })),
     }),
     {
-      name: "bodomusic-storage-v1",
-      partialize: (state) => ({
+      name: "bodo-storage-v1",
+      storage: smartPersistStorage,
+      partialize: (state): PersistedPlayerState => ({
         playlists: state.playlists,
         localTracks: state.localTracks,
         likedTracks: state.likedTracks,
@@ -1572,21 +1885,98 @@ export const usePlayerStore = create<PlayerState>()(
         isShuffled: state.isShuffled,
         isQueueOpen: state.isQueueOpen,
         settings: state.settings,
+        matchEngineVersion: state.matchEngineVersion,
+        pinnedYouTubeVersions: state.pinnedYouTubeVersions,
       }),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<PlayerState>;
+        const pinnedMap = persisted.pinnedYouTubeVersions ?? {};
+        const needsMatchReset = (persisted.matchEngineVersion ?? 1) < 3;
+        const hydrateYt = (t: Track): Track => {
+          const pinned = pinnedMap[t.id];
+          if (pinned?.videoId) {
+            return {
+              ...t,
+              youtubeVideoId: pinned.videoId,
+              youtubeVideoPinned: true,
+            };
+          }
+          if (
+            needsMatchReset &&
+            t.sourcePlatform === "spotify" &&
+            !t.youtubeVideoPinned &&
+            t.youtubeVideoId
+          ) {
+            return { ...t, youtubeVideoId: null };
+          }
+          return t;
+        };
+
+        const rawTheme = (persisted.settings as { appTheme?: string } | undefined)
+          ?.appTheme;
+        const migratedTheme: AppThemeId =
+          rawTheme === "spotify"
+            ? "greenify"
+            : rawTheme && rawTheme in APP_THEME_PRESETS
+              ? (rawTheme as AppThemeId)
+              : DEFAULT_SETTINGS.appTheme;
+
+        const isOldGlassDefaults =
+          persisted.settings?.glassBlur === 14 &&
+          persisted.settings?.glassRefraction === 55 &&
+          persisted.settings?.glassDispersion === 35 &&
+          persisted.settings?.glassGlare === 70;
+
         return {
           ...currentState,
           ...persisted,
+          pinnedYouTubeVersions: pinnedMap,
+          playlists: (persisted.playlists ?? currentState.playlists).map((p) => ({
+            ...p,
+            tracks: p.tracks.map(hydrateYt),
+          })),
+          likedTracks: (persisted.likedTracks ?? currentState.likedTracks).map(
+            hydrateYt,
+          ),
+          history: (persisted.history ?? currentState.history).map(hydrateYt),
           localTracks: persisted.localTracks ?? [],
+          matchEngineVersion: 3,
           settings: {
             ...DEFAULT_SETTINGS,
             ...(persisted.settings ?? {}),
-            accentTheme:
-              (persisted.settings?.accentTheme as string | undefined) === "orange" ||
-              !persisted.settings?.accentTheme
-                ? "red"
-                : persisted.settings.accentTheme,
+            appTheme: migratedTheme,
+            accentColor:
+              typeof persisted.settings?.accentColor === "string" &&
+              persisted.settings.accentColor.trim()
+                ? persisted.settings.accentColor
+                : DEFAULT_SETTINGS.accentColor,
+            dynamicAccent: persisted.settings?.dynamicAccent ?? false,
+            customBgColor: persisted.settings?.customBgColor ?? null,
+            customSurfaceColor: persisted.settings?.customSurfaceColor ?? null,
+            glassBlur: isOldGlassDefaults
+              ? DEFAULT_SETTINGS.glassBlur
+              : typeof persisted.settings?.glassBlur === "number" &&
+                  Number.isFinite(persisted.settings.glassBlur)
+                ? persisted.settings.glassBlur
+                : DEFAULT_SETTINGS.glassBlur,
+            glassRefraction: isOldGlassDefaults
+              ? DEFAULT_SETTINGS.glassRefraction
+              : typeof persisted.settings?.glassRefraction === "number" &&
+                  Number.isFinite(persisted.settings.glassRefraction)
+                ? persisted.settings.glassRefraction
+                : DEFAULT_SETTINGS.glassRefraction,
+            glassDispersion: isOldGlassDefaults
+              ? DEFAULT_SETTINGS.glassDispersion
+              : typeof persisted.settings?.glassDispersion === "number" &&
+                  Number.isFinite(persisted.settings.glassDispersion)
+                ? persisted.settings.glassDispersion
+                : DEFAULT_SETTINGS.glassDispersion,
+            glassGlare: isOldGlassDefaults
+              ? DEFAULT_SETTINGS.glassGlare
+              : typeof persisted.settings?.glassGlare === "number" &&
+                  Number.isFinite(persisted.settings.glassGlare)
+                ? persisted.settings.glassGlare
+                : DEFAULT_SETTINGS.glassGlare,
           },
         };
       },

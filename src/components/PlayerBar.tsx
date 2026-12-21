@@ -1,4 +1,5 @@
 import {
+  AudioLines,
   Disc3,
   Heart,
   ListMusic,
@@ -17,6 +18,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { useState } from "react";
+import { usesYouTubePlayback } from "../services/audioEngine";
 import {
   formatDuration,
   formatLocalAudioQuality,
@@ -43,6 +45,10 @@ export function PlayerBar() {
   const isQueueOpen = usePlayerStore((state) => state.isQueueOpen);
   const queueTab = usePlayerStore((state) => state.queueTab);
   const toggleLyricsPanel = usePlayerStore((state) => state.toggleLyricsPanel);
+  const openSourcePicker = usePlayerStore((state) => state.openSourcePicker);
+  const pinnedYouTubeVersions = usePlayerStore(
+    (state) => state.pinnedYouTubeVersions,
+  );
   const likedTracks = usePlayerStore((state) => state.likedTracks);
   const ambientGlow = usePlayerStore((state) => state.settings.ambientGlow);
 
@@ -67,10 +73,13 @@ export function PlayerBar() {
   const currentArt = resolveMediaSrc(currentTrack?.artworkUrl);
 
   return (
-    <footer className="app-chrome relative flex h-[84px] shrink-0 items-center justify-between gap-4 border-t border-white/[0.06] bg-[#0f1015]/95 px-4 backdrop-blur-md">
+    <footer
+      data-liquid-panel="player"
+      className="bodo-player app-chrome relative flex h-[84px] shrink-0 items-center justify-between gap-4 border-t px-4 backdrop-blur-md"
+    >
       {ambientGlow && currentTrack && (
         <div
-          className="pointer-events-none absolute top-0 right-1/4 left-1/4 h-[1px] opacity-60 transition-opacity duration-500"
+          className="bodo-player-glow pointer-events-none absolute top-0 right-1/4 left-1/4 h-[1px] opacity-60 transition-opacity duration-500"
           style={{
             background:
               "linear-gradient(90deg, transparent 0%, var(--sc-accent) 50%, transparent 100%)",
@@ -84,7 +93,7 @@ export function PlayerBar() {
           type="button"
           onClick={() => currentTrack && setExpandedPlayerOpen(true)}
           disabled={!currentTrack}
-          className="group relative flex h-[52px] w-[52px] shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#1a1c24] text-zinc-600 ring-1 ring-white/[0.08] transition-all hover:ring-[var(--sc-accent)]/60 disabled:hover:ring-white/[0.08]"
+          className="group relative flex h-[52px] w-[52px] shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white/[0.06] text-zinc-600 ring-1 ring-white/[0.08] transition-all hover:ring-[var(--sc-accent)]/60 disabled:hover:ring-white/[0.08]"
         >
           {currentArt ? (
             <img
@@ -243,6 +252,26 @@ export function PlayerBar() {
             className="w-24"
           />
         </div>
+
+        {currentTrack && usesYouTubePlayback(currentTrack) && (
+          <button
+            type="button"
+            onClick={() => openSourcePicker(currentTrack)}
+            title={
+              pinnedYouTubeVersions[currentTrack.id]
+                ? "Versión guardada · cambiar"
+                : "Elegir versión de audio"
+            }
+            aria-label="Elegir versión de audio"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-1 text-[11.5px] font-medium text-zinc-200 transition hover:bg-white/[0.12] hover:text-white"
+          >
+            <AudioLines className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Versión</span>
+            {pinnedYouTubeVersions[currentTrack.id] && (
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            )}
+          </button>
+        )}
 
         <button
           type="button"

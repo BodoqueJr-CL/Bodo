@@ -8,6 +8,8 @@ mod ytdlp;
 
 use std::sync::Arc;
 
+use std::time::Duration;
+
 use external_import::{ExternalImportState, SpotifyCredentialsStatus};
 use serde::Serialize;
 use soundcloud::{
@@ -27,7 +29,7 @@ struct AppInfo {
 #[tauri::command]
 fn get_app_info() -> AppInfo {
     AppInfo {
-        name: "BodoMusic",
+        name: "Bodo",
         version: env!("CARGO_PKG_VERSION"),
         os: std::env::consts::OS,
     }
@@ -77,6 +79,38 @@ async fn resolve_youtube_match(
         .await
 }
 
+#[tauri::command]
+async fn search_youtube_versions(
+    sc_state: tauri::State<'_, Arc<SoundCloudState>>,
+    title: String,
+    artist: String,
+    duration_ms: u64,
+    custom_query: Option<String>,
+) -> Result<Vec<external_import::YouTubeSearchCandidate>, String> {
+    external_import::search_youtube_versions(
+        sc_state.http_client(),
+        &title,
+        &artist,
+        duration_ms,
+        custom_query.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn get_youtube_skip_segments(
+    sc_state: tauri::State<'_, Arc<SoundCloudState>>,
+    ext_state: tauri::State<'_, Arc<ExternalImportState>>,
+    video_id: String,
+) -> Result<Vec<external_import::SkipSegment>, String> {
+    Ok(external_import::fetch_youtube_skip_segments(
+        sc_state.http_client(),
+        ext_state.inner(),
+        &video_id,
+    )
+    .await)
+}
+
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn resolve_youtube_audio_stream(
@@ -89,6 +123,7 @@ async fn resolve_youtube_audio_stream(
     video_id: Option<String>,
     preferred_quality: Option<String>,
     force_refresh: Option<bool>,
+    strict_video_id: Option<bool>,
 ) -> Result<YouTubeAudioResult, String> {
     ytdlp_state
         .resolve_audio_stream(
@@ -100,6 +135,7 @@ async fn resolve_youtube_audio_stream(
             video_id,
             preferred_quality,
             force_refresh.unwrap_or(false),
+            strict_video_id.unwrap_or(false),
         )
         .await
 }
@@ -205,6 +241,159 @@ async fn get_track_lyrics(
     .await)
 }
 
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn detect_image_mime(bytes: &[u8], content_type: Option<&str>) -> &'static str {
+    if let Some(ct) = content_type {
+        let lower = ct.to_ascii_lowercase();
+        if lower.contains("png") {
+            return "image/png";
+        }
+        if lower.contains("webp") {
+            return "image/webp";
+        }
+        if lower.contains("gif") {
+            return "image/gif";
+        }
+        if lower.contains("jpeg") || lower.contains("jpg") {
+            return "image/jpeg";
+        }
+    }
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else {
+        "image/jpeg"
+    }
+}
+
+#[tauri::command]
+async fn fetch_image_data_url(
+    state: tauri::State<'_, Arc<SoundCloudState>>,
+    src: String,
+) -> Result<String, String> {
+    let trimmed = src.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("URL de imagen vacía.".to_string());
+    }
+    if trimmed.starts_with("data:") {
+        return Ok(trimmed);
+    }
+
+    let (bytes, mime) = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        let resp = state
+            .http_client()
+            .get(&trimmed)
+            .timeout(Duration::from_secs(6))
+            .send()
+            .await
+            .map_err(|e| format!("No se pudo descargar la portada: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Portada respondió HTTP {}", resp.status()));
+        }
+        let ct = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let data = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("Error leyendo bytes de portada: {e}"))?;
+        if data.len() > 2_500_000 {
+            return Err("La imagen de portada es demasiado grande.".to_string());
+        }
+        let mime = detect_image_mime(&data, ct.as_deref());
+        (data.to_vec(), mime)
+    } else {
+        let path = trimmed.clone();
+        let data = tokio::task::spawn_blocking(move || std::fs::read(&path))
+            .await
+            .map_err(|e| format!("Error interno leyendo portada local: {e}"))?
+            .map_err(|e| format!("No se pudo leer la portada local: {e}"))?;
+        if data.len() > 4_500_000 {
+            return Err("La imagen local es demasiado grande.".to_string());
+        }
+        let mime = detect_image_mime(&data, None);
+        (data, mime)
+    };
+
+    Ok(format!("data:{mime};base64,{}", encode_base64(&bytes)))
+}
+
+#[tauri::command]
+fn set_close_to_tray(enabled: bool) {
+    windows_native::CLOSE_TO_TRAY.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn show_main_window(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        windows_native::apply_background_visibility(&window, false);
+    }
+}
+
+fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    let show = MenuItem::with_id(app, "show", "Mostrar Bodo", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
+
+    TrayIconBuilder::with_id("main-tray")
+        .icon(icon)
+        .tooltip("Bodo")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main_window(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -214,7 +403,36 @@ pub fn run() {
         .manage(Arc::new(windows_native::WindowsNativeState::new()))
         .setup(|app| {
             windows_native::init_windows_native(app);
+            if let Err(err) = setup_tray(app) {
+                eprintln!("No se pudo crear el icono de bandeja: {err}");
+            }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            use tauri::Manager;
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::Resized(size) => {
+                    let hidden = window.is_minimized().unwrap_or(false)
+                        || !window.is_visible().unwrap_or(true)
+                        || (size.width == 0 && size.height == 0);
+                    if let Some(w) = window.app_handle().get_webview_window("main") {
+                        windows_native::apply_background_visibility(&w, hidden);
+                    }
+                }
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    if windows_native::CLOSE_TO_TRAY.load(std::sync::atomic::Ordering::Relaxed) {
+                        api.prevent_close();
+                        let _ = window.hide();
+                        if let Some(w) = window.app_handle().get_webview_window("main") {
+                            windows_native::apply_background_visibility(&w, true);
+                        }
+                    }
+                }
+                _ => {}
+            }
         })
         .register_asynchronous_uri_scheme_protocol("ytaudio", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
@@ -230,6 +448,8 @@ pub fn run() {
             search_soundcloud,
             resolve_soundcloud_url,
             resolve_youtube_match,
+            search_youtube_versions,
+            get_youtube_skip_segments,
             resolve_youtube_audio_stream,
             get_ytdlp_status,
             install_or_update_ytdlp,
@@ -240,8 +460,24 @@ pub fn run() {
             set_spotify_credentials,
             resolve_track_stream,
             import_local_audio,
-            get_track_lyrics
+            get_track_lyrics,
+            fetch_image_data_url,
+            set_close_to_tray
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_base64_rfc4648_vectors() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+    }
 }

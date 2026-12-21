@@ -1,53 +1,18 @@
 @import "tailwindcss";
 
-:root,
-html[data-accent="red"] {
-  --sc-accent: #e8141c;
-  --sc-accent-hover: #ff2d36;
-  --sc-accent-soft: #ff5c63;
-  --sc-accent-rgb: 232, 20, 28;
-}
-
-html[data-accent="amber"] {
-  --sc-accent: #f59e0b;
-  --sc-accent-hover: #fbbf24;
-  --sc-accent-soft: #fcd34d;
-  --sc-accent-rgb: 245, 158, 11;
-}
-
-html[data-accent="emerald"] {
-  --sc-accent: #10b981;
-  --sc-accent-hover: #34d399;
-  --sc-accent-soft: #6ee7b7;
-  --sc-accent-rgb: 16, 185, 129;
-}
-
-html[data-accent="violet"] {
-  --sc-accent: #8b5cf6;
-  --sc-accent-hover: #a78bfa;
-  --sc-accent-soft: #c4b5fd;
-  --sc-accent-rgb: 139, 92, 246;
-}
-
-html[data-accent="pink"] {
-  --sc-accent: #ec4899;
-  --sc-accent-hover: #f472b6;
-  --sc-accent-soft: #f9a8d4;
-  --sc-accent-rgb: 236, 72, 153;
-}
-
-html[data-accent="cyan"] {
-  --sc-accent: #06b6d4;
-  --sc-accent-hover: #22d3ee;
-  --sc-accent-soft: #67e8f9;
-  --sc-accent-rgb: 6, 182, 212;
-}
-
 :root {
   color-scheme: dark;
-  --sc-bg: #0c0d10;
-  --sc-surface: #121318;
-  --sc-card: #17181f;
+  --sc-accent: #ff4b33;
+  --sc-accent-hover: #ff6956;
+  --sc-accent-soft: #ff8c7c;
+  --sc-accent-rgb: 255, 75, 51;
+  --sc-accent-fg: #ffffff;
+  --bodo-bg: #0c0d10;
+  --bodo-sidebar: #0e0f13;
+  --bodo-surface: #121318;
+  --bodo-card: #17181f;
+  --bodo-player: #0f1015;
+  --bodo-input: #1a1c22;
   --sc-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --track-row-py: 0.5rem;
   font-family:
@@ -69,7 +34,7 @@ body,
 #root {
   height: 100%;
   margin: 0;
-  background-color: var(--sc-bg);
+  background-color: var(--bodo-bg);
   color: #f4f4f5;
   overflow: hidden;
   user-select: none;
@@ -96,8 +61,244 @@ img {
 .bg-accent {
   background-color: var(--sc-accent);
 }
+button.bg-accent,
+a.bg-accent,
+span.bg-accent {
+  color: var(--sc-accent-fg, #ffffff) !important;
+}
 .bg-accent:hover:not(:disabled) {
   background-color: var(--sc-accent-hover);
+}
+
+/* Superficies semánticas del sistema de diseño */
+.bodo-shell {
+  background-color: var(--bodo-bg);
+  transition: background-color 260ms var(--sc-ease-out);
+}
+.bodo-sidebar {
+  background-color: var(--bodo-sidebar);
+  border-color: rgba(255, 255, 255, 0.06);
+  transition: background-color 260ms var(--sc-ease-out), border-color 260ms ease, border-radius 260ms ease;
+}
+.bodo-topbar {
+  background-color: color-mix(in srgb, var(--bodo-bg) 88%, transparent);
+  border-color: rgba(255, 255, 255, 0.05);
+  transition: background-color 260ms var(--sc-ease-out), border-color 260ms ease, border-radius 260ms ease;
+}
+.bodo-main {
+  background-color: var(--bodo-bg);
+  transition: background-color 260ms var(--sc-ease-out), border-radius 260ms ease;
+}
+.bodo-queue-card {
+  background-color: var(--bodo-surface);
+  transition: background-color 260ms var(--sc-ease-out), border-radius 260ms ease;
+}
+.bodo-player {
+  background-color: color-mix(in srgb, var(--bodo-player) 95%, transparent);
+  border-color: rgba(255, 255, 255, 0.06);
+  transition: background-color 260ms var(--sc-ease-out), border-radius 260ms ease, margin 260ms ease;
+}
+.bodo-surface-card {
+  background-color: var(--bodo-surface);
+  transition: background-color 260ms var(--sc-ease-out), border-radius 260ms ease;
+}
+.bodo-input {
+  background-color: var(--bodo-input);
+  transition: background-color 200ms ease, border-radius 260ms ease, box-shadow 200ms ease;
+}
+.bodo-modal {
+  background-color: var(--bodo-surface);
+}
+.bodo-playlist-card {
+  transition: transform 200ms var(--sc-ease-out), background-color 200ms ease, border-radius 260ms ease;
+}
+.bodo-playlist-card:hover {
+  background-color: rgba(255, 255, 255, 0.045);
+}
+
+/* ====== Tema: Bodo (Default) ====== */
+html[data-theme="bodo"] .bodo-sidebar {
+  border-right: 1px solid rgba(255, 255, 255, 0.065);
+}
+html[data-theme="bodo"] .bodo-topbar {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.065);
+}
+html[data-theme="bodo"] .bodo-main {
+  background:
+    radial-gradient(900px 340px at 18% -10%, rgba(var(--sc-accent-rgb), 0.08), transparent 65%),
+    var(--bodo-bg);
+}
+html[data-theme="bodo"] .bodo-player {
+  border-top: 1px solid rgba(255, 255, 255, 0.065);
+}
+html[data-theme="bodo"] .bodo-surface-card {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* ====== Tema: Apple Liquid Glass ====== */
+html[data-theme="liquid-glass"] .bodo-workspace {
+  padding: 10px 10px 8px 10px;
+  gap: 10px;
+}
+html[data-theme="liquid-glass"] .bodo-content-col {
+  gap: 10px;
+}
+html[data-theme="liquid-glass"] .bodo-sidebar {
+  background-color: color-mix(in srgb, var(--bodo-sidebar) 52%, transparent);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 22px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 18px 42px -14px rgba(0, 0, 0, 0.65);
+}
+html[data-theme="liquid-glass"] .bodo-topbar {
+  background-color: color-mix(in srgb, var(--bodo-surface) 50%, transparent);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 20px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+html[data-theme="liquid-glass"] .bodo-main {
+  background-color: color-mix(in srgb, var(--bodo-surface) 44%, transparent);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 22px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+html[data-theme="liquid-glass"] .bodo-queue-card {
+  background-color: color-mix(in srgb, var(--bodo-surface) 52%, transparent);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 22px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+html[data-theme="liquid-glass"] .bodo-queue-wrap {
+  margin-top: 0 !important;
+  margin-right: 0 !important;
+  margin-bottom: 0 !important;
+  border-radius: 22px;
+}
+html[data-theme="liquid-glass"] .bodo-queue-wrap[data-open="true"] {
+  margin-left: 10px;
+}
+html[data-theme="liquid-glass"] .bodo-queue-wrap[data-open="false"] {
+  margin-left: 0;
+}
+html[data-theme="liquid-glass"] .bodo-player {
+  margin: 0 10px 10px 10px;
+  height: 78px;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background-color: color-mix(in srgb, var(--bodo-player) 58%, transparent);
+  backdrop-filter: blur(32px) saturate(200%);
+  -webkit-backdrop-filter: blur(32px) saturate(200%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 20px 44px -14px rgba(0, 0, 0, 0.7);
+}
+html[data-theme="liquid-glass"] .bodo-player-glow {
+  display: none;
+}
+html[data-theme="liquid-glass"] .bodo-surface-card,
+html[data-theme="liquid-glass"] .bodo-modal {
+  background-color: color-mix(in srgb, var(--bodo-surface) 58%, transparent);
+  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 12px 32px -12px rgba(0, 0, 0, 0.55);
+}
+html[data-theme="liquid-glass"] .bodo-input {
+  background-color: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(12px);
+}
+html[data-theme="liquid-glass"] ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+}
+html[data-theme="liquid-glass"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.34);
+}
+html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-shell {
+  background-color: transparent;
+}
+html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-sidebar,
+html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-topbar,
+html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-main,
+html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-queue-card,
+html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-player {
+  background-color: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-surface-card,
+html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-modal {
+  background-color: color-mix(in srgb, var(--bodo-surface) 48%, transparent);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 12px 30px -12px rgba(0, 0, 0, 0.45);
+}
+html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-input {
+  background-color: rgba(255, 255, 255, 0.085);
+}
+
+/* ====== Tema: Greenify ====== */
+html[data-theme="greenify"] .bodo-workspace {
+  padding: 8px 8px 0 8px;
+  gap: 8px;
+}
+html[data-theme="greenify"] .bodo-content-col {
+  gap: 8px;
+  background-color: transparent;
+}
+html[data-theme="greenify"] .bodo-sidebar {
+  border-right: none;
+  border-radius: 10px;
+  background-color: var(--bodo-sidebar);
+}
+html[data-theme="greenify"] .bodo-topbar {
+  border-bottom: none;
+  border-radius: 10px;
+  background-color: var(--bodo-surface);
+}
+html[data-theme="greenify"] .bodo-main {
+  border-radius: 10px;
+  background: linear-gradient(
+    180deg,
+    rgba(var(--sc-accent-rgb), 0.18) 0%,
+    var(--bodo-surface) 280px
+  );
+}
+html[data-theme="greenify"] .bodo-queue-wrap {
+  margin-top: 0 !important;
+  margin-right: 0 !important;
+  margin-bottom: 0 !important;
+  border-radius: 10px;
+}
+html[data-theme="greenify"] .bodo-queue-wrap[data-open="true"] {
+  margin-left: 8px;
+}
+html[data-theme="greenify"] .bodo-queue-wrap[data-open="false"] {
+  margin-left: 0;
+}
+html[data-theme="greenify"] .bodo-queue-card {
+  border-radius: 10px;
+  background-color: var(--bodo-surface);
+}
+html[data-theme="greenify"] .bodo-player {
+  border-top: none;
+  background-color: var(--bodo-player);
+}
+html[data-theme="greenify"] .bodo-surface-card {
+  background-color: color-mix(in srgb, var(--bodo-card) 94%, #000000);
+}
+html[data-theme="greenify"] .bodo-playlist-card:hover {
+  background-color: color-mix(in srgb, var(--bodo-card) 100%, #1c1c1c);
 }
 .text-accent {
   color: var(--sc-accent);
@@ -147,12 +348,11 @@ img {
   transform-origin: left center;
   transform: scale(var(--ls, 0.9));
   opacity: var(--lo, 0.5);
-  filter: blur(var(--lb, 0px));
+  filter: var(--lb, none);
   transition:
     transform 500ms var(--sc-ease-out),
     opacity 500ms ease,
     filter 500ms ease;
-  will-change: transform, opacity, filter;
 }
 
 .lyric-line:not([data-active="true"]):hover {
@@ -297,18 +497,18 @@ img {
   opacity: 1;
 }
 
-/* Ecualizador animado para pista activa */
+/* Ecualizador animado para pista activa (solo GPU transform, sin reflow) */
 @keyframes eqPulse1 {
-  0%, 100% { height: 5px; }
-  50% { height: 15px; }
+  0%, 100% { transform: scaleY(0.32); }
+  50% { transform: scaleY(0.95); }
 }
 @keyframes eqPulse2 {
-  0%, 100% { height: 14px; }
-  50% { height: 6px; }
+  0%, 100% { transform: scaleY(0.88); }
+  50% { transform: scaleY(0.38); }
 }
 @keyframes eqPulse3 {
-  0%, 100% { height: 8px; }
-  50% { height: 16px; }
+  0%, 100% { transform: scaleY(0.5); }
+  50% { transform: scaleY(1); }
 }
 
 .eq-bar-1 {
@@ -319,6 +519,14 @@ img {
 }
 .eq-bar-3 {
   animation: eqPulse3 0.94s ease-in-out infinite;
+}
+
+/* Pausar animaciones continuas cuando la ventana está minimizada/oculta */
+html[data-hidden="true"] .eq-bar-1,
+html[data-hidden="true"] .eq-bar-2,
+html[data-hidden="true"] .eq-bar-3,
+html[data-hidden="true"] .lyric-dots-live i {
+  animation-play-state: paused !important;
 }
 
 /* Animaciones GPU fluidas */

@@ -20,9 +20,9 @@ export function PlaylistCard({ card, index = 0, onOpen, onPlay }: PlaylistCardPr
     <article
       onClick={() => onOpen(card)}
       style={{ "--stagger": Math.min(index, 6) } as CSSProperties}
-      className="animate-card-enter group flex cursor-pointer flex-col rounded-2xl p-2.5 -m-2.5 transition-all duration-200 hover:-translate-y-1 hover:bg-white/[0.045]"
+      className="bodo-playlist-card animate-card-enter group flex cursor-pointer flex-col rounded-2xl p-2.5 -m-2.5 hover:-translate-y-1"
     >
-      <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-[#181a22] ring-1 ring-white/[0.06] transition-shadow duration-300 group-hover:shadow-xl group-hover:shadow-black/45">
+      <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-white/[0.06] ring-1 ring-white/[0.06] transition-shadow duration-300 group-hover:shadow-xl group-hover:shadow-black/45">
         {card.artworkUrl ? (
           <img
             src={card.artworkUrl}

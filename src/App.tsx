@@ -1,13 +1,17 @@
 import { X } from "lucide-react";
 import { useEffect } from "react";
+import { AudioSourcePickerModal } from "./components/AudioSourcePickerModal";
 import { CreatePlaylistModal } from "./components/CreatePlaylistModal";
 import { ExpandedPlayerOverlay } from "./components/ExpandedPlayerOverlay";
+import { LiquidGlassBackdrop } from "./components/LiquidGlassBackdrop";
 import { MainView } from "./components/MainView";
 import { PlayerBar } from "./components/PlayerBar";
 import { QueuePanel } from "./components/QueuePanel";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { YouTubePlayerDock } from "./components/YouTubePlayerDock";
+import { extractDominantArtworkColor } from "./services/colorExtractor";
+import { applyVisualTheme } from "./services/colorUtils";
 import { usePlayerStore } from "./stores/usePlayerStore";
 
 export default function App() {
@@ -15,6 +19,12 @@ export default function App() {
   const initAppData = usePlayerStore((state) => state.initAppData);
   const loadHomeFeed = usePlayerStore((state) => state.loadHomeFeed);
   const settings = usePlayerStore((state) => state.settings);
+  const dynamicAccentColor = usePlayerStore((state) => state.dynamicAccentColor);
+  const setDynamicAccentColor = usePlayerStore((state) => state.setDynamicAccentColor);
+  const currentTrack = usePlayerStore((state) => state.currentTrack);
+  const isExpandedPlayerOpen = usePlayerStore(
+    (state) => state.isExpandedPlayerOpen,
+  );
   const toast = usePlayerStore((state) => state.toast);
   const clearToast = usePlayerStore((state) => state.clearToast);
 
@@ -24,13 +34,42 @@ export default function App() {
     void loadHomeFeed();
   }, [initAudioEngine, initAppData, loadHomeFeed]);
 
-  // Mantener atributos de tema/densidad/animación sincronizados
+  // Extraer color predominante de la portada cuando el acento dinámico está activo
   useEffect(() => {
-    const root = document.documentElement;
-    root.dataset.accent = settings.accentTheme;
-    root.dataset.density = settings.density;
-    root.dataset.motion = settings.motion;
-  }, [settings.accentTheme, settings.density, settings.motion]);
+    if (!settings.dynamicAccent || !currentTrack?.artworkUrl) {
+      setDynamicAccentColor(null);
+      return;
+    }
+    let cancelled = false;
+    void extractDominantArtworkColor(currentTrack.artworkUrl).then((hex) => {
+      if (!cancelled) {
+        setDynamicAccentColor(hex);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    settings.dynamicAccent,
+    currentTrack?.id,
+    currentTrack?.artworkUrl,
+    setDynamicAccentColor,
+  ]);
+
+  // Marcar ventana oculta/minimizada para pausar animaciones y shaders en segundo plano
+  useEffect(() => {
+    const syncVisibility = () => {
+      document.documentElement.dataset.hidden = document.hidden ? "true" : "false";
+    };
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => document.removeEventListener("visibilitychange", syncVisibility);
+  }, []);
+
+  // Mantener tema visual, colores y atributos sincronizados
+  useEffect(() => {
+    applyVisualTheme(settings, dynamicAccentColor);
+  }, [settings, dynamicAccentColor]);
 
   // Bloquear menú contextual nativo del navegador / WebView2
   useEffect(() => {
@@ -128,11 +167,13 @@ export default function App() {
   }, []);
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-[#0c0d10] text-zinc-100">
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+    <div className="bodo-shell relative flex h-screen flex-col overflow-hidden text-zinc-100">
+      {settings.appTheme === "liquid-glass" && <LiquidGlassBackdrop />}
+
+      <div className="bodo-workspace relative z-10 flex min-h-0 flex-1 flex-col md:flex-row">
         <Sidebar />
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="bodo-content-col flex min-h-0 min-w-0 flex-1 flex-col">
           <TopBar />
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <MainView />
@@ -141,23 +182,26 @@ export default function App() {
         </div>
       </div>
 
-      <PlayerBar />
+      <div className="relative z-10">
+        <PlayerBar />
+      </div>
 
       {/* Modales, reproductor YouTube y vista expandida */}
       <YouTubePlayerDock />
+      <AudioSourcePickerModal />
       <CreatePlaylistModal />
-      <ExpandedPlayerOverlay />
+      {isExpandedPlayerOpen && <ExpandedPlayerOverlay />}
 
       {/* Notificación toast animada */}
       {toast && (
         <div
           key={toast.id}
-          className={`animate-toast-in fixed right-5 bottom-24 z-50 flex items-center gap-3 rounded-xl border px-4 py-2.5 text-[13px] font-medium shadow-2xl backdrop-blur-md ${
+          className={`animate-toast-in fixed right-5 bottom-24 z-50 flex items-center gap-3 rounded-xl border px-4 py-2.5 text-[13px] font-medium shadow-2xl backdrop-blur-xl ${
             toast.tone === "error"
               ? "border-red-500/35 bg-[#231417]/95 text-red-100"
               : toast.tone === "success"
-                ? "accent-border bg-[#17161d]/95 text-white"
-                : "border-white/[0.12] bg-[#181922]/95 text-zinc-100"
+                ? "bodo-modal accent-border text-white"
+                : "bodo-modal border-white/[0.12] text-zinc-100"
           }`}
         >
           <span>{toast.text}</span>

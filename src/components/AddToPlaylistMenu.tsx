@@ -9,6 +9,7 @@ interface AddToPlaylistMenuProps {
 
 export function AddToPlaylistMenu({ track }: AddToPlaylistMenuProps) {
   const [open, setOpen] = useState(false);
+  const [openDown, setOpenDown] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const playlists = usePlayerStore((state) => state.playlists);
@@ -47,7 +48,12 @@ export function AddToPlaylistMenu({ track }: AddToPlaylistMenuProps) {
     >
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (!open && containerRef.current) {
+            setOpenDown(containerRef.current.getBoundingClientRect().top < 260);
+          }
+          setOpen((v) => !v);
+        }}
         title="Agregar a playlist"
         className={`rounded-full p-1.5 transition active:scale-90 ${
           open
@@ -59,7 +65,11 @@ export function AddToPlaylistMenu({ track }: AddToPlaylistMenuProps) {
       </button>
 
       {open && (
-        <div className="animate-modal-pop absolute right-0 bottom-full z-30 mb-1.5 w-56 overflow-hidden rounded-xl border border-white/[0.1] bg-[#181922] p-1.5 shadow-2xl shadow-black/70">
+        <div
+          className={`bodo-modal animate-modal-pop absolute right-0 z-30 w-56 overflow-hidden rounded-xl border border-white/[0.1] p-1.5 shadow-2xl shadow-black/70 backdrop-blur-xl ${
+            openDown ? "top-full mt-1.5" : "bottom-full mb-1.5"
+          }`}
+        >
           <p className="px-2.5 pt-1 pb-1.5 text-[10.5px] font-bold tracking-wider text-zinc-400 uppercase">
             Agregar a playlist
           </p>

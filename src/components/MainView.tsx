@@ -1,4 +1,5 @@
 import {
+  AudioLines,
   BookmarkPlus,
   Clock3,
   Disc3,
@@ -19,6 +20,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { usesYouTubePlayback } from "../services/audioEngine";
 import {
   formatDuration,
   formatLocalAudioQuality,
@@ -32,6 +34,7 @@ import {
   pickLocalAudioFiles,
   pickLocalAudioFolder,
   resolveMediaSrc,
+  resolveThumbnailSrc,
 } from "../services/soundcloud";
 import { usePlayerStore } from "../stores/usePlayerStore";
 import type { Playlist, Track } from "../types/music";
@@ -59,10 +62,15 @@ function TrackTable({
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
   const likedTracks = usePlayerStore((state) => state.likedTracks);
+  const density = usePlayerStore((state) => state.settings.density);
   const toggleLikeTrack = usePlayerStore((state) => state.toggleLikeTrack);
   const addToQueue = usePlayerStore((state) => state.addToQueue);
   const removeTrackFromPlaylist = usePlayerStore(
     (state) => state.removeTrackFromPlaylist,
+  );
+  const openSourcePicker = usePlayerStore((state) => state.openSourcePicker);
+  const pinnedYouTubeVersions = usePlayerStore(
+    (state) => state.pinnedYouTubeVersions,
   );
 
   // Pointer-based Drag & Drop state
@@ -71,6 +79,72 @@ function TrackTable({
   const dragFromRef = useRef<number | null>(null);
   const dragOverRef = useRef<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const listBodyRef = useRef<HTMLDivElement>(null);
+
+  // Window virtualization for large playlists (> 45 tracks)
+  const shouldVirtualize = tracks.length > 45;
+  const rowHeight = density === "compact" ? 48 : 56;
+  const rowGap = 2;
+  const rowStride = rowHeight + rowGap;
+  const overscan = 8;
+
+  const [visibleRange, setVisibleRange] = useState<{ start: number; end: number }>(() => ({
+    start: 0,
+    end: Math.min(tracks.length - 1, 35),
+  }));
+
+  useEffect(() => {
+    if (!shouldVirtualize) return;
+    const listEl = listBodyRef.current;
+    const scrollParent = containerRef.current?.closest("main");
+    if (!listEl || !scrollParent) return;
+
+    let rafId: number | null = null;
+    const updateWindow = () => {
+      rafId = null;
+      const listRect = listEl.getBoundingClientRect();
+      const parentRect = scrollParent.getBoundingClientRect();
+      const offsetTop = listRect.top - parentRect.top;
+      const visibleTop = Math.max(0, -offsetTop);
+      const visibleBottom = Math.max(0, parentRect.height - offsetTop);
+      const start = Math.max(0, Math.floor(visibleTop / rowStride) - overscan);
+      const end = Math.min(
+        tracks.length - 1,
+        Math.ceil(visibleBottom / rowStride) + overscan,
+      );
+      setVisibleRange((prev) =>
+        prev.start === start && prev.end === end ? prev : { start, end },
+      );
+    };
+
+    const scheduleUpdate = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(updateWindow);
+    };
+
+    updateWindow();
+    scrollParent.addEventListener("scroll", scheduleUpdate, { passive: true });
+    window.addEventListener("resize", scheduleUpdate);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      scrollParent.removeEventListener("scroll", scheduleUpdate);
+      window.removeEventListener("resize", scheduleUpdate);
+    };
+  }, [shouldVirtualize, tracks.length, rowStride]);
+
+  const startIdx = shouldVirtualize
+    ? Math.max(0, Math.min(visibleRange.start, Math.max(0, tracks.length - 1)))
+    : 0;
+  const endIdx = shouldVirtualize
+    ? Math.max(startIdx, Math.min(visibleRange.end, tracks.length - 1))
+    : tracks.length - 1;
+  const renderedTracks = shouldVirtualize
+    ? tracks.slice(startIdx, endIdx + 1)
+    : tracks;
+  const padTop = shouldVirtualize ? startIdx * rowStride : 0;
+  const padBottom = shouldVirtualize
+    ? Math.max(0, (tracks.length - 1 - endIdx) * rowStride)
+    : 0;
 
   useEffect(() => {
     if (dragFromIdx === null || !onReorder) return;
@@ -134,78 +208,99 @@ function TrackTable({
         <span className="w-6 text-center">#</span>
         <span className="flex-1">Título</span>
         <span className="hidden md:inline w-36 text-right">{metricHeaderLabel}</span>
-        <span className="w-[106px]" />
+        <span className="w-[132px]" />
         <span className="flex w-11 justify-end">
           <Clock3 className="h-3.5 w-3.5" />
         </span>
       </div>
 
-      {tracks.map((track, idx) => {
-        const isCurrent = currentTrack?.id === track.id;
-        const isLiked = likedTracks.some((t) => t.id === track.id);
-        const art = resolveMediaSrc(track.artworkUrl);
-        const canRemove = Boolean(removablePlaylistId || onRemoveTrack);
-        const isDraggingThis = dragFromIdx === idx;
-        const isDropTarget =
-          dragOverIdx === idx && dragFromIdx !== null && dragFromIdx !== idx;
-        const insertAfter = isDropTarget && dragFromIdx < idx;
+      <div
+        ref={listBodyRef}
+        className="flex flex-col gap-0.5"
+        style={
+          shouldVirtualize
+            ? { paddingTop: padTop, paddingBottom: padBottom }
+            : undefined
+        }
+      >
+        {renderedTracks.map((track, offset) => {
+          const idx = startIdx + offset;
+          const isCurrent = currentTrack?.id === track.id;
+          const isLiked = likedTracks.some((t) => t.id === track.id);
+          const thumbArt = resolveThumbnailSrc(track.artworkUrl);
+          const fullArt = resolveMediaSrc(track.artworkUrl);
+          const canRemove = Boolean(removablePlaylistId || onRemoveTrack);
+          const isDraggingThis = dragFromIdx === idx;
+          const isDropTarget =
+            dragOverIdx === idx && dragFromIdx !== null && dragFromIdx !== idx;
+          const insertAfter = isDropTarget && dragFromIdx < idx;
 
-        return (
-          <div
-            key={`${track.id}-${idx}`}
-            data-track-idx={idx}
-            onClick={() => onPlayTrack(track, idx)}
-            className={`track-row group relative flex cursor-pointer items-center gap-3 rounded-xl px-3 transition-all duration-150 ${
-              isCurrent ? "queue-active-row" : "hover:bg-white/[0.055]"
-            } ${isDraggingThis ? "opacity-40 scale-[0.99]" : "opacity-100"}`}
-          >
-            {isDropTarget && !insertAfter && (
-              <span className="bg-accent pointer-events-none absolute top-0 right-3 left-3 z-10 h-[2px] rounded-full shadow-[0_0_8px_var(--sc-accent)]" />
-            )}
-
-            {onReorder && (
-              <button
-                type="button"
-                onClick={(e) => e.stopPropagation()}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  dragFromRef.current = idx;
-                  dragOverRef.current = idx;
-                  setDragFromIdx(idx);
-                  setDragOverIdx(idx);
-                }}
-                title="Arrastrar para cambiar orden"
-                className="flex h-6 w-4 shrink-0 cursor-grab items-center justify-center text-zinc-600 opacity-0 transition hover:text-zinc-200 group-hover:opacity-100 active:cursor-grabbing"
-              >
-                <GripVertical className="h-3.5 w-3.5" />
-              </button>
-            )}
-
-            <div className="flex w-6 shrink-0 items-center justify-center text-[12px] tabular-nums text-zinc-500">
-              {isCurrent ? (
-                <EqualizerBars playing={isPlaying} />
-              ) : (
-                <>
-                  <span className="group-hover:hidden">{idx + 1}</span>
-                  <Play className="hidden h-3.5 w-3.5 fill-white text-white group-hover:block" />
-                </>
+          return (
+            <div
+              key={`${track.id}-${idx}`}
+              data-track-idx={idx}
+              onClick={() => onPlayTrack(track, idx)}
+              style={shouldVirtualize ? { height: rowHeight } : undefined}
+              className={`group relative flex cursor-pointer items-center gap-3 rounded-xl px-3 transition-all duration-150 ${
+                shouldVirtualize ? "py-0" : "track-row"
+              } ${
+                isCurrent ? "queue-active-row" : "hover:bg-white/[0.055]"
+              } ${isDraggingThis ? "opacity-40 scale-[0.99]" : "opacity-100"}`}
+            >
+              {isDropTarget && !insertAfter && (
+                <span className="bg-accent pointer-events-none absolute top-0 right-3 left-3 z-10 h-[2px] rounded-full shadow-[0_0_8px_var(--sc-accent)]" />
               )}
-            </div>
 
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/[0.06]">
-              {art ? (
-                <img
-                  src={art}
-                  alt={track.title}
-                  loading="lazy"
-                  decoding="async"
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <Disc3 className="h-4 w-4 text-zinc-500" />
+              {onReorder && (
+                <button
+                  type="button"
+                  onClick={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    dragFromRef.current = idx;
+                    dragOverRef.current = idx;
+                    setDragFromIdx(idx);
+                    setDragOverIdx(idx);
+                  }}
+                  title="Arrastrar para cambiar orden"
+                  className="flex h-6 w-4 shrink-0 cursor-grab items-center justify-center text-zinc-600 opacity-0 transition hover:text-zinc-200 group-hover:opacity-100 active:cursor-grabbing"
+                >
+                  <GripVertical className="h-3.5 w-3.5" />
+                </button>
               )}
-            </div>
+
+              <div className="flex w-6 shrink-0 items-center justify-center text-[12px] tabular-nums text-zinc-500">
+                {isCurrent ? (
+                  <EqualizerBars playing={isPlaying} />
+                ) : (
+                  <>
+                    <span className="group-hover:hidden">{idx + 1}</span>
+                    <Play className="hidden h-3.5 w-3.5 fill-white text-white group-hover:block" />
+                  </>
+                )}
+              </div>
+
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/[0.06]">
+                {thumbArt ? (
+                  <img
+                    src={thumbArt}
+                    alt={track.title}
+                    width={40}
+                    height={40}
+                    loading="lazy"
+                    decoding="async"
+                    onError={(e) => {
+                      if (fullArt && e.currentTarget.src !== fullArt) {
+                        e.currentTarget.src = fullArt;
+                      }
+                    }}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <Disc3 className="h-4 w-4 text-zinc-500" />
+                )}
+              </div>
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
@@ -252,7 +347,30 @@ function TrackTable({
                   : "—"}
             </span>
 
-            <div className="flex w-[106px] items-center justify-end gap-0.5">
+            <div className="flex w-[132px] items-center justify-end gap-0.5">
+              {usesYouTubePlayback(track) && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openSourcePicker(track);
+                  }}
+                  title={
+                    pinnedYouTubeVersions[track.id]
+                      ? "Versión guardada · cambiar"
+                      : "Elegir versión de YouTube"
+                  }
+                  aria-label="Elegir versión de YouTube"
+                  className={`rounded-full p-1.5 transition hover:text-white ${
+                    pinnedYouTubeVersions[track.id]
+                      ? "text-emerald-400"
+                      : "text-zinc-500 opacity-0 group-hover:opacity-100"
+                  }`}
+                >
+                  <AudioLines className="h-4 w-4" />
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={(e) => {
@@ -310,8 +428,9 @@ function TrackTable({
               <span className="bg-accent pointer-events-none absolute right-3 bottom-0 left-3 z-10 h-[2px] rounded-full shadow-[0_0_8px_var(--sc-accent)]" />
             )}
           </div>
-        );
-      })}
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -380,14 +499,20 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
   return (
     <div className="flex flex-col gap-6 pb-8">
       {/* Cabecera de playlist */}
-      <div className="relative flex flex-col sm:flex-row items-start sm:items-end gap-6 overflow-hidden rounded-2xl bg-[#14151c] p-6 ring-1 ring-white/[0.06]">
+      <div className="bodo-surface-card relative flex flex-col sm:flex-row items-start sm:items-end gap-6 overflow-hidden rounded-2xl p-6 ring-1 ring-white/[0.06]">
         {ambientGlow && coverArt && (
           <div
             className="pointer-events-none absolute -inset-6 scale-110 bg-cover bg-center opacity-28 blur-3xl transition-opacity duration-500"
             style={{ backgroundImage: `url("${coverArt}")` }}
           />
         )}
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#111218]/90 via-[#111218]/55 to-transparent" />
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              "linear-gradient(to top, color-mix(in srgb, var(--bodo-surface) 82%, transparent), color-mix(in srgb, var(--bodo-surface) 38%, transparent) 55%, transparent)",
+          }}
+        />
 
         <div className="relative z-10 flex h-40 w-40 sm:h-44 sm:w-44 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-zinc-800/80 shadow-2xl ring-1 ring-white/10">
           {coverArt ? (
@@ -560,7 +685,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
               placeholder="Filtrar en esta playlist..."
-              className="h-9 w-full rounded-full bg-[#171820] pr-3 pl-9 text-[12.5px] text-zinc-100 placeholder-zinc-500 ring-1 ring-white/[0.06] outline-none transition focus:ring-[var(--sc-accent)]/50"
+              className="bodo-input h-9 w-full rounded-full pr-3 pl-9 text-[12.5px] text-zinc-100 placeholder-zinc-500 ring-1 ring-white/[0.06] outline-none transition focus:ring-[var(--sc-accent)]/50"
             />
           </div>
           {!playlist.isRemotePreview && !isFiltered && playlist.tracks.length > 1 && (
@@ -704,7 +829,10 @@ export function MainView() {
   const viewKey = `${activeView}-${selectedPlaylistId ?? "root"}`;
 
   return (
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-[#0c0d10] px-6 py-5">
+    <main
+      data-liquid-panel="main"
+      className="bodo-main flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-5"
+    >
       <div key={viewKey} className="animate-view-enter flex flex-col">
         {/* VISTA INICIO */}
         {activeView === "home" && (
@@ -907,7 +1035,7 @@ export function MainView() {
             </div>
 
             {/* Tabs de biblioteca */}
-            <div className="flex w-fit items-center gap-1 rounded-full bg-[#15161d] p-1 ring-1 ring-white/[0.06]">
+            <div className="flex w-fit items-center gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
               <button
                 type="button"
                 onClick={() => setLibraryTab("playlists")}
@@ -965,9 +1093,9 @@ export function MainView() {
                         key={pl.id}
                         onClick={() => openPlaylist(pl.id)}
                         style={{ "--stagger": Math.min(idx, 8) } as React.CSSProperties}
-                        className="animate-card-enter group -m-2.5 flex cursor-pointer flex-col rounded-2xl p-2.5 transition-all duration-200 hover:-translate-y-1 hover:bg-white/[0.045]"
+                        className="bodo-playlist-card animate-card-enter group -m-2.5 flex cursor-pointer flex-col rounded-2xl p-2.5 transition-all duration-200 hover:-translate-y-1 hover:bg-white/[0.045]"
                       >
-                        <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-[#181a22] ring-1 ring-white/[0.06] group-hover:shadow-xl group-hover:shadow-black/45">
+                        <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-white/[0.06] ring-1 ring-white/[0.06] group-hover:shadow-xl group-hover:shadow-black/45">
                           {art ? (
                             <img
                               src={art}
@@ -1003,11 +1131,17 @@ export function MainView() {
                           </h3>
                           <p className="mt-0.5 truncate text-[12px] text-zinc-400">
                             {pl.sourcePlatform === "spotify"
-                              ? `Spotify · ${pl.creator || ""}`
+                              ? pl.creator
+                                ? `Spotify · ${pl.creator}`
+                                : "Spotify"
                               : pl.sourcePlatform === "youtube"
-                                ? `YouTube · ${pl.creator || ""}`
+                                ? pl.creator
+                                  ? `YouTube · ${pl.creator}`
+                                  : "YouTube"
                                 : pl.isImported
-                                  ? `SoundCloud · ${pl.creator || ""}`
+                                  ? pl.creator
+                                    ? `SoundCloud · ${pl.creator}`
+                                    : "SoundCloud"
                                   : "Local"}
                           </p>
                           <p className="mt-0.5 text-[11px] text-zinc-500">
@@ -1060,7 +1194,7 @@ export function MainView() {
                       value={localFilter}
                       onChange={(e) => setLocalFilter(e.target.value)}
                       placeholder="Buscar en tu música local..."
-                      className="h-9 w-full rounded-full bg-[#171820] pr-3 pl-9 text-[12.5px] text-zinc-100 placeholder-zinc-500 ring-1 ring-white/[0.06] outline-none focus:ring-[var(--sc-accent)]/50"
+                      className="bodo-input h-9 w-full rounded-full pr-3 pl-9 text-[12.5px] text-zinc-100 placeholder-zinc-500 ring-1 ring-white/[0.06] outline-none focus:ring-[var(--sc-accent)]/50"
                     />
                   </div>
                   <button
@@ -1086,12 +1220,18 @@ export function MainView() {
         {/* VISTA ME GUSTA */}
         {activeView === "liked" && (
           <div className="flex flex-col gap-6 pb-8">
-            <div className="relative flex items-end gap-5 overflow-hidden rounded-2xl bg-gradient-to-br from-[rgba(var(--sc-accent-rgb),0.38)] via-[#27161e] to-[#121318] p-6 ring-1 ring-white/[0.06]">
+            <div
+              className="bodo-surface-card relative flex items-end gap-5 overflow-hidden rounded-2xl p-6 ring-1 ring-white/[0.06]"
+              style={{
+                background:
+                  "linear-gradient(135deg, rgba(var(--sc-accent-rgb), 0.34) 0%, color-mix(in srgb, var(--bodo-surface) 78%, rgba(var(--sc-accent-rgb), 0.16)) 52%, var(--bodo-surface) 100%)",
+              }}
+            >
               <div
                 className="flex h-36 w-36 shrink-0 items-center justify-center rounded-xl text-white shadow-2xl"
                 style={{
                   background:
-                    "linear-gradient(135deg, var(--sc-accent) 0%, #8f1d2c 100%)",
+                    "linear-gradient(135deg, var(--sc-accent) 0%, color-mix(in srgb, var(--sc-accent) 52%, #000000) 100%)",
                 }}
               >
                 <Heart className="h-14 w-14 fill-current" />

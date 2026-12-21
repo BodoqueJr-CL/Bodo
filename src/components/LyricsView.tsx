@@ -200,7 +200,7 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
 
               const active = i === activeIdx;
               const dist = activeIdx < 0 ? i + 1 : Math.abs(i - activeIdx);
-              const blur = reading || active ? 0 : Math.min(dist, 5) * 0.9;
+              const blurPx = reading || active || dist > 4 ? 0 : Math.min(dist, 4) * 0.9;
               const opacity = active ? 1 : Math.max(0.2, 0.62 - dist * 0.1);
 
               return (
@@ -220,7 +220,7 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
                   className={`lyric-line ${active ? "lyric-active" : "text-white"} ${sizeClass} text-left font-extrabold tracking-tight`}
                   style={
                     {
-                      "--lb": `${blur}px`,
+                      "--lb": blurPx > 0 ? `blur(${blurPx}px)` : "none",
                       "--lo": opacity,
                       "--ls": active ? 1 : 0.9,
                     } as React.CSSProperties

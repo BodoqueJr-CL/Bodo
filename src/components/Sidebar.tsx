@@ -1,6 +1,10 @@
 import { Heart, Home, Library, ListMusic, Plus } from "lucide-react";
 import appLogo from "../assets/app-logo.png";
-import { formatTrackCount, resolveMediaSrc } from "../services/soundcloud";
+import {
+  formatTrackCount,
+  resolveMediaSrc,
+  resolveThumbnailSrc,
+} from "../services/soundcloud";
 import { usePlayerStore } from "../stores/usePlayerStore";
 import type { ActiveView } from "../types/music";
 
@@ -23,7 +27,10 @@ export function Sidebar() {
   return (
     <>
       {/* Sidebar desktop */}
-      <aside className="app-chrome hidden md:flex w-[236px] shrink-0 flex-col border-r border-white/[0.06] bg-[#0e0f13]">
+      <aside
+        data-liquid-panel="sidebar"
+        className="bodo-sidebar app-chrome hidden md:flex w-[236px] shrink-0 flex-col border-r"
+      >
         {/* Marca compacta alineada con TopBar (64px) */}
         <button
           type="button"
@@ -33,11 +40,11 @@ export function Sidebar() {
         >
           <img
             src={appLogo}
-            alt="BodoMusic"
-            className="h-[34px] w-[34px] shrink-0 rounded-xl object-contain shadow-md shadow-black/40"
+            alt="Bodo"
+            className="h-[34px] w-[34px] shrink-0 object-contain"
           />
           <span className="truncate text-[15px] font-bold tracking-tight text-white">
-            BodoMusic
+            Bodo
           </span>
         </button>
 
@@ -109,7 +116,8 @@ export function Sidebar() {
               {playlists.map((pl) => {
                 const isSelected =
                   activeView === "playlist" && selectedPlaylistId === pl.id;
-                const art = resolveMediaSrc(pl.artworkUrl);
+                const art = resolveThumbnailSrc(pl.artworkUrl);
+                const fullArt = resolveMediaSrc(pl.artworkUrl);
                 return (
                   <li key={pl.id}>
                     <button
@@ -126,8 +134,15 @@ export function Sidebar() {
                           <img
                             src={art}
                             alt={pl.name}
+                            width={36}
+                            height={36}
                             loading="lazy"
                             decoding="async"
+                            onError={(e) => {
+                              if (fullArt && e.currentTarget.src !== fullArt) {
+                                e.currentTarget.src = fullArt;
+                              }
+                            }}
                             className="h-full w-full object-cover"
                           />
                         ) : (
@@ -153,7 +168,8 @@ export function Sidebar() {
 
       {/* Barra compacta móvil / Android */}
       <nav
-        className="app-chrome flex md:hidden items-center justify-around border-b border-white/[0.06] bg-[#0e0f13] px-2 py-2"
+        data-liquid-panel="sidebar-mobile"
+        className="bodo-sidebar app-chrome flex md:hidden items-center justify-around border-b px-2 py-2"
         aria-label="Navegación móvil"
       >
         {NAV_ITEMS.map(({ id, label, icon: Icon }) => {

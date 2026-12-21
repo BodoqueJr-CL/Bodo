@@ -73,6 +73,23 @@ export function CreatePlaylistModal() {
     }
   }, [isOpen, initialMode]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isBusy) {
+        setUrl("");
+        setName("");
+        setDescription("");
+        setCoverPath(null);
+        setLocalFolderPath(null);
+        setLocalFiles([]);
+        setCreateModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, isBusy, setCreateModalOpen]);
+
   if (!isOpen) return null;
 
   const resetForm = () => {
@@ -188,7 +205,7 @@ export function CreatePlaylistModal() {
       onClick={handleClose}
     >
       <div
-        className="animate-modal-pop w-full max-w-md rounded-2xl border border-white/[0.1] bg-[#15161d] p-6 shadow-2xl"
+        className="bodo-modal animate-modal-pop w-full max-w-md rounded-2xl border border-white/[0.1] p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cabecera común */}
@@ -334,7 +351,7 @@ export function CreatePlaylistModal() {
                 onChange={(e) => setUrl(e.target.value)}
                 disabled={isImporting}
                 placeholder="https://open.spotify.com/playlist/... o link de YT / SC"
-                className="h-11 w-full rounded-xl bg-[#0e0f14] pr-11 pl-3.5 text-[13px] text-white placeholder-zinc-500 ring-1 ring-white/[0.1] outline-none transition focus:ring-[var(--sc-accent)]/70 disabled:opacity-60"
+                className="h-11 w-full rounded-xl bodo-input pr-11 pl-3.5 text-[13px] text-white placeholder-zinc-500 ring-1 ring-white/[0.1] outline-none transition focus:ring-[var(--sc-accent)]/70 disabled:opacity-60"
               />
               <button
                 type="button"
@@ -447,7 +464,7 @@ export function CreatePlaylistModal() {
               </div>
 
               {localFolderPath && (
-                <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-[#0e0f14] px-3 py-2 ring-1 ring-white/[0.07]">
+                <div className="mt-2.5 flex items-center gap-2 rounded-xl bodo-input px-3 py-2 ring-1 ring-white/[0.07]">
                   <FolderOpen className="h-4 w-4 shrink-0 text-amber-300" />
                   <span
                     className="min-w-0 flex-1 truncate text-[12px] text-zinc-300"
@@ -467,7 +484,7 @@ export function CreatePlaylistModal() {
               )}
 
               {localFiles.length > 0 && (
-                <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-[#0e0f14] px-3 py-2 ring-1 ring-white/[0.07]">
+                <div className="mt-2.5 flex items-center gap-2 rounded-xl bodo-input px-3 py-2 ring-1 ring-white/[0.07]">
                   <Files className="h-4 w-4 shrink-0 text-amber-300" />
                   <span className="min-w-0 flex-1 truncate text-[12px] text-zinc-300">
                     {localFiles.length}{" "}
@@ -499,7 +516,7 @@ export function CreatePlaylistModal() {
                   type="button"
                   onClick={() => void handlePickCover()}
                   title="Elegir portada (opcional)"
-                  className="flex h-[84px] w-[84px] items-center justify-center overflow-hidden rounded-xl bg-[#0e0f14] text-zinc-500 ring-1 ring-white/[0.1] transition hover:text-zinc-200 hover:ring-white/25"
+                  className="flex h-[84px] w-[84px] items-center justify-center overflow-hidden rounded-xl bodo-input text-zinc-500 ring-1 ring-white/[0.1] transition hover:text-zinc-200 hover:ring-white/25"
                 >
                   {coverPreview ? (
                     <img
@@ -533,7 +550,7 @@ export function CreatePlaylistModal() {
                   onChange={(e) => setName(e.target.value)}
                   disabled={isImportingLocal}
                   placeholder="Nombre de la playlist"
-                  className="h-10 w-full rounded-xl bg-[#0e0f14] px-3.5 text-[13px] text-white placeholder-zinc-500 ring-1 ring-white/[0.1] outline-none transition focus:ring-[var(--sc-accent)]/70"
+                  className="h-10 w-full rounded-xl bodo-input px-3.5 text-[13px] text-white placeholder-zinc-500 ring-1 ring-white/[0.1] outline-none transition focus:ring-[var(--sc-accent)]/70"
                 />
                 <input
                   type="text"
@@ -541,7 +558,7 @@ export function CreatePlaylistModal() {
                   onChange={(e) => setDescription(e.target.value)}
                   disabled={isImportingLocal}
                   placeholder="Descripción (opcional)"
-                  className="h-9 w-full rounded-xl bg-[#0e0f14] px-3.5 text-[12.5px] text-zinc-200 placeholder-zinc-500 ring-1 ring-white/[0.08] outline-none transition focus:ring-[var(--sc-accent)]/60"
+                  className="h-9 w-full rounded-xl bodo-input px-3.5 text-[12.5px] text-zinc-200 placeholder-zinc-500 ring-1 ring-white/[0.08] outline-none transition focus:ring-[var(--sc-accent)]/60"
                 />
               </div>
             </div>
@@ -576,7 +593,7 @@ export function CreatePlaylistModal() {
                   type="button"
                   onClick={() => void handlePickCover()}
                   title="Elegir portada (opcional)"
-                  className="flex h-[84px] w-[84px] items-center justify-center overflow-hidden rounded-xl bg-[#0e0f14] text-zinc-500 ring-1 ring-white/[0.1] transition hover:text-zinc-200 hover:ring-white/25"
+                  className="flex h-[84px] w-[84px] items-center justify-center overflow-hidden rounded-xl bodo-input text-zinc-500 ring-1 ring-white/[0.1] transition hover:text-zinc-200 hover:ring-white/25"
                 >
                   {coverPreview ? (
                     <img
@@ -610,14 +627,14 @@ export function CreatePlaylistModal() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Ej. Música para programar"
-                  className="h-10 w-full rounded-xl bg-[#0e0f14] px-3.5 text-[13px] text-white placeholder-zinc-500 ring-1 ring-white/[0.1] outline-none transition focus:ring-[var(--sc-accent)]/70"
+                  className="h-10 w-full rounded-xl bodo-input px-3.5 text-[13px] text-white placeholder-zinc-500 ring-1 ring-white/[0.1] outline-none transition focus:ring-[var(--sc-accent)]/70"
                 />
                 <input
                   type="text"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Descripción (opcional)"
-                  className="h-9 w-full rounded-xl bg-[#0e0f14] px-3.5 text-[12.5px] text-zinc-200 placeholder-zinc-500 ring-1 ring-white/[0.08] outline-none transition focus:ring-[var(--sc-accent)]/60"
+                  className="h-9 w-full rounded-xl bodo-input px-3.5 text-[12.5px] text-zinc-200 placeholder-zinc-500 ring-1 ring-white/[0.08] outline-none transition focus:ring-[var(--sc-accent)]/60"
                 />
               </div>
             </div>

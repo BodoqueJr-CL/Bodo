@@ -15,14 +15,20 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import appLogo from "../assets/app-logo.png";
+import {
+  APP_THEME_LIST,
+  APP_THEME_PRESETS,
+  type AppThemePreset,
+} from "../services/colorUtils";
 import { usePlayerStore } from "../stores/usePlayerStore";
 import {
+  DEFAULT_SETTINGS,
   EQ_PRESETS,
-  type AccentTheme,
   type AudioQuality,
   type EqPreset,
   type SettingsTab,
 } from "../types/music";
+import { ColorPicker } from "./ColorPicker";
 import { SmoothSlider } from "./SmoothSlider";
 
 const TABS: { id: SettingsTab; label: string; icon: typeof SlidersHorizontal }[] = [
@@ -36,15 +42,6 @@ const QUALITY_OPTIONS: { id: AudioQuality; label: string; detail: string }[] = [
   { id: "high", label: "Alta", detail: "Hasta 160 kbps Opus/AAC" },
   { id: "standard", label: "Estándar", detail: "Hasta 96 kbps · ahorro" },
   { id: "auto", label: "Automática", detail: "Balance óptimo" },
-];
-
-const ACCENT_SWATCHES: { id: AccentTheme; label: string; color: string }[] = [
-  { id: "red", label: "Rojo", color: "#e8141c" },
-  { id: "amber", label: "Ámbar", color: "#f59e0b" },
-  { id: "emerald", label: "Esmeralda", color: "#10b981" },
-  { id: "violet", label: "Violeta", color: "#8b5cf6" },
-  { id: "pink", label: "Magenta", color: "#ec4899" },
-  { id: "cyan", label: "Cian", color: "#06b6d4" },
 ];
 
 const EQ_BAND_LABELS = ["60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz"];
@@ -246,7 +243,7 @@ function SettingCard({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-2xl bg-[#13141a] p-5 ring-1 ring-white/[0.06]">
+    <section className="bodo-surface-card rounded-2xl p-5 ring-1 ring-white/[0.06]">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h3 className="text-[15px] font-bold text-white">{title}</h3>
@@ -261,11 +258,123 @@ function SettingCard({
   );
 }
 
+function ThemePreviewMini({ preset }: { preset: AppThemePreset }) {
+  const isGlass = preset.id === "liquid-glass";
+  const isGreenify = preset.id === "greenify";
+
+  return (
+    <div
+      className="relative flex h-[84px] w-full flex-col overflow-hidden rounded-lg p-1.5 ring-1 ring-white/10"
+      style={{
+        background: isGlass
+          ? `radial-gradient(circle at 18% 18%, ${preset.accent}68, transparent 58%), radial-gradient(circle at 82% 82%, #38bdf858, transparent 55%), ${preset.bg}`
+          : preset.bg,
+      }}
+    >
+      <div className="flex min-h-0 flex-1 gap-1.5">
+        {/* Mini sidebar */}
+        <div
+          className="flex w-7 shrink-0 flex-col gap-1 p-1"
+          style={{
+            backgroundColor: isGlass ? `${preset.sidebar}7d` : preset.sidebar,
+            borderRadius: isGlass ? 7 : isGreenify ? 5 : 3,
+            border: isGlass
+              ? "1px solid rgba(255,255,255,0.22)"
+              : isGreenify
+                ? "none"
+                : "1px solid rgba(255,255,255,0.06)",
+            boxShadow: isGlass ? "inset 0 1px 0 rgba(255,255,255,0.25)" : undefined,
+          }}
+        >
+          <span
+            className="h-1 w-full rounded-full"
+            style={{ backgroundColor: preset.accent }}
+          />
+          <span className="h-1 w-3/4 rounded-full bg-white/25" />
+          <span className="h-1 w-4/5 rounded-full bg-white/15" />
+        </div>
+
+        {/* Mini main */}
+        <div
+          className="flex flex-1 flex-col overflow-hidden p-1.5"
+          style={{
+            background: isGreenify
+              ? `linear-gradient(180deg, ${preset.accent}3c 0%, ${preset.surface} 62%)`
+              : isGlass
+                ? `${preset.surface}72`
+                : `radial-gradient(circle at 20% 0%, ${preset.accent}22, transparent 70%), ${preset.surface}`,
+            borderRadius: isGlass ? 7 : isGreenify ? 5 : 3,
+            border: isGlass
+              ? "1px solid rgba(255,255,255,0.2)"
+              : isGreenify
+                ? "none"
+                : "1px solid rgba(255,255,255,0.05)",
+            boxShadow: isGlass ? "inset 0 1px 0 rgba(255,255,255,0.22)" : undefined,
+          }}
+        >
+          <div
+            className="mb-1 h-4 w-full"
+            style={{
+              background: `linear-gradient(90deg, ${preset.card}, ${preset.accent}4a)`,
+              borderRadius: isGreenify ? 3 : 4,
+            }}
+          />
+          <div className="grid flex-1 grid-cols-3 gap-1">
+            <span
+              style={{
+                backgroundColor: isGlass ? "rgba(255,255,255,0.09)" : preset.card,
+                borderRadius: 3,
+              }}
+            />
+            <span
+              style={{
+                backgroundColor: isGlass ? "rgba(255,255,255,0.09)" : preset.card,
+                borderRadius: 3,
+              }}
+            />
+            <span
+              style={{
+                backgroundColor: isGlass ? "rgba(255,255,255,0.09)" : preset.card,
+                borderRadius: 3,
+              }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Mini player bar */}
+      <div
+        className="mt-1 flex h-3.5 items-center justify-between px-1.5"
+        style={{
+          backgroundColor: isGlass ? `${preset.player}88` : preset.player,
+          borderRadius: isGlass ? 8 : isGreenify ? 3 : 3,
+          border: isGlass
+            ? "1px solid rgba(255,255,255,0.24)"
+            : isGreenify
+              ? "none"
+              : "1px solid rgba(255,255,255,0.06)",
+          boxShadow: isGlass ? "inset 0 1px 0 rgba(255,255,255,0.24)" : undefined,
+        }}
+      >
+        <span className="h-1.5 w-6 rounded-full bg-white/25" />
+        <span
+          className="h-1.5 w-8 rounded-full"
+          style={{ backgroundColor: preset.accent }}
+        />
+        <span className="h-1.5 w-4 rounded-full bg-white/20" />
+      </div>
+    </div>
+  );
+}
+
 export function SettingsView() {
   const settingsTab = usePlayerStore((state) => state.settingsTab);
   const openSettings = usePlayerStore((state) => state.openSettings);
   const settings = usePlayerStore((state) => state.settings);
+  const dynamicAccentColor = usePlayerStore((state) => state.dynamicAccentColor);
+  const currentTrack = usePlayerStore((state) => state.currentTrack);
   const updateSettings = usePlayerStore((state) => state.updateSettings);
+  const applyAppThemePreset = usePlayerStore((state) => state.applyAppThemePreset);
   const resetSettings = usePlayerStore((state) => state.resetSettings);
   const clearHistory = usePlayerStore((state) => state.clearHistory);
   const loadHomeFeed = usePlayerStore((state) => state.loadHomeFeed);
@@ -297,6 +406,9 @@ export function SettingsView() {
   const [spotifyClientSecret, setSpotifyClientSecret] = useState("");
   const [showSpotifyBackup, setShowSpotifyBackup] = useState(
     Boolean(spotifyApiStatus?.configured),
+  );
+  const [colorChannel, setColorChannel] = useState<"accent" | "bg" | "surface">(
+    "accent",
   );
 
   useEffect(() => {
@@ -490,9 +602,9 @@ export function SettingsView() {
                             ariaLabel={`Banda ${bandLabel}`}
                             formatTooltip={(v) => `${v > 0 ? `+${v}` : v} dB`}
                             onChange={(nextVal) => handleBandChange(idx, nextVal)}
-                            className="flex-1"
+                            className="flex-1 px-1.5"
                           />
-                          <span className="w-12 text-right text-[12px] tabular-nums text-zinc-200">
+                          <span className="w-14 text-right text-[12px] tabular-nums text-zinc-200">
                             {val > 0 ? `+${val}` : val} dB
                           </span>
                         </div>
@@ -509,6 +621,12 @@ export function SettingsView() {
                     onChange={(v) => updateSettings({ normalizeVolume: v })}
                     label="Normalización de volumen"
                     description="Compresión suave para igualar canciones muy altas o muy bajas."
+                  />
+                  <Toggle
+                    checked={settings.skipMusicIntros}
+                    onChange={(v) => updateSettings({ skipMusicIntros: v })}
+                    label="Saltar intros sin música en YouTube"
+                    description="Omite automáticamente introducciones largas o escenas de videoclips."
                   />
                   <Toggle
                     checked={settings.lowRamBuffer}
@@ -551,42 +669,273 @@ export function SettingsView() {
           )}
 
           {/* DISEÑO */}
-          {settingsTab === "appearance" && (
-            <>
-              <SettingCard
-                title="Color de acento"
-                subtitle="Personaliza el color principal de botones, barras y controles activos."
-              >
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  {ACCENT_SWATCHES.map((swatch) => {
-                    const active = settings.accentTheme === swatch.id;
-                    return (
+          {settingsTab === "appearance" && (() => {
+            const activePreset =
+              APP_THEME_PRESETS[settings.appTheme] ?? APP_THEME_PRESETS.bodo;
+            const hasCustomColors =
+              settings.accentColor.toLowerCase() !==
+                activePreset.accent.toLowerCase() ||
+              Boolean(settings.customBgColor) ||
+              Boolean(settings.customSurfaceColor);
+            const activeChannelValue =
+              colorChannel === "accent"
+                ? settings.accentColor
+                : colorChannel === "bg"
+                  ? (settings.customBgColor ?? activePreset.bg)
+                  : (settings.customSurfaceColor ?? activePreset.surface);
+
+            const hasCustomGlass =
+              settings.glassBlur !== DEFAULT_SETTINGS.glassBlur ||
+              settings.glassRefraction !== DEFAULT_SETTINGS.glassRefraction ||
+              settings.glassDispersion !== DEFAULT_SETTINGS.glassDispersion ||
+              settings.glassGlare !== DEFAULT_SETTINGS.glassGlare;
+
+            return (
+              <>
+                <SettingCard
+                  title="Diseño de la interfaz"
+                  subtitle="Cambia la estructura, bordes y estética general del reproductor."
+                >
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    {APP_THEME_LIST.map((theme) => {
+                      const active = settings.appTheme === theme.id;
+                      return (
+                        <button
+                          key={theme.id}
+                          type="button"
+                          onClick={() => applyAppThemePreset(theme.id)}
+                          className={`group flex flex-col gap-2.5 rounded-xl p-2.5 text-left ring-1 transition-all duration-200 ${
+                            active
+                              ? "accent-soft-bg ring-[var(--sc-accent)]/70"
+                              : "bg-white/[0.02] ring-white/[0.06] hover:bg-white/[0.05]"
+                          }`}
+                        >
+                          <ThemePreviewMini preset={theme} />
+                          <div className="flex items-start justify-between gap-2 px-0.5">
+                            <div className="min-w-0">
+                              <p className="truncate text-[13px] font-bold text-white">
+                                {theme.name}
+                              </p>
+                              <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-zinc-400">
+                                {theme.tagline}
+                              </p>
+                            </div>
+                            {active && (
+                              <span className="bg-accent mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full">
+                                <Check className="h-3 w-3" strokeWidth={3} />
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </SettingCard>
+
+                {settings.appTheme === "liquid-glass" && (
+                  <SettingCard
+                    title="Óptica de Liquid Glass"
+                    subtitle="Ajusta la refracción, dispersión cromática y brillo del cristal en tiempo real."
+                    right={
+                      hasCustomGlass ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSettings({
+                              glassBlur: DEFAULT_SETTINGS.glassBlur,
+                              glassRefraction: DEFAULT_SETTINGS.glassRefraction,
+                              glassDispersion: DEFAULT_SETTINGS.glassDispersion,
+                              glassGlare: DEFAULT_SETTINGS.glassGlare,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.07] px-3 py-1.5 text-[11.5px] font-semibold text-zinc-200 transition hover:bg-white/[0.14]"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          Restablecer cristal
+                        </button>
+                      ) : undefined
+                    }
+                  >
+                    <div className="flex flex-col gap-3.5">
+                      <div className="flex items-center gap-3">
+                        <span className="w-36 shrink-0 text-[12.5px] font-medium text-zinc-200">
+                          Desenfoque
+                        </span>
+                        <SmoothSlider
+                          value={settings.glassBlur}
+                          min={0}
+                          max={32}
+                          step={1}
+                          ariaLabel="Desenfoque Liquid Glass"
+                          formatTooltip={(v) => `${v} px`}
+                          onChange={(v) => updateSettings({ glassBlur: v })}
+                          className="flex-1 px-1.5"
+                        />
+                        <span className="w-14 text-right text-[12px] tabular-nums text-zinc-300">
+                          {settings.glassBlur} px
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <span className="w-36 shrink-0 text-[12.5px] font-medium text-zinc-200">
+                          Refracción
+                        </span>
+                        <SmoothSlider
+                          value={settings.glassRefraction}
+                          min={0}
+                          max={100}
+                          step={1}
+                          ariaLabel="Refracción Liquid Glass"
+                          formatTooltip={(v) => `${v}%`}
+                          onChange={(v) => updateSettings({ glassRefraction: v })}
+                          className="flex-1 px-1.5"
+                        />
+                        <span className="w-14 text-right text-[12px] tabular-nums text-zinc-300">
+                          {settings.glassRefraction}%
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <span className="w-36 shrink-0 text-[12.5px] font-medium text-zinc-200">
+                          Dispersión cromática
+                        </span>
+                        <SmoothSlider
+                          value={settings.glassDispersion}
+                          min={0}
+                          max={100}
+                          step={1}
+                          ariaLabel="Dispersión cromática Liquid Glass"
+                          formatTooltip={(v) => `${v}%`}
+                          onChange={(v) => updateSettings({ glassDispersion: v })}
+                          className="flex-1 px-1.5"
+                        />
+                        <span className="w-14 text-right text-[12px] tabular-nums text-zinc-300">
+                          {settings.glassDispersion}%
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <span className="w-36 shrink-0 text-[12.5px] font-medium text-zinc-200">
+                          Brillo especular
+                        </span>
+                        <SmoothSlider
+                          value={settings.glassGlare}
+                          min={0}
+                          max={100}
+                          step={1}
+                          ariaLabel="Brillo especular Liquid Glass"
+                          formatTooltip={(v) => `${v}%`}
+                          onChange={(v) => updateSettings({ glassGlare: v })}
+                          className="flex-1 px-1.5"
+                        />
+                        <span className="w-14 text-right text-[12px] tabular-nums text-zinc-300">
+                          {settings.glassGlare}%
+                        </span>
+                      </div>
+                    </div>
+                  </SettingCard>
+                )}
+
+                <SettingCard
+                  title="Colores personalizados"
+                  subtitle="Elige exactamente cualquier color para el acento, el fondo y las superficies."
+                  right={
+                    hasCustomColors ? (
                       <button
-                        key={swatch.id}
                         type="button"
-                        onClick={() => updateSettings({ accentTheme: swatch.id })}
-                        className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left ring-1 transition-all duration-200 ${
-                          active
-                            ? "bg-white/[0.08] ring-white/30"
-                            : "bg-white/[0.02] ring-white/[0.06] hover:bg-white/[0.05]"
+                        onClick={() =>
+                          updateSettings({
+                            accentColor: activePreset.accent,
+                            customBgColor: null,
+                            customSurfaceColor: null,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.07] px-3 py-1.5 text-[11.5px] font-semibold text-zinc-200 transition hover:bg-white/[0.14]"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Restablecer
+                      </button>
+                    ) : undefined
+                  }
+                >
+                  <div className="mb-4 flex flex-col gap-3 rounded-xl bg-black/25 p-3.5 ring-1 ring-white/[0.06]">
+                    <Toggle
+                      checked={settings.dynamicAccent}
+                      onChange={(v) => updateSettings({ dynamicAccent: v })}
+                      label="Acento dinámico según la canción"
+                      description="Extrae automáticamente el color predominante de la portada en reproducción."
+                    />
+                    {settings.dynamicAccent && (
+                      <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-2.5 text-[11.5px] text-zinc-300">
+                        <span
+                          className="h-4 w-4 shrink-0 rounded-full ring-1 ring-white/25 transition-colors duration-500"
+                          style={{
+                            backgroundColor:
+                              dynamicAccentColor ?? settings.accentColor,
+                          }}
+                        />
+                        {dynamicAccentColor && currentTrack ? (
+                          <span className="truncate">
+                            Usando{" "}
+                            <span className="font-mono font-semibold text-white uppercase">
+                              {dynamicAccentColor}
+                            </span>{" "}
+                            de <strong className="text-white">{currentTrack.title}</strong>
+                          </span>
+                        ) : (
+                          <span className="text-zinc-400">
+                            Sin portada activa · usando tu color de acento como respaldo
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Selector de canal */}
+                  <div className="mb-4 flex w-fit gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
+                    {(
+                      [
+                        { id: "accent", label: "Acento" },
+                        { id: "bg", label: "Fondo" },
+                        { id: "surface", label: "Superficies" },
+                      ] as const
+                    ).map((ch) => (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => setColorChannel(ch.id)}
+                        className={`rounded-full px-3.5 py-1 text-[12px] font-semibold transition ${
+                          colorChannel === ch.id
+                            ? "bg-accent"
+                            : "text-zinc-400 hover:text-white"
                         }`}
                       >
-                        <span
-                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full shadow-inner"
-                          style={{ backgroundColor: swatch.color }}
-                        >
-                          {active && <Check className="h-3.5 w-3.5 text-white" strokeWidth={3} />}
-                        </span>
-                        <span className="text-[13px] font-medium text-zinc-100">
-                          {swatch.label}
-                        </span>
+                        {ch.label}
                       </button>
-                    );
-                  })}
-                </div>
-              </SettingCard>
+                    ))}
+                  </div>
 
-              <SettingCard title="Interfaz y comportamiento">
+                  {colorChannel === "accent" && settings.dynamicAccent && (
+                    <p className="mb-2.5 text-[11.5px] text-zinc-400">
+                      Este color sirve como respaldo cuando la canción no tiene portada colorida.
+                    </p>
+                  )}
+
+                  <ColorPicker
+                    value={activeChannelValue}
+                    onChange={(hex) => {
+                      if (colorChannel === "accent") {
+                        updateSettings({ accentColor: hex });
+                      } else if (colorChannel === "bg") {
+                        updateSettings({ customBgColor: hex });
+                      } else {
+                        updateSettings({ customSurfaceColor: hex });
+                      }
+                    }}
+                  />
+                </SettingCard>
+
+                <SettingCard title="Interfaz y comportamiento">
                 <div className="divide-y divide-white/[0.06]">
                   <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
                     <div>
@@ -662,12 +1011,22 @@ export function SettingsView() {
                   />
                 </div>
               </SettingCard>
-            </>
-          )}
+              </>
+            );
+          })()}
 
           {/* SISTEMA */}
           {settingsTab === "app" && (
             <>
+              <SettingCard title="Segundo plano">
+                <Toggle
+                  checked={settings.closeToTray}
+                  onChange={(v) => updateSettings({ closeToTray: v })}
+                  label="Seguir sonando al cerrar la ventana"
+                  description="Al pulsar cerrar, Bodo pasa a la bandeja del sistema sin consumir GPU. Para salir usa clic derecho en su icono → Salir."
+                />
+              </SettingCard>
+
               <SettingCard
                 title="Motor de audio YouTube (yt-dlp)"
                 subtitle="Reproduce audio puro desde YouTube usando los metadatos de tus playlists de Spotify."
@@ -907,17 +1266,17 @@ export function SettingsView() {
 
           {/* ACERCA DE */}
           {settingsTab === "about" && (
-            <SettingCard title="Acerca de BodoMusic">
+            <SettingCard title="Acerca de Bodo">
               <div className="flex flex-wrap items-center gap-4 border-b border-white/[0.06] pb-5">
                 <img
                   src={appLogo}
-                  alt="BodoMusic"
-                  className="h-16 w-16 rounded-2xl object-contain shadow-lg"
+                  alt="Bodo"
+                  className="h-16 w-16 object-contain"
                 />
                 <div className="min-w-0">
                   <div className="flex items-center gap-2.5">
                     <p className="text-[18px] font-extrabold tracking-tight text-white">
-                      BodoMusic
+                      Bodo
                     </p>
                     <span className="accent-soft-bg text-accent-soft rounded-full px-2.5 py-0.5 text-[11px] font-bold">
                       v{appInfo?.version ?? "0.1.0"}

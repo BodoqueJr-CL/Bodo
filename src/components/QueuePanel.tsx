@@ -1,6 +1,10 @@
 import { Disc3, GripVertical, History, ListMusic, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { formatDuration, resolveMediaSrc } from "../services/soundcloud";
+import {
+  formatDuration,
+  resolveMediaSrc,
+  resolveThumbnailSrc,
+} from "../services/soundcloud";
 import { usePlayerStore } from "../stores/usePlayerStore";
 import { EqualizerBars } from "./BrandLogo";
 import { LyricsView } from "./LyricsView";
@@ -26,6 +30,7 @@ export function QueuePanel() {
   const dragFromRef = useRef<number | null>(null);
   const dragOverRef = useRef<number | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (dragFromIdx === null) return;
@@ -84,15 +89,83 @@ export function QueuePanel() {
     .map((track, originalIndex) => ({ track, originalIndex }))
     .filter((entry) => entry.originalIndex !== activeIdx);
 
-  const activeArt = resolveMediaSrc(activeTrack?.artworkUrl);
+  const activeArt = resolveThumbnailSrc(activeTrack?.artworkUrl);
+  const activeFullArt = resolveMediaSrc(activeTrack?.artworkUrl);
+
+  // Window virtualization for large upcoming queues (> 45 items)
+  const shouldVirtualizeQueue =
+    queueTab === "queue" && upcomingEntries.length > 45;
+  const qRowHeight = 52;
+  const qRowStride = 54;
+  const qOverscan = 8;
+
+  const [qRange, setQRange] = useState<{ start: number; end: number }>(() => ({
+    start: 0,
+    end: Math.min(upcomingEntries.length - 1, 30),
+  }));
+
+  useEffect(() => {
+    if (!shouldVirtualizeQueue || !isQueueOpen) return;
+    const listEl = listRef.current;
+    const scrollEl = scrollContainerRef.current;
+    if (!listEl || !scrollEl) return;
+
+    let rafId: number | null = null;
+    const updateWindow = () => {
+      rafId = null;
+      const listRect = listEl.getBoundingClientRect();
+      const scrollRect = scrollEl.getBoundingClientRect();
+      const offsetTop = listRect.top - scrollRect.top;
+      const visibleTop = Math.max(0, -offsetTop);
+      const visibleBottom = Math.max(0, scrollRect.height - offsetTop);
+      const start = Math.max(0, Math.floor(visibleTop / qRowStride) - qOverscan);
+      const end = Math.min(
+        upcomingEntries.length - 1,
+        Math.ceil(visibleBottom / qRowStride) + qOverscan,
+      );
+      setQRange((prev) =>
+        prev.start === start && prev.end === end ? prev : { start, end },
+      );
+    };
+
+    const scheduleUpdate = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(updateWindow);
+    };
+
+    updateWindow();
+    scrollEl.addEventListener("scroll", scheduleUpdate, { passive: true });
+    window.addEventListener("resize", scheduleUpdate);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      scrollEl.removeEventListener("scroll", scheduleUpdate);
+      window.removeEventListener("resize", scheduleUpdate);
+    };
+  }, [shouldVirtualizeQueue, isQueueOpen, upcomingEntries.length]);
+
+  const qStart = shouldVirtualizeQueue
+    ? Math.max(0, Math.min(qRange.start, Math.max(0, upcomingEntries.length - 1)))
+    : 0;
+  const qEnd = shouldVirtualizeQueue
+    ? Math.max(qStart, Math.min(qRange.end, upcomingEntries.length - 1))
+    : upcomingEntries.length - 1;
+  const visibleUpcoming = shouldVirtualizeQueue
+    ? upcomingEntries.slice(qStart, qEnd + 1)
+    : upcomingEntries;
+  const qPadTop = shouldVirtualizeQueue ? qStart * qRowStride : 0;
+  const qPadBottom = shouldVirtualizeQueue
+    ? Math.max(0, (upcomingEntries.length - 1 - qEnd) * qRowStride)
+    : 0;
 
   return (
     <aside
-      className={`app-chrome hidden lg:flex shrink-0 overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+      data-liquid-panel="queue"
+      data-open={isQueueOpen ? "true" : "false"}
+      className={`bodo-queue-wrap app-chrome hidden lg:flex shrink-0 overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
         isQueueOpen ? "my-2 mr-2 w-[308px] opacity-100" : "my-2 mr-0 w-0 opacity-0"
       }`}
     >
-      <div className="flex w-[308px] shrink-0 flex-col overflow-hidden rounded-2xl bg-[#121318] ring-1 ring-white/[0.06]">
+      <div className="bodo-queue-card flex w-[308px] shrink-0 flex-col overflow-hidden rounded-2xl ring-1 ring-white/[0.06]">
         {/* Header tabs */}
         <div className="flex items-center justify-between border-b border-white/[0.06] px-4 pt-3.5">
           <div className="flex items-center gap-5">
@@ -158,7 +231,11 @@ export function QueuePanel() {
             <LyricsView />
           </div>
         ) : (
-        <div key={queueTab} className="animate-view-enter flex-1 overflow-y-auto px-2.5 py-3">
+        <div
+          key={queueTab}
+          ref={scrollContainerRef}
+          className="animate-view-enter flex-1 overflow-y-auto px-2.5 py-3"
+        >
           {queueTab === "queue" ? (
             !activeTrack && upcomingEntries.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center px-6 text-center">
@@ -185,6 +262,16 @@ export function QueuePanel() {
                           <img
                             src={activeArt}
                             alt={activeTrack.title}
+                            width={44}
+                            height={44}
+                            onError={(e) => {
+                              if (
+                                activeFullArt &&
+                                e.currentTarget.src !== activeFullArt
+                              ) {
+                                e.currentTarget.src = activeFullArt;
+                              }
+                            }}
                             className="h-full w-full object-cover"
                           />
                         ) : (
@@ -218,9 +305,18 @@ export function QueuePanel() {
                     <p className="mb-1.5 px-2 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
                       A continuación ({upcomingEntries.length})
                     </p>
-                    <ul ref={listRef} className="flex flex-col gap-0.5">
-                      {upcomingEntries.map(({ track, originalIndex }) => {
-                        const art = resolveMediaSrc(track.artworkUrl);
+                    <ul
+                      ref={listRef}
+                      className="flex flex-col gap-0.5"
+                      style={
+                        shouldVirtualizeQueue
+                          ? { paddingTop: qPadTop, paddingBottom: qPadBottom }
+                          : undefined
+                      }
+                    >
+                      {visibleUpcoming.map(({ track, originalIndex }) => {
+                        const art = resolveThumbnailSrc(track.artworkUrl);
+                        const fullArt = resolveMediaSrc(track.artworkUrl);
                         const isDraggingThis = dragFromIdx === originalIndex;
                         const isDropTarget =
                           dragOverIdx === originalIndex &&
@@ -233,6 +329,11 @@ export function QueuePanel() {
                           <li
                             key={`${track.id}-${originalIndex}`}
                             data-queue-idx={originalIndex}
+                            style={
+                              shouldVirtualizeQueue
+                                ? { height: qRowHeight }
+                                : undefined
+                            }
                             className={`group relative rounded-xl transition-opacity ${
                               isDraggingThis ? "opacity-40 scale-[0.98]" : "opacity-100"
                             }`}
@@ -241,7 +342,7 @@ export function QueuePanel() {
                               <span className="bg-accent pointer-events-none absolute top-0 right-2 left-2 z-10 h-[2px] rounded-full shadow-[0_0_8px_var(--sc-accent)]" />
                             )}
 
-                            <div className="flex w-full items-center gap-1 rounded-xl px-1 py-1.5 transition-colors hover:bg-white/[0.055]">
+                            <div className="flex h-full w-full items-center gap-1 rounded-xl px-1 py-1.5 transition-colors hover:bg-white/[0.055]">
                               <button
                                 type="button"
                                 onPointerDown={(e) => {
@@ -268,8 +369,15 @@ export function QueuePanel() {
                                     <img
                                       src={art}
                                       alt={track.title}
+                                      width={40}
+                                      height={40}
                                       loading="lazy"
                                       decoding="async"
+                                      onError={(e) => {
+                                        if (fullArt && e.currentTarget.src !== fullArt) {
+                                          e.currentTarget.src = fullArt;
+                                        }
+                                      }}
                                       className="h-full w-full object-cover"
                                     />
                                   ) : (
@@ -331,7 +439,8 @@ export function QueuePanel() {
             <ul className="flex flex-col gap-0.5">
               {history.map((track, idx) => {
                 const isActive = currentTrack?.id === track.id;
-                const art = resolveMediaSrc(track.artworkUrl);
+                const art = resolveThumbnailSrc(track.artworkUrl);
+                const fullArt = resolveMediaSrc(track.artworkUrl);
                 return (
                   <li key={`${track.id}-${idx}`}>
                     <button
@@ -346,8 +455,15 @@ export function QueuePanel() {
                           <img
                             src={art}
                             alt={track.title}
+                            width={40}
+                            height={40}
                             loading="lazy"
                             decoding="async"
+                            onError={(e) => {
+                              if (fullArt && e.currentTarget.src !== fullArt) {
+                                e.currentTarget.src = fullArt;
+                              }
+                            }}
                             className="h-full w-full object-cover"
                           />
                         ) : (

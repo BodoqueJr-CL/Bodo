@@ -232,7 +232,7 @@ async fn online_lyrics(
     artist: &str,
     duration_ms: u64,
 ) -> Option<LyricsResult> {
-    let ua = "BodoMusic/0.1 (https://github.com/)";
+    let ua = "Bodo/0.1 (https://github.com/)";
     let secs = (duration_ms / 1000).to_string();
 
     let mut params = vec![("track_name", title), ("artist_name", artist)];

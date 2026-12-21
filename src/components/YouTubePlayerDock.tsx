@@ -14,7 +14,7 @@ export function YouTubePlayerDock() {
 
   return (
     <div
-      className={`fixed right-4 bottom-[96px] z-30 overflow-hidden rounded-xl border border-white/[0.12] bg-[#121318] shadow-2xl shadow-black/70 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+      className={`bodo-modal fixed right-4 bottom-[96px] z-30 overflow-hidden rounded-xl border border-white/[0.12] shadow-2xl shadow-black/70 backdrop-blur-xl transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
         isActive
           ? compact
             ? "w-[210px] translate-y-0 opacity-100 pointer-events-auto"
@@ -22,7 +22,7 @@ export function YouTubePlayerDock() {
           : "w-[240px] translate-y-6 opacity-0 pointer-events-none"
       }`}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-[#171821] px-2.5 py-1.5">
+      <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.04] px-2.5 py-1.5">
         <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] font-semibold text-zinc-200">
           <PlaySquare className="h-3.5 w-3.5 shrink-0 text-red-500" />
           <span className="truncate">
