@@ -409,11 +409,13 @@ fn spawn_windows_installer(installer_path: &Path) -> Result<(), String> {
 
     if ext == "msi" {
         Command::new("msiexec.exe")
-            .args(["/i", &installer_path.to_string_lossy()])
+            .args(["/i", &installer_path.to_string_lossy(), "/passive"])
             .spawn()
             .map_err(|e| format!("No se pudo abrir el instalador MSI: {e}"))?;
     } else {
+        // Tauri NSIS Setup supports /P (passive progress UI, no clicks) and /R (relaunch Bodo after update)
         Command::new(installer_path)
+            .args(["/P", "/R", "/UPDATE"])
             .spawn()
             .map_err(|e| format!("No se pudo abrir el instalador: {e}"))?;
     }
@@ -577,12 +579,17 @@ mod tests {
         let assets = vec![
             GitHubAsset {
                 name: "Bodo-Android.apk".to_string(),
-                browser_download_url: "https://github.com/a/b/releases/download/v1.0.0/Bodo-Android.apk".to_string(),
+                browser_download_url: "https://github.com/a/b/releases/download/v1.1.0/Bodo-Android.apk".to_string(),
                 size: 15_000_000,
             },
             GitHubAsset {
+                name: "Bodo-Setup.exe".to_string(),
+                browser_download_url: "https://github.com/a/b/releases/download/v1.1.0/Bodo-Setup.exe".to_string(),
+                size: 9_500_000,
+            },
+            GitHubAsset {
                 name: "Bodo.exe".to_string(),
-                browser_download_url: "https://github.com/a/b/releases/download/v1.0.0/Bodo.exe".to_string(),
+                browser_download_url: "https://github.com/a/b/releases/download/v1.1.0/Bodo.exe".to_string(),
                 size: 7_500_000,
             },
         ];
@@ -591,9 +598,9 @@ mod tests {
         assert_eq!(apk.unwrap().name, "Bodo-Android.apk");
         assert_eq!(apk_kind, "apk");
 
-        let (exe, exe_kind) = pick_platform_asset(&assets, "windows");
-        assert_eq!(exe.unwrap().name, "Bodo.exe");
-        assert_eq!(exe_kind, "exe");
+        let (setup, setup_kind) = pick_platform_asset(&assets, "windows");
+        assert_eq!(setup.unwrap().name, "Bodo-Setup.exe");
+        assert_eq!(setup_kind, "installer");
     }
 
     #[test]

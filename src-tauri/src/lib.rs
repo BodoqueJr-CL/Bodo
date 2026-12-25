@@ -599,6 +599,38 @@ fn set_close_to_tray(enabled: bool) {
     windows_native::CLOSE_TO_TRAY.store(enabled, std::sync::atomic::Ordering::Relaxed);
 }
 
+#[tauri::command]
+fn get_launch_at_startup() -> Result<bool, String> {
+    windows_native::get_launch_at_startup()
+}
+
+#[tauri::command]
+fn set_launch_at_startup(enabled: bool) -> Result<bool, String> {
+    windows_native::set_launch_at_startup(enabled)
+}
+
+#[cfg(desktop)]
+struct TrayMenuState {
+    show: tauri::menu::MenuItem<tauri::Wry>,
+    quit: tauri::menu::MenuItem<tauri::Wry>,
+}
+
+#[tauri::command]
+fn set_tray_labels(app: tauri::AppHandle, show_label: String, quit_label: String) {
+    #[cfg(desktop)]
+    {
+        use tauri::Manager;
+        if let Some(state) = app.try_state::<TrayMenuState>() {
+            let _ = state.show.set_text(show_label);
+            let _ = state.quit.set_text(quit_label);
+        }
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, show_label, quit_label);
+    }
+}
+
 #[cfg(desktop)]
 fn show_main_window(app: &tauri::AppHandle) {
     use tauri::Manager;
@@ -612,11 +644,16 @@ fn show_main_window(app: &tauri::AppHandle) {
 
 #[cfg(desktop)]
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::Manager;
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
     let show = MenuItem::with_id(app, "show", "Mostrar Bodo", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
+    app.manage(TrayMenuState {
+        show: show.clone(),
+        quit: quit.clone(),
+    });
     let menu = Menu::with_items(app, &[&show, &quit])?;
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
 
@@ -721,6 +758,9 @@ pub fn run() {
             search_lyrics_candidates,
             fetch_image_data_url,
             set_close_to_tray,
+            get_launch_at_startup,
+            set_launch_at_startup,
+            set_tray_labels,
             start_sync_server,
             stop_sync_server,
             get_sync_server_status,

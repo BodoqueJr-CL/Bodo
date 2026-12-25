@@ -1,5 +1,6 @@
 import { Check, FolderPlus, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useI18n } from "../i18n/useI18n";
 import { usePlayerStore } from "../stores/usePlayerStore";
 import type { Track } from "../types/music";
 
@@ -8,6 +9,7 @@ interface AddToPlaylistMenuProps {
 }
 
 export function AddToPlaylistMenu({ track }: AddToPlaylistMenuProps) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [openDown, setOpenDown] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -54,7 +56,7 @@ export function AddToPlaylistMenu({ track }: AddToPlaylistMenuProps) {
           }
           setOpen((v) => !v);
         }}
-        title="Agregar a playlist"
+        title={t("menu.addToPlaylist")}
         className={`rounded-full p-1.5 transition active:scale-90 ${
           open
             ? "accent-soft-bg text-accent-soft opacity-100"
@@ -71,7 +73,7 @@ export function AddToPlaylistMenu({ track }: AddToPlaylistMenuProps) {
           }`}
         >
           <p className="px-2.5 pt-1 pb-1.5 text-[10.5px] font-bold tracking-wider text-zinc-400 uppercase">
-            Agregar a playlist
+            {t("menu.addToPlaylist")}
           </p>
 
           {playlists.length > 0 ? (
@@ -103,7 +105,7 @@ export function AddToPlaylistMenu({ track }: AddToPlaylistMenuProps) {
             </ul>
           ) : (
             <p className="px-2.5 py-2 text-[12px] text-zinc-500">
-              No tienes playlists aún.
+              {t("menu.noPlaylists")}
             </p>
           )}
 
@@ -118,7 +120,7 @@ export function AddToPlaylistMenu({ track }: AddToPlaylistMenuProps) {
             className="text-accent-soft flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] font-semibold transition hover:bg-white/[0.07]"
           >
             <FolderPlus className="h-3.5 w-3.5 shrink-0" />
-            Nueva playlist
+            {t("nav.newPlaylist")}
           </button>
         </div>
       )}

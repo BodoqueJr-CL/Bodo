@@ -6,6 +6,7 @@ dist/
 dist-ssr/
 scratch/
 Bodo-Android.apk
+Bodo-Setup.exe
 src-tauri/target/
 src-tauri/gen/android/
 

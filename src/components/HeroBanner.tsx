@@ -1,37 +1,45 @@
 import { Link2, Play, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useI18n } from "../i18n/useI18n";
+import type { TranslationKey } from "../i18n";
 import { usePlayerStore } from "../stores/usePlayerStore";
 import appLogo from "../assets/app-logo.png";
 
-const SLIDES = [
+const SLIDES: {
+  titleKey: TranslationKey;
+  subtitleKey: TranslationKey;
+  ctaKey: TranslationKey;
+  icon: typeof Play;
+  gradient: string;
+}[] = [
   {
-    title: "Bienvenido a Bodo",
-    subtitle: "Descubre, escucha y organiza tu música de SoundCloud, Spotify y YouTube.",
-    cta: "Explorar ahora",
+    titleKey: "hero.s1.title",
+    subtitleKey: "hero.s1.subtitle",
+    ctaKey: "hero.s1.cta",
     icon: Play,
     gradient:
       "linear-gradient(120deg, var(--bodo-surface) 0%, rgba(var(--sc-accent-rgb), 0.36) 52%, rgba(var(--sc-accent-rgb), 0.88) 100%)",
   },
   {
-    title: "Importa tus playlists",
-    subtitle: "Pega un link de Spotify, SoundCloud o YouTube y escúchala completa al instante.",
-    cta: "Importar enlace",
+    titleKey: "hero.s2.title",
+    subtitleKey: "hero.s2.subtitle",
+    ctaKey: "hero.s2.cta",
     icon: Link2,
     gradient:
       "linear-gradient(120deg, var(--bodo-bg) 0%, rgba(var(--sc-accent-rgb), 0.48) 55%, rgba(var(--sc-accent-rgb), 0.82) 100%)",
   },
   {
-    title: "Ultraligero y nativo",
-    subtitle: "Audio directo con ecualizador de 5 bandas y mínimo consumo de RAM.",
-    cta: "Ajustar sonido",
+    titleKey: "hero.s3.title",
+    subtitleKey: "hero.s3.subtitle",
+    ctaKey: "hero.s3.cta",
     icon: SlidersHorizontal,
     gradient:
       "linear-gradient(120deg, var(--bodo-surface) 0%, rgba(var(--sc-accent-rgb), 0.28) 45%, rgba(var(--sc-accent-rgb), 0.78) 100%)",
   },
   {
-    title: "Tu música, a tu manera",
-    subtitle: "Elige el diseño de la app, colores libres o acento dinámico según la portada.",
-    cta: "Personalizar",
+    titleKey: "hero.s4.title",
+    subtitleKey: "hero.s4.subtitle",
+    ctaKey: "hero.s4.cta",
     icon: SlidersHorizontal,
     gradient:
       "linear-gradient(120deg, var(--bodo-bg) 0%, rgba(var(--sc-accent-rgb), 0.42) 50%, rgba(var(--sc-accent-rgb), 0.92) 100%)",
@@ -39,6 +47,7 @@ const SLIDES = [
 ];
 
 export function HeroBanner() {
+  const { t } = useI18n();
   const [activeSlide, setActiveSlide] = useState(0);
   const showHeroBanner = usePlayerStore((state) => state.settings.showHeroBanner);
   const openSettings = usePlayerStore((state) => state.openSettings);
@@ -120,10 +129,10 @@ export function HeroBanner() {
 
         <div key={activeSlide} className="animate-view-enter flex min-w-0 flex-1 flex-col items-start">
           <h1 className="text-[20px] sm:text-[28px] font-extrabold leading-tight tracking-tight text-white drop-shadow-sm">
-            {slide.title}
+            {t(slide.titleKey)}
           </h1>
           <p className="mt-1 sm:mt-1.5 max-w-md text-[12.5px] sm:text-[13.5px] leading-snug font-medium text-white/85">
-            {slide.subtitle}
+            {t(slide.subtitleKey)}
           </p>
 
           <div className="mt-3 sm:mt-4">
@@ -133,7 +142,7 @@ export function HeroBanner() {
               className="bg-accent accent-shadow inline-flex items-center gap-2 rounded-full px-4 py-1.5 sm:px-5 sm:py-2 text-[12.5px] sm:text-[13px] font-bold text-white transition-all hover:scale-[1.03] active:scale-[0.97]"
             >
               <CtaIcon className={`h-3.5 w-3.5 ${activeSlide === 0 ? "fill-current" : ""}`} />
-              {slide.cta}
+              {t(slide.ctaKey)}
             </button>
           </div>
         </div>
@@ -146,7 +155,7 @@ export function HeroBanner() {
             key={idx}
             type="button"
             onClick={() => setActiveSlide(idx)}
-            aria-label={`Diapositiva ${idx + 1}`}
+            aria-label={t("hero.slideAria", { index: idx + 1 })}
             className={`h-2 rounded-full transition-all duration-300 ${
               idx === activeSlide
                 ? "w-5 bg-white"

@@ -19,6 +19,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { useState } from "react";
+import { useI18n } from "../i18n/useI18n";
 import { usesYouTubePlayback } from "../services/audioEngine";
 import {
   formatDuration,
@@ -32,6 +33,7 @@ import { usePlayerStore } from "../stores/usePlayerStore";
 import { SmoothSlider } from "./SmoothSlider";
 
 export function PlayerBar() {
+  const { t } = useI18n();
   const [heartKey, setHeartKey] = useState(0);
 
   const currentTrack = usePlayerStore((state) => state.currentTrack);
@@ -135,15 +137,15 @@ export function PlayerBar() {
           className={`min-w-0 flex-1 md:max-w-[230px] ${currentTrack ? "cursor-pointer md:cursor-default" : ""}`}
         >
           <p className="truncate text-[13.5px] font-semibold text-white">
-            {currentTrack ? currentTrack.title : "Nada reproduciéndose"}
+            {currentTrack ? currentTrack.title : t("player.nothingPlaying")}
           </p>
           <div className="flex items-center gap-1.5">
             <p className="truncate text-[12px] text-zinc-400">
               {currentTrack
                 ? audioStatus === "loading"
-                  ? `Cargando audio · ${currentTrack.artist}`
+                  ? t("player.loadingAudio", { artist: currentTrack.artist })
                   : currentTrack.artist
-                : "Elige una canción para empezar"}
+                : t("player.pickTrack")}
             </p>
             {currentTrack?.isLocal && (
               <span
@@ -167,7 +169,7 @@ export function PlayerBar() {
               setHeartKey((k) => k + 1);
               toggleLikeTrack(currentTrack);
             }}
-            aria-label={isLiked ? "Quitar de Me gusta" : "Añadir a Me gusta"}
+            aria-label={isLiked ? t("player.likeRemove") : t("player.likeAdd")}
             className={`hidden md:inline-flex shrink-0 rounded-full p-1.5 transition ${
               isLiked ? "text-accent animate-heart-pop" : "text-zinc-400 hover:text-white"
             }`}
@@ -186,7 +188,7 @@ export function PlayerBar() {
               setHeartKey((k) => k + 1);
               toggleLikeTrack(currentTrack);
             }}
-            aria-label={isLiked ? "Quitar de Me gusta" : "Añadir a Me gusta"}
+            aria-label={isLiked ? t("player.likeRemove") : t("player.likeAdd")}
             className={`rounded-full p-2 transition ${
               isLiked ? "text-accent" : "text-zinc-400"
             }`}
@@ -198,7 +200,7 @@ export function PlayerBar() {
           type="button"
           onClick={togglePlay}
           disabled={!currentTrack}
-          aria-label={isPlaying ? "Pausar" : "Reproducir"}
+          aria-label={isPlaying ? t("player.pause") : t("player.play")}
           className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-zinc-950 shadow transition active:scale-95 disabled:opacity-40"
         >
           {audioStatus === "loading" ? (
@@ -213,7 +215,7 @@ export function PlayerBar() {
           type="button"
           onClick={() => playNext(false)}
           disabled={!currentTrack}
-          aria-label="Siguiente"
+          aria-label={t("player.next")}
           className="rounded-full p-2 text-zinc-200 transition active:scale-90 disabled:opacity-40"
         >
           <SkipForward className="h-4 w-4 fill-current" />
@@ -226,7 +228,7 @@ export function PlayerBar() {
           <button
             type="button"
             onClick={toggleShuffle}
-            aria-label="Aleatorio"
+            aria-label={t("player.shuffle")}
             className={`transition active:scale-90 ${
               isShuffled ? "text-accent" : "text-zinc-400 hover:text-white"
             }`}
@@ -238,7 +240,7 @@ export function PlayerBar() {
             type="button"
             onClick={playPrevious}
             disabled={!currentTrack}
-            aria-label="Anterior"
+            aria-label={t("player.previous")}
             className="text-zinc-200 transition hover:text-white active:scale-90 disabled:cursor-not-allowed disabled:text-zinc-600"
           >
             <SkipBack className="h-[18px] w-[18px] fill-current" />
@@ -248,7 +250,7 @@ export function PlayerBar() {
             type="button"
             onClick={togglePlay}
             disabled={!currentTrack}
-            aria-label={isPlaying ? "Pausar" : "Reproducir"}
+            aria-label={isPlaying ? t("player.pause") : t("player.play")}
             className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-zinc-950 shadow-md transition-all duration-150 hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:bg-zinc-700 disabled:text-zinc-400 disabled:hover:scale-100"
           >
             {audioStatus === "loading" ? (
@@ -264,7 +266,7 @@ export function PlayerBar() {
             type="button"
             onClick={() => playNext(false)}
             disabled={!currentTrack}
-            aria-label="Siguiente"
+            aria-label={t("player.next")}
             className="text-zinc-200 transition hover:text-white active:scale-90 disabled:cursor-not-allowed disabled:text-zinc-600"
           >
             <SkipForward className="h-[18px] w-[18px] fill-current" />
@@ -273,7 +275,7 @@ export function PlayerBar() {
           <button
             type="button"
             onClick={cycleRepeat}
-            aria-label="Repetir"
+            aria-label={t("player.repeat")}
             className={`transition active:scale-90 ${
               repeatMode !== "off" ? "text-accent" : "text-zinc-400 hover:text-white"
             }`}
@@ -290,7 +292,7 @@ export function PlayerBar() {
             max={1}
             step={0.001}
             disabled={!currentTrack}
-            ariaLabel="Progreso de reproducción"
+            ariaLabel={t("player.progress")}
             formatTooltip={(val) => formatDuration(val * durationMs)}
             onChange={seekTo}
             className="flex-1"
@@ -305,7 +307,7 @@ export function PlayerBar() {
           <button
             type="button"
             onClick={() => setVolume(volume === 0 ? 0.65 : 0)}
-            aria-label={volume === 0 ? "Activar sonido" : "Silenciar"}
+            aria-label={volume === 0 ? t("player.unmute") : t("player.mute")}
             className="text-zinc-300 transition hover:text-white"
           >
             <VolumeIcon className="h-[18px] w-[18px]" />
@@ -318,7 +320,7 @@ export function PlayerBar() {
             fillColor="#ffffff"
             hideThumbUntilHover
             allowWheel
-            ariaLabel="Volumen"
+            ariaLabel={t("player.volume")}
             formatTooltip={(val) => `${Math.round(val * 100)}%`}
             onChange={setVolume}
             className="w-24"
@@ -331,14 +333,14 @@ export function PlayerBar() {
             onClick={() => openSourcePicker(currentTrack)}
             title={
               pinnedYouTubeVersions[currentTrack.id]
-                ? "Versión guardada · cambiar"
-                : "Elegir versión de audio"
+                ? t("player.versionSaved")
+                : t("player.versionChoose")
             }
-            aria-label="Elegir versión de audio"
+            aria-label={t("player.versionChoose")}
             className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-1 text-[11.5px] font-medium text-zinc-200 transition hover:bg-white/[0.12] hover:text-white"
           >
             <AudioLines className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Versión</span>
+            <span className="hidden sm:inline">{t("player.version")}</span>
             {pinnedYouTubeVersions[currentTrack.id] && (
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
             )}
@@ -348,8 +350,8 @@ export function PlayerBar() {
         <button
           type="button"
           onClick={() => setConnectModalOpen(true)}
-          title="Bodo Connect · Dispositivos"
-          aria-label="Dispositivos Bodo Connect"
+          title={t("player.devicesTooltip")}
+          aria-label={t("player.devicesTooltip")}
           className={`relative rounded-md p-1.5 transition ${
             hasOnlinePeer
               ? "text-emerald-400 hover:bg-white/[0.06]"
@@ -366,8 +368,8 @@ export function PlayerBar() {
           type="button"
           onClick={toggleLyricsPanel}
           disabled={!currentTrack}
-          title="Letras"
-          aria-label="Letras"
+          title={t("player.lyrics")}
+          aria-label={t("player.lyrics")}
           className={`hidden lg:inline-flex rounded-md p-1.5 transition disabled:opacity-40 ${
             isQueueOpen && queueTab === "lyrics"
               ? "text-accent"
@@ -380,7 +382,7 @@ export function PlayerBar() {
         <button
           type="button"
           onClick={() => setQueueOpen(!isQueueOpen)}
-          title={isQueueOpen ? "Ocultar cola" : "Mostrar cola"}
+          title={isQueueOpen ? t("player.hideQueue") : t("player.showQueue")}
           className={`hidden lg:inline-flex rounded-md p-1.5 transition ${
             isQueueOpen && queueTab !== "lyrics"
               ? "text-accent"
@@ -394,7 +396,7 @@ export function PlayerBar() {
           type="button"
           onClick={() => currentTrack && setExpandedPlayerOpen(true)}
           disabled={!currentTrack}
-          title="Pantalla expandida"
+          title={t("player.expanded")}
           className="hidden sm:inline-flex rounded-md p-1.5 text-zinc-400 transition hover:bg-white/[0.06] hover:text-white disabled:opacity-40"
         >
           <Maximize2 className="h-4 w-4" />

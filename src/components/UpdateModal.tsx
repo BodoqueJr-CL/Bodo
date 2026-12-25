@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useEffect } from "react";
 import appLogo from "../assets/app-logo.png";
+import { useI18n } from "../i18n/useI18n";
 import {
   formatUpdateBytes,
   openExternalReleaseUrl,
@@ -15,6 +16,8 @@ import {
 import { usePlayerStore } from "../stores/usePlayerStore";
 
 export function UpdateModal() {
+  const { t, localeTag } = useI18n();
+  const autoInstallUpdates = usePlayerStore((s) => s.settings.autoInstallUpdates);
   const isOpen = usePlayerStore((s) => s.isUpdateModalOpen);
   const info = usePlayerStore((s) => s.updateInfo);
   const progress = usePlayerStore((s) => s.updateProgress);
@@ -46,12 +49,22 @@ export function UpdateModal() {
   if (!isOpen || !info || !info.hasUpdate) return null;
 
   const formattedDate = info.publishedAt
-    ? new Date(info.publishedAt).toLocaleDateString("es-ES", {
+    ? new Date(info.publishedAt).toLocaleDateString(localeTag, {
         day: "numeric",
         month: "short",
         year: "numeric",
       })
     : null;
+
+  const progressStageLabel = progress
+    ? progress.stage === "verifying"
+      ? t("update.stageVerifying")
+      : progress.stage === "installing"
+        ? t("update.stageInstalling")
+        : progress.stage === "ready"
+          ? t("update.stageReady")
+          : t("update.stageDownloading")
+    : "";
 
   const notesLines = info.releaseNotes
     ? info.releaseNotes
@@ -83,14 +96,16 @@ export function UpdateModal() {
               <div className="flex items-center gap-1.5">
                 <Sparkles className="text-accent-soft h-3.5 w-3.5 shrink-0" />
                 <span className="text-accent-soft text-[11px] font-bold tracking-wider uppercase">
-                  Actualización disponible
+                  {isInstalling && autoInstallUpdates
+                    ? t("update.autoUpdating")
+                    : t("update.available")}
                 </span>
               </div>
               <h2 className="mt-0.5 truncate text-[17px] font-extrabold text-white">
                 Bodo v{info.latestVersion}
               </h2>
               <p className="mt-0.5 text-[11.5px] text-zinc-400">
-                Tu versión: v{info.currentVersion}
+                {t("update.currentVersion", { version: info.currentVersion })}
                 {formattedDate ? ` · ${formattedDate}` : ""}
                 {info.assetSize > 0
                   ? ` · ${formatUpdateBytes(info.assetSize)}`
@@ -103,7 +118,7 @@ export function UpdateModal() {
             type="button"
             disabled={isInstalling}
             onClick={closeUpdateModal}
-            aria-label="Cerrar"
+            aria-label={t("common.close")}
             className="rounded-full p-1.5 text-zinc-400 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
           >
             <X className="h-4 w-4" />
@@ -114,7 +129,7 @@ export function UpdateModal() {
         {notesLines.length > 0 && (
           <div className="mt-4 max-h-48 overflow-y-auto rounded-xl bg-black/30 p-3.5 ring-1 ring-white/[0.07]">
             <p className="mb-1.5 text-[11px] font-bold tracking-wider text-zinc-400 uppercase">
-              Qué hay de nuevo
+              {t("update.whatsNew")}
             </p>
             <div className="flex flex-col gap-1 text-[12.5px] leading-relaxed text-zinc-200">
               {notesLines.map((line, idx) => (
@@ -139,7 +154,7 @@ export function UpdateModal() {
             <div className="flex items-center justify-between gap-2 text-[12px]">
               <span className="inline-flex items-center gap-2 font-medium text-white">
                 <Loader2 className="text-accent h-3.5 w-3.5 animate-spin" />
-                {progress.message}
+                {progressStageLabel}
               </span>
               <span className="text-accent-soft font-mono font-bold tabular-nums">
                 {progress.percent}%
@@ -164,9 +179,7 @@ export function UpdateModal() {
         {needsAndroidPermission && (
           <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[12px] text-amber-100">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
-            <span>
-              Activa <strong>Permitir instalar apps de esta fuente</strong> en la pantalla que se abrió y vuelve aquí para tocar <strong>Instalar APK</strong>.
-            </span>
+            <span>{t("update.androidPermission")}</span>
           </div>
         )}
 
@@ -186,7 +199,7 @@ export function UpdateModal() {
               className="bg-accent accent-shadow inline-flex w-full items-center justify-center gap-2 rounded-full px-5 py-2.5 text-[13px] font-bold text-white transition active:scale-[0.98]"
             >
               <Download className="h-4 w-4" />
-              Instalar APK
+              {t("update.installApk")}
             </button>
           ) : (
             <button
@@ -200,7 +213,7 @@ export function UpdateModal() {
               ) : (
                 <Download className="h-4 w-4" />
               )}
-              {isInstalling ? "Actualizando..." : "Actualizar ahora"}
+              {isInstalling ? t("update.updating") : t("update.updateNow")}
             </button>
           )}
 
@@ -211,7 +224,7 @@ export function UpdateModal() {
               onClick={closeUpdateModal}
               className="rounded-full bg-white/[0.08] py-2 text-[12.5px] font-semibold text-zinc-100 transition hover:bg-white/[0.15] disabled:opacity-40"
             >
-              Más tarde
+              {t("common.later")}
             </button>
             <button
               type="button"
@@ -219,7 +232,7 @@ export function UpdateModal() {
               onClick={() => skipUpdateVersion(info.latestVersion)}
               className="rounded-full bg-white/[0.04] py-2 text-[12.5px] font-medium text-zinc-400 transition hover:bg-white/[0.1] hover:text-zinc-200 disabled:opacity-40"
             >
-              Omitir versión
+              {t("update.skipVersion")}
             </button>
           </div>
 
@@ -229,7 +242,7 @@ export function UpdateModal() {
             className="mt-1 inline-flex items-center justify-center gap-1.5 text-[11.5px] font-medium text-zinc-400 transition hover:text-white"
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            Ver release en GitHub
+            {t("update.viewRelease")}
           </button>
         </div>
       </div>

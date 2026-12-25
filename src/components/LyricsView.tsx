@@ -10,16 +10,18 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useI18n } from "../i18n/useI18n";
+import type { TranslationKey } from "../i18n";
 import { audioEngine } from "../services/audioEngine";
 import { formatDuration, searchLyricsCandidates } from "../services/soundcloud";
 import { usePlayerStore } from "../stores/usePlayerStore";
 import type { LyricLine, LyricsCandidate } from "../types/music";
 
-const SOURCE_LABELS: Record<string, string> = {
-  custom: "Archivo .lrc",
-  sidecar: "Archivo .lrc local",
-  embedded: "Incrustada",
-  online: "En línea",
+const SOURCE_LABEL_KEYS: Record<string, TranslationKey> = {
+  custom: "lyrics.sourceCustom",
+  sidecar: "lyrics.sourceSidecar",
+  embedded: "lyrics.sourceEmbedded",
+  online: "lyrics.sourceOnline",
 };
 
 interface LyricsViewProps {
@@ -111,6 +113,7 @@ function formatOffsetLabel(offsetMs: number): string {
 }
 
 export function LyricsView({ variant = "panel" }: LyricsViewProps) {
+  const { t } = useI18n();
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const lyrics = usePlayerStore((s) => s.lyrics);
   const isLoading = usePlayerStore((s) => s.isLoadingLyrics);
@@ -282,10 +285,10 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
       );
       setCandidates(list);
       if (list.length === 0) {
-        setSearchError("No se encontraron letras con esa búsqueda.");
+        setSearchError(t("lyrics.searchEmpty"));
       }
     } catch {
-      setSearchError("No se pudo conectar con el servicio de letras.");
+      setSearchError(t("lyrics.searchError"));
     } finally {
       setIsSearching(false);
     }
@@ -317,13 +320,14 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
   const effectiveDurationMs = Math.max(durationMs, currentTrack?.durationMs ?? 0);
 
   const badgeText = useMemo(() => {
-    if (isLoading) return "Buscando letra…";
-    if (!lyrics) return "Sin letra";
-    const src = SOURCE_LABELS[lyrics.source] ?? "Letra";
-    if (lyrics.wordSynced) return `${src} · palabra por palabra`;
+    if (isLoading) return t("lyrics.searching");
+    if (!lyrics) return t("lyrics.none");
+    const srcKey = SOURCE_LABEL_KEYS[lyrics.source] ?? "lyrics.sourceFallback";
+    const src = t(srcKey);
+    if (lyrics.wordSynced) return t("lyrics.wordByWord", { source: src });
     if (lyrics.synced) return src;
-    return `${src} · sin sincronizar`;
-  }, [isLoading, lyrics]);
+    return t("lyrics.unsynced", { source: src });
+  }, [isLoading, lyrics, t]);
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
@@ -334,7 +338,7 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
             {badgeText}
           </span>
           {pinnedId && !isCustom && (
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" title="Letra fijada manualmente" />
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" title={t("lyrics.pinnedTooltip")} />
           )}
         </div>
 
@@ -346,8 +350,8 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
                 setShowOffsetBar((v) => !v);
                 setShowSearch(false);
               }}
-              title="Ajustar sincronización de letra"
-              aria-label="Ajustar sincronización de letra"
+              title={t("lyrics.adjustSync")}
+              aria-label={t("lyrics.adjustSync")}
               className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10.5px] font-semibold tabular-nums transition ${
                 showOffsetBar || offsetMs !== 0
                   ? "accent-soft-bg text-accent-soft"
@@ -355,7 +359,7 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
               }`}
             >
               <Timer className="h-3 w-3" />
-              {offsetMs !== 0 ? formatOffsetLabel(offsetMs) : "Sync"}
+              {offsetMs !== 0 ? formatOffsetLabel(offsetMs) : t("lyrics.syncBtn")}
             </button>
           )}
 
@@ -363,8 +367,8 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
             type="button"
             onClick={handleOpenSearch}
             disabled={!currentTrack}
-            title="Buscar otra versión de letra"
-            aria-label="Buscar letra"
+            title={t("lyrics.searchOther")}
+            aria-label={t("lyrics.searchBtn")}
             className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold transition disabled:opacity-40 ${
               showSearch
                 ? "bg-white text-zinc-900"
@@ -372,14 +376,14 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
             }`}
           >
             <Search className="h-3 w-3" />
-            {full && <span className="hidden sm:inline">Buscar</span>}
+            {full && <span className="hidden sm:inline">{t("common.search")}</span>}
           </button>
 
           <button
             type="button"
             onClick={() => void attachCustomLrc()}
             disabled={!currentTrack}
-            title="Cargar archivo .lrc local"
+            title={t("lyrics.loadLrcTooltip")}
             className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold text-zinc-200 transition hover:bg-white/[0.12] disabled:opacity-40"
           >
             <FileText className="h-3 w-3" />
@@ -390,8 +394,8 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
             <button
               type="button"
               onClick={() => void clearCustomLrc()}
-              title="Quitar archivo .lrc"
-              aria-label="Quitar archivo .lrc"
+              title={t("lyrics.removeLrc")}
+              aria-label={t("lyrics.removeLrc")}
               className="rounded-full p-1 text-zinc-400 transition hover:bg-white/10 hover:text-white"
             >
               <X className="h-3.5 w-3.5" />
@@ -404,7 +408,7 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
       {showOffsetBar && currentTrack && (
         <div className="animate-view-enter mx-3 mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.05] px-3 py-2 ring-1 ring-white/[0.08]">
           <span className="text-[11px] font-medium text-zinc-300">
-            Ajuste:{" "}
+            {t("lyrics.offsetLabel")}{" "}
             <strong className="font-mono text-white tabular-nums">
               {formatOffsetLabel(offsetMs)}
             </strong>
@@ -424,7 +428,7 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
               <button
                 type="button"
                 onClick={() => setTrackLyricOffset(currentTrack.id, 0)}
-                title="Restablecer a 0.0s"
+                title={t("lyrics.resetOffset")}
                 className="ml-0.5 rounded-lg bg-white/[0.08] p-1 text-zinc-300 transition hover:bg-white/[0.16] hover:text-white"
               >
                 <RotateCcw className="h-3 w-3" />
@@ -442,7 +446,7 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Artista o título de la canción..."
+              placeholder={t("lyrics.searchPlaceholder")}
               className="bodo-input h-9 min-w-0 flex-1 rounded-xl px-3 text-[12px] text-white placeholder-zinc-500 ring-1 ring-white/10 outline-none focus:ring-[var(--sc-accent)]/60"
             />
             <button
@@ -450,7 +454,7 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
               disabled={isSearching}
               className="bg-accent inline-flex h-9 shrink-0 items-center justify-center rounded-xl px-3.5 text-[12px] font-bold text-white transition active:scale-95 disabled:opacity-50"
             >
-              {isSearching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Buscar"}
+              {isSearching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : t("common.search")}
             </button>
           </form>
 
@@ -464,7 +468,7 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
               className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full bg-white/[0.07] px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:bg-white/[0.14] hover:text-white"
             >
               <RotateCcw className="h-3 w-3" />
-              Volver a letra automática
+              {t("lyrics.backToAuto")}
             </button>
           )}
 
@@ -527,12 +531,12 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
                                 : "bg-white/[0.08] text-zinc-400"
                             }`}
                           >
-                            {cand.synced ? "Sincronizada" : "Solo texto"}
+                            {cand.synced ? t("lyrics.badgeSynced") : t("lyrics.badgePlain")}
                           </span>
                           {isActive && (
                             <span className="inline-flex items-center gap-0.5 rounded bg-white/15 px-1.5 py-[1px] text-[9.5px] font-bold text-white uppercase">
                               <Check className="h-2.5 w-2.5" strokeWidth={3} />
-                              Actual
+                              {t("lyrics.badgeCurrent")}
                             </span>
                           )}
                           {cand.preview && (
@@ -566,7 +570,7 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
           {isLoading ? (
             <div className="flex h-full flex-col items-center justify-center gap-2.5 text-zinc-400">
               <Loader2 className="text-accent-soft h-5 w-5 animate-spin" />
-              <span className="text-[12px]">Buscando letra sincronizada…</span>
+              <span className="text-[12px]">{t("lyrics.searchingSynced")}</span>
             </div>
           ) : !lyrics ? (
             <div className="flex h-full flex-col items-center justify-center px-4 text-center">
@@ -574,10 +578,10 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
                 <Music2 className="h-5 w-5" />
               </div>
               <p className="text-[13.5px] font-semibold text-zinc-200">
-                No encontramos la letra automáticamente
+                {t("lyrics.notFoundTitle")}
               </p>
               <p className="mt-1 max-w-[260px] text-[11.5px] leading-relaxed text-zinc-500">
-                Puedes buscarla manualmente en línea o cargar un archivo .lrc local.
+                {t("lyrics.notFoundBody")}
               </p>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                 <button
@@ -587,7 +591,7 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
                   className="bg-accent inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-bold text-white transition active:scale-95 disabled:opacity-40"
                 >
                   <Search className="h-3.5 w-3.5" />
-                  Buscar letra
+                  {t("lyrics.searchBtn")}
                 </button>
                 <button
                   type="button"
@@ -596,7 +600,7 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
                   className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.08] px-3.5 py-1.5 text-[12px] font-semibold text-zinc-100 transition hover:bg-white/[0.15] disabled:opacity-40"
                 >
                   <FileText className="h-3.5 w-3.5" />
-                  Cargar .lrc
+                  {t("lyrics.loadLrc")}
                 </button>
               </div>
             </div>
@@ -608,7 +612,7 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
                 <div className="lyric-line lyric-active mb-1 text-left" style={{ "--lo": 1, "--ls": 1 } as React.CSSProperties}>
                   <span
                     className={`lyric-dots ${isPlaying ? "lyric-dots-live" : ""} ${full ? "text-[34px]" : "text-[24px]"}`}
-                    aria-label="Introducción instrumental"
+                    aria-label={t("lyrics.introAria")}
                   >
                     <i />
                     <i />
@@ -680,7 +684,7 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
                     {isGap ? (
                       <span
                         className={`lyric-dots ${active && isPlaying ? "lyric-dots-live" : ""}`}
-                        aria-label="Instrumental"
+                        aria-label={t("lyrics.instrumentalAria")}
                       >
                         <i />
                         <i />
@@ -718,7 +722,7 @@ export function LyricsView({ variant = "panel" }: LyricsViewProps) {
           className="animate-toast-in bg-accent accent-shadow absolute bottom-3 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11.5px] font-bold text-white transition active:scale-95"
         >
           <ArrowDown className="h-3.5 w-3.5" />
-          Seguir letra
+          {t("lyrics.follow")}
         </button>
       )}
     </div>

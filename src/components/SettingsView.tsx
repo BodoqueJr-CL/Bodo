@@ -7,6 +7,7 @@ import {
   Info,
   KeyRound,
   Keyboard,
+  Languages,
   Loader2,
   Palette,
   RefreshCw,
@@ -17,6 +18,13 @@ import {
 import { useEffect, useState } from "react";
 import appLogo from "../assets/app-logo.png";
 import {
+  LANGUAGE_LABELS,
+  SUPPORTED_LANGUAGES,
+  detectDeviceLanguage,
+  type TranslationKey,
+} from "../i18n";
+import { useI18n } from "../i18n/useI18n";
+import {
   APP_THEME_LIST,
   APP_THEME_PRESETS,
   type AppThemePreset,
@@ -25,6 +33,8 @@ import { usePlayerStore } from "../stores/usePlayerStore";
 import {
   DEFAULT_SETTINGS,
   EQ_PRESETS,
+  type AppLanguage,
+  type AppThemeId,
   type AudioQuality,
   type EqPreset,
   type SettingsTab,
@@ -33,48 +43,34 @@ import { ColorPicker } from "./ColorPicker";
 import { SmoothSlider } from "./SmoothSlider";
 import { SyncPanel } from "./SyncPanel";
 
-const TABS: { id: SettingsTab; label: string; icon: typeof SlidersHorizontal }[] = [
-  { id: "audio", label: "Sonido", icon: SlidersHorizontal },
-  { id: "appearance", label: "Diseño", icon: Palette },
-  { id: "sync", label: "Sincronizar", icon: ArrowLeftRight },
-  { id: "app", label: "Sistema", icon: Cpu },
-  { id: "about", label: "Acerca de", icon: Info },
+const TABS: { id: SettingsTab; labelKey: TranslationKey; icon: typeof SlidersHorizontal }[] = [
+  { id: "audio", labelKey: "settings.tabAudio", icon: SlidersHorizontal },
+  { id: "appearance", labelKey: "settings.tabAppearance", icon: Palette },
+  { id: "sync", labelKey: "settings.tabSync", icon: ArrowLeftRight },
+  { id: "app", labelKey: "settings.tabApp", icon: Cpu },
+  { id: "about", labelKey: "settings.tabAbout", icon: Info },
 ];
 
-const QUALITY_OPTIONS: { id: AudioQuality; label: string; detail: string }[] = [
-  { id: "high", label: "Alta", detail: "Hasta 160 kbps Opus/AAC" },
-  { id: "standard", label: "Estándar", detail: "Hasta 96 kbps · ahorro" },
-  { id: "auto", label: "Automática", detail: "Balance óptimo" },
+const QUALITY_OPTIONS: { id: AudioQuality; labelKey: TranslationKey; detailKey: TranslationKey }[] = [
+  { id: "high", labelKey: "settings.qualityHigh", detailKey: "settings.qualityHighDetail" },
+  { id: "standard", labelKey: "settings.qualityStandard", detailKey: "settings.qualityStandardDetail" },
+  { id: "auto", labelKey: "settings.qualityAuto", detailKey: "settings.qualityAutoDetail" },
 ];
 
 const EQ_BAND_LABELS = ["60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz"];
-const EQ_PRESET_LABELS: { id: Exclude<EqPreset, "custom">; label: string }[] = [
-  { id: "flat", label: "Plano" },
-  { id: "bass", label: "Bass Boost" },
-  { id: "electronic", label: "Electrónica" },
-  { id: "vocal", label: "Vocal" },
-  { id: "lofi", label: "Lo-Fi" },
+const EQ_PRESET_LABELS: { id: Exclude<EqPreset, "custom">; labelKey: TranslationKey }[] = [
+  { id: "flat", labelKey: "settings.eqFlat" },
+  { id: "bass", labelKey: "settings.eqBass" },
+  { id: "electronic", labelKey: "settings.eqElectronic" },
+  { id: "vocal", labelKey: "settings.eqVocal" },
+  { id: "lofi", labelKey: "settings.eqLofi" },
 ];
 
-const SHORTCUTS: { keys: string; desc: string }[] = [
-  { keys: "Espacio", desc: "Reproducir / Pausar" },
-  { keys: "Ctrl + K", desc: "Buscar o pegar link" },
-  { keys: "Ctrl + N", desc: "Nueva playlist" },
-  { keys: "Ctrl + I", desc: "Importar desde enlace" },
-  { keys: "Ctrl + ,", desc: "Abrir Ajustes" },
-  { keys: "Ctrl + →", desc: "Canción siguiente" },
-  { keys: "Ctrl + ←", desc: "Canción anterior" },
-  { keys: "M", desc: "Silenciar / Activar sonido" },
-  { keys: "L", desc: "Me gusta a la pista actual" },
-];
-
-const CAPABILITIES = [
-  "Spotify",
-  "SoundCloud",
-  "YouTube Audio",
-  "Música local",
-  "EQ 5 bandas",
-];
+const THEME_TAGLINE_KEYS: Record<AppThemeId, TranslationKey> = {
+  bodo: "theme.bodo.tagline",
+  "liquid-glass": "theme.liquidGlass.tagline",
+  greenify: "theme.greenify.tagline",
+};
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return "0 MB";
@@ -371,12 +367,14 @@ function ThemePreviewMini({ preset }: { preset: AppThemePreset }) {
 }
 
 export function SettingsView() {
+  const { t, localeTag } = useI18n();
   const settingsTab = usePlayerStore((state) => state.settingsTab);
   const openSettings = usePlayerStore((state) => state.openSettings);
   const settings = usePlayerStore((state) => state.settings);
   const dynamicAccentColor = usePlayerStore((state) => state.dynamicAccentColor);
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const updateSettings = usePlayerStore((state) => state.updateSettings);
+  const toggleLaunchAtStartup = usePlayerStore((state) => state.toggleLaunchAtStartup);
   const applyAppThemePreset = usePlayerStore((state) => state.applyAppThemePreset);
   const resetSettings = usePlayerStore((state) => state.resetSettings);
   const clearHistory = usePlayerStore((state) => state.clearHistory);
@@ -458,23 +456,45 @@ export function SettingsView() {
   const cacheBytes = audioCacheInfo?.totalBytes ?? 0;
   const cacheFiles = audioCacheInfo?.fileCount ?? 0;
   const isAndroid = appInfo?.os?.toLowerCase() === "android";
+  const detectedLangLabel = LANGUAGE_LABELS[detectDeviceLanguage()];
+
+  const shortcuts: { keys: string; desc: string }[] = [
+    { keys: t("shortcut.space"), desc: t("shortcut.playPause") },
+    { keys: "Ctrl + K", desc: t("shortcut.search") },
+    { keys: "Ctrl + N", desc: t("shortcut.newPlaylist") },
+    { keys: "Ctrl + I", desc: t("shortcut.import") },
+    { keys: "Ctrl + ,", desc: t("shortcut.settings") },
+    { keys: "Ctrl + →", desc: t("shortcut.next") },
+    { keys: "Ctrl + ←", desc: t("shortcut.prev") },
+    { keys: "M", desc: t("shortcut.mute") },
+    { keys: "L", desc: t("shortcut.like") },
+  ];
+
+  const capabilities = [
+    "Spotify",
+    "SoundCloud",
+    t("settings.capYoutube"),
+    t("settings.capLocal"),
+    t("settings.capEq"),
+  ];
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 sm:gap-6 pb-8 sm:pb-10">
       <div>
         <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">
-          Ajustes
+          {t("settings.title")}
         </h1>
         <p className="mt-0.5 sm:mt-1 text-[12.5px] sm:text-[13px] text-zinc-400">
-          Personaliza el sonido, la apariencia y la sincronización de tu reproductor.
+          {t("settings.subtitle")}
         </p>
       </div>
 
       <div className="flex flex-col gap-4 sm:gap-6 md:flex-row">
         {/* Rail izquierdo de secciones (horizontal scrollable en móvil) */}
         <nav className="no-scrollbar app-chrome -mx-1 flex md:mx-0 md:w-52 shrink-0 flex-row md:flex-col gap-1.5 md:gap-1 overflow-x-auto px-1 pb-1 md:px-0 md:pb-0">
-          {TABS.map(({ id, label, icon: Icon }) => {
+          {TABS.map(({ id, labelKey, icon: Icon }) => {
             const active = settingsTab === id;
+            const label = t(labelKey);
             return (
               <button
                 key={id}
@@ -496,19 +516,21 @@ export function SettingsView() {
                 {id === "sync" && hasOnlineSyncPeer && (
                   <span
                     className="ml-auto h-2 w-2 rounded-full bg-emerald-400"
-                    title="Dispositivo vinculado en línea"
+                    title={t("settings.peerOnlineTitle")}
                   />
                 )}
                 {id === "app" && ytDlpStatus?.available && (
                   <span
                     className="ml-auto h-2 w-2 rounded-full bg-emerald-400"
-                    title="Motor de audio listo"
+                    title={t("settings.engineReadyTitle")}
                   />
                 )}
                 {id === "about" && updateInfo?.hasUpdate && (
                   <span
                     className="bg-accent ml-auto h-2 w-2 rounded-full"
-                    title={`Actualización v${updateInfo.latestVersion} disponible`}
+                    title={t("settings.updateAvailableTitle", {
+                      version: updateInfo.latestVersion,
+                    })}
                   />
                 )}
               </button>
@@ -522,8 +544,8 @@ export function SettingsView() {
           {settingsTab === "audio" && (
             <>
               <SettingCard
-                title="Calidad de streaming"
-                subtitle="Aplica a SoundCloud y YouTube. Tus archivos locales siempre se reproducen en su calidad original sin pérdida."
+                title={t("settings.qualityTitle")}
+                subtitle={t("settings.qualitySubtitle")}
               >
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   {QUALITY_OPTIONS.map((opt) => {
@@ -540,11 +562,11 @@ export function SettingsView() {
                         }`}
                       >
                         <span className="flex w-full items-center justify-between text-[13.5px] font-semibold">
-                          <span>{opt.label}</span>
+                          <span>{t(opt.labelKey)}</span>
                           {active && <Check className="text-accent-soft h-4 w-4" />}
                         </span>
                         <span className="mt-0.5 text-[11.5px] text-zinc-400">
-                          {opt.detail}
+                          {t(opt.detailKey)}
                         </span>
                       </button>
                     );
@@ -552,17 +574,17 @@ export function SettingsView() {
                 </div>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-cyan-500/[0.07] px-3.5 py-2.5 ring-1 ring-cyan-500/20">
                   <span className="text-[12px] font-semibold text-cyan-200">
-                    Lossless local nativo
+                    {t("settings.losslessTitle")}
                   </span>
                   <span className="text-[11.5px] text-cyan-100/75">
-                    FLAC · WAV · ALAC · 16/24-bit · hasta 192 kHz
+                    {t("settings.losslessDetail")}
                   </span>
                 </div>
               </SettingCard>
 
               <SettingCard
-                title="Ecualizador de 5 bandas"
-                subtitle="Ajuste en tiempo real para audio de Spotify, YouTube, SoundCloud y archivos locales."
+                title={t("settings.eqTitle")}
+                subtitle={t("settings.eqSubtitle")}
                 right={
                   <Toggle
                     checked={settings.eqEnabled}
@@ -591,13 +613,13 @@ export function SettingsView() {
                               : "bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]"
                           }`}
                         >
-                          {preset.label}
+                          {t(preset.labelKey)}
                         </button>
                       );
                     })}
                     {settings.eqPreset === "custom" && (
                       <span className="accent-soft-bg text-accent-soft rounded-full px-3 py-1 text-[11.5px] font-semibold">
-                        Personalizado
+                        {t("settings.eqCustom")}
                       </span>
                     )}
                     <button
@@ -606,7 +628,7 @@ export function SettingsView() {
                       className="ml-auto inline-flex items-center gap-1 text-[11.5px] text-zinc-400 transition hover:text-white"
                     >
                       <RotateCcw className="h-3 w-3" />
-                      Restablecer
+                      {t("common.reset")}
                     </button>
                   </div>
 
@@ -623,7 +645,7 @@ export function SettingsView() {
                             min={-12}
                             max={12}
                             step={0.5}
-                            ariaLabel={`Banda ${bandLabel}`}
+                            ariaLabel={t("settings.eqBandAria", { band: bandLabel })}
                             formatTooltip={(v) => `${v > 0 ? `+${v}` : v} dB`}
                             onChange={(nextVal) => handleBandChange(idx, nextVal)}
                             className="flex-1 px-1 sm:px-1.5"
@@ -638,33 +660,33 @@ export function SettingsView() {
                 </div>
               </SettingCard>
 
-              <SettingCard title="Reproducción">
+              <SettingCard title={t("settings.playbackTitle")}>
                 <div className="divide-y divide-white/[0.06]">
                   <Toggle
                     checked={settings.normalizeVolume}
                     onChange={(v) => updateSettings({ normalizeVolume: v })}
-                    label="Normalización de volumen"
-                    description="Compresión suave para igualar canciones muy altas o muy bajas."
+                    label={t("settings.normalizeLabel")}
+                    description={t("settings.normalizeDesc")}
                   />
                   <Toggle
                     checked={settings.skipMusicIntros}
                     onChange={(v) => updateSettings({ skipMusicIntros: v })}
-                    label="Saltar intros sin música en YouTube"
-                    description="Omite automáticamente introducciones largas o escenas de videoclips."
+                    label={t("settings.skipIntrosLabel")}
+                    description={t("settings.skipIntrosDesc")}
                   />
                   <Toggle
                     checked={settings.lowRamBuffer}
                     onChange={(v) => updateSettings({ lowRamBuffer: v })}
-                    label="Modo ahorro de RAM (buffer 15s)"
-                    description="Reduce el buffer de audio para consumir menos memoria en equipos modestos."
+                    label={t("settings.lowRamLabel")}
+                    description={t("settings.lowRamDesc")}
                   />
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-3">
                     <div>
                       <p className="text-[13.5px] font-medium text-zinc-100">
-                        Velocidad de reproducción
+                        {t("settings.speedLabel")}
                       </p>
                       <p className="text-[12px] text-zinc-400">
-                        Ideal para sets largos, remixes o podcasts.
+                        {t("settings.speedDesc")}
                       </p>
                     </div>
                     <div className="flex items-center gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
@@ -717,8 +739,8 @@ export function SettingsView() {
             return (
               <>
                 <SettingCard
-                  title="Diseño de la interfaz"
-                  subtitle="Cambia la estructura, bordes y estética general del reproductor."
+                  title={t("settings.designTitle")}
+                  subtitle={t("settings.designSubtitle")}
                 >
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     {APP_THEME_LIST.map((theme) => {
@@ -741,7 +763,7 @@ export function SettingsView() {
                                 {theme.name}
                               </p>
                               <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-zinc-400">
-                                {theme.tagline}
+                                {t(THEME_TAGLINE_KEYS[theme.id])}
                               </p>
                             </div>
                             {active && (
@@ -758,8 +780,8 @@ export function SettingsView() {
 
                 {settings.appTheme === "liquid-glass" && (
                   <SettingCard
-                    title="Óptica de Liquid Glass"
-                    subtitle="Ajusta la refracción, dispersión cromática y brillo del cristal en tiempo real."
+                    title={t("settings.glassTitle")}
+                    subtitle={t("settings.glassSubtitle")}
                     right={
                       hasCustomGlass ? (
                         <button
@@ -775,7 +797,7 @@ export function SettingsView() {
                           className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.07] px-3 py-1.5 text-[11.5px] font-semibold text-zinc-200 transition hover:bg-white/[0.14]"
                         >
                           <RotateCcw className="h-3 w-3" />
-                          Restablecer cristal
+                          {t("settings.glassReset")}
                         </button>
                       ) : undefined
                     }
@@ -784,7 +806,7 @@ export function SettingsView() {
                       <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
                         <div className="flex items-center justify-between sm:w-36 sm:shrink-0">
                           <span className="text-[12.5px] font-medium text-zinc-200">
-                            Desenfoque
+                            {t("settings.glassBlur")}
                           </span>
                           <span className="sm:hidden text-[12px] tabular-nums text-zinc-300">
                             {settings.glassBlur} px
@@ -795,7 +817,7 @@ export function SettingsView() {
                           min={0}
                           max={32}
                           step={1}
-                          ariaLabel="Desenfoque Liquid Glass"
+                          ariaLabel={t("settings.glassBlur")}
                           formatTooltip={(v) => `${v} px`}
                           onChange={(v) => updateSettings({ glassBlur: v })}
                           className="flex-1 sm:px-1.5"
@@ -808,7 +830,7 @@ export function SettingsView() {
                       <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
                         <div className="flex items-center justify-between sm:w-36 sm:shrink-0">
                           <span className="text-[12.5px] font-medium text-zinc-200">
-                            Refracción
+                            {t("settings.glassRefraction")}
                           </span>
                           <span className="sm:hidden text-[12px] tabular-nums text-zinc-300">
                             {settings.glassRefraction}%
@@ -819,7 +841,7 @@ export function SettingsView() {
                           min={0}
                           max={100}
                           step={1}
-                          ariaLabel="Refracción Liquid Glass"
+                          ariaLabel={t("settings.glassRefraction")}
                           formatTooltip={(v) => `${v}%`}
                           onChange={(v) => updateSettings({ glassRefraction: v })}
                           className="flex-1 sm:px-1.5"
@@ -832,7 +854,7 @@ export function SettingsView() {
                       <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
                         <div className="flex items-center justify-between sm:w-36 sm:shrink-0">
                           <span className="text-[12.5px] font-medium text-zinc-200">
-                            Dispersión cromática
+                            {t("settings.glassDispersion")}
                           </span>
                           <span className="sm:hidden text-[12px] tabular-nums text-zinc-300">
                             {settings.glassDispersion}%
@@ -843,7 +865,7 @@ export function SettingsView() {
                           min={0}
                           max={100}
                           step={1}
-                          ariaLabel="Dispersión cromática Liquid Glass"
+                          ariaLabel={t("settings.glassDispersion")}
                           formatTooltip={(v) => `${v}%`}
                           onChange={(v) => updateSettings({ glassDispersion: v })}
                           className="flex-1 sm:px-1.5"
@@ -856,7 +878,7 @@ export function SettingsView() {
                       <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
                         <div className="flex items-center justify-between sm:w-36 sm:shrink-0">
                           <span className="text-[12.5px] font-medium text-zinc-200">
-                            Brillo especular
+                            {t("settings.glassGlare")}
                           </span>
                           <span className="sm:hidden text-[12px] tabular-nums text-zinc-300">
                             {settings.glassGlare}%
@@ -867,7 +889,7 @@ export function SettingsView() {
                           min={0}
                           max={100}
                           step={1}
-                          ariaLabel="Brillo especular Liquid Glass"
+                          ariaLabel={t("settings.glassGlare")}
                           formatTooltip={(v) => `${v}%`}
                           onChange={(v) => updateSettings({ glassGlare: v })}
                           className="flex-1 sm:px-1.5"
@@ -881,8 +903,8 @@ export function SettingsView() {
                 )}
 
                 <SettingCard
-                  title="Colores personalizados"
-                  subtitle="Elige exactamente cualquier color para el acento, el fondo y las superficies."
+                  title={t("settings.colorsTitle")}
+                  subtitle={t("settings.colorsSubtitle")}
                   right={
                     hasCustomColors ? (
                       <button
@@ -897,7 +919,7 @@ export function SettingsView() {
                         className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.07] px-3 py-1.5 text-[11.5px] font-semibold text-zinc-200 transition hover:bg-white/[0.14]"
                       >
                         <RotateCcw className="h-3 w-3" />
-                        Restablecer
+                        {t("common.reset")}
                       </button>
                     ) : undefined
                   }
@@ -906,8 +928,8 @@ export function SettingsView() {
                     <Toggle
                       checked={settings.dynamicAccent}
                       onChange={(v) => updateSettings({ dynamicAccent: v })}
-                      label="Acento dinámico según la canción"
-                      description="Extrae automáticamente el color predominante de la portada en reproducción."
+                      label={t("settings.dynamicAccentLabel")}
+                      description={t("settings.dynamicAccentDesc")}
                     />
                     {settings.dynamicAccent && (
                       <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-2.5 text-[11.5px] text-zinc-300">
@@ -920,15 +942,14 @@ export function SettingsView() {
                         />
                         {dynamicAccentColor && currentTrack ? (
                           <span className="truncate">
-                            Usando{" "}
-                            <span className="font-mono font-semibold text-white uppercase">
-                              {dynamicAccentColor}
-                            </span>{" "}
-                            de <strong className="text-white">{currentTrack.title}</strong>
+                            {t("settings.dynamicAccentUsing", {
+                              color: dynamicAccentColor.toUpperCase(),
+                              title: currentTrack.title,
+                            })}
                           </span>
                         ) : (
                           <span className="text-zinc-400">
-                            Sin portada activa · usando tu color de acento como respaldo
+                            {t("settings.dynamicAccentFallback")}
                           </span>
                         )}
                       </div>
@@ -939,9 +960,9 @@ export function SettingsView() {
                   <div className="mb-4 flex w-fit gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
                     {(
                       [
-                        { id: "accent", label: "Acento" },
-                        { id: "bg", label: "Fondo" },
-                        { id: "surface", label: "Superficies" },
+                        { id: "accent", label: t("settings.colorAccent") },
+                        { id: "bg", label: t("settings.colorBg") },
+                        { id: "surface", label: t("settings.colorSurface") },
                       ] as const
                     ).map((ch) => (
                       <button
@@ -961,7 +982,7 @@ export function SettingsView() {
 
                   {colorChannel === "accent" && settings.dynamicAccent && (
                     <p className="mb-2.5 text-[11.5px] text-zinc-400">
-                      Este color sirve como respaldo cuando la canción no tiene portada colorida.
+                      {t("settings.colorAccentFallbackHint")}
                     </p>
                   )}
 
@@ -979,15 +1000,15 @@ export function SettingsView() {
                   />
                 </SettingCard>
 
-                <SettingCard title="Interfaz y comportamiento">
+                <SettingCard title={t("settings.behaviorTitle")}>
                 <div className="divide-y divide-white/[0.06]">
                   <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
                     <div>
                       <p className="text-[13.5px] font-medium text-zinc-100">
-                        Densidad de listas
+                        {t("settings.densityLabel")}
                       </p>
                       <p className="text-[12px] text-zinc-400">
-                        Muestra más canciones en pantalla con el modo compacto.
+                        {t("settings.densityDesc")}
                       </p>
                     </div>
                     <div className="flex gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
@@ -1002,7 +1023,9 @@ export function SettingsView() {
                               : "text-zinc-400 hover:text-white"
                           }`}
                         >
-                          {d === "comfortable" ? "Cómoda" : "Compacta"}
+                          {d === "comfortable"
+                            ? t("settings.densityComfortable")
+                            : t("settings.densityCompact")}
                         </button>
                       ))}
                     </div>
@@ -1011,10 +1034,10 @@ export function SettingsView() {
                   <div className="flex flex-wrap items-center justify-between gap-3 py-3">
                     <div>
                       <p className="text-[13.5px] font-medium text-zinc-100">
-                        Animaciones
+                        {t("settings.motionLabel")}
                       </p>
                       <p className="text-[12px] text-zinc-400">
-                        Transiciones suaves al navegar entre vistas y paneles.
+                        {t("settings.motionDesc")}
                       </p>
                     </div>
                     <div className="flex gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
@@ -1029,7 +1052,9 @@ export function SettingsView() {
                               : "text-zinc-400 hover:text-white"
                           }`}
                         >
-                          {m === "smooth" ? "Fluidas" : "Reducidas"}
+                          {m === "smooth"
+                            ? t("settings.motionSmooth")
+                            : t("settings.motionReduced")}
                         </button>
                       ))}
                     </div>
@@ -1038,21 +1063,21 @@ export function SettingsView() {
                   <Toggle
                     checked={settings.ambientGlow}
                     onChange={(v) => updateSettings({ ambientGlow: v })}
-                    label="Brillo ambiental dinámico"
-                    description="Tinte sutil con la portada de la playlist y la barra de reproducción."
+                    label={t("settings.ambientGlowLabel")}
+                    description={t("settings.ambientGlowDesc")}
                   />
                   <Toggle
                     checked={settings.showHeroBanner}
                     onChange={(v) => updateSettings({ showHeroBanner: v })}
-                    label="Banner de bienvenida en Inicio"
-                    description="Ocultarlo deja más espacio para las playlists recomendadas."
+                    label={t("settings.heroBannerLabel")}
+                    description={t("settings.heroBannerDesc")}
                   />
                   {!isAndroid && (
                     <Toggle
                       checked={settings.openQueueOnStart}
                       onChange={(v) => updateSettings({ openQueueOnStart: v })}
-                      label="Abrir panel de Cola al iniciar"
-                      description="Controla si el panel derecho aparece abierto al lanzar la app."
+                      label={t("settings.openQueueLabel")}
+                      description={t("settings.openQueueDesc")}
                     />
                   )}
                 </div>
@@ -1067,24 +1092,63 @@ export function SettingsView() {
           {/* SISTEMA */}
           {settingsTab === "app" && (
             <>
+              <SettingCard
+                title={t("settings.languageTitle")}
+                subtitle={t("settings.languageSubtitle")}
+                right={<Languages className="h-4 w-4 text-zinc-400" />}
+              >
+                <div className="flex flex-wrap gap-2">
+                  {(["auto", ...SUPPORTED_LANGUAGES] as AppLanguage[]).map((opt) => {
+                    const active = (settings.language ?? "auto") === opt;
+                    const label =
+                      opt === "auto"
+                        ? t("settings.languageAuto", { lang: detectedLangLabel })
+                        : LANGUAGE_LABELS[opt];
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => updateSettings({ language: opt })}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold ring-1 transition ${
+                          active
+                            ? "bg-accent ring-transparent text-white"
+                            : "bg-white/[0.04] ring-white/[0.08] text-zinc-200 hover:bg-white/[0.1]"
+                        }`}
+                      >
+                        {active && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </SettingCard>
+
               {!isAndroid && (
-                <SettingCard title="Segundo plano">
-                  <Toggle
-                    checked={settings.closeToTray}
-                    onChange={(v) => updateSettings({ closeToTray: v })}
-                    label="Seguir sonando al cerrar la ventana"
-                    description="Al pulsar cerrar, Bodo pasa a la bandeja del sistema sin consumir GPU. Para salir usa clic derecho en su icono → Salir."
-                  />
+                <SettingCard title={t("settings.startupTitle")}>
+                  <div className="divide-y divide-white/[0.06]">
+                    <Toggle
+                      checked={settings.launchAtStartup}
+                      onChange={(v) => void toggleLaunchAtStartup(v)}
+                      label={t("settings.launchAtStartupLabel")}
+                      description={t("settings.launchAtStartupDesc")}
+                    />
+                    <Toggle
+                      checked={settings.closeToTray}
+                      onChange={(v) => updateSettings({ closeToTray: v })}
+                      label={t("settings.closeToTrayLabel")}
+                      description={t("settings.closeToTrayDesc")}
+                    />
+                  </div>
                 </SettingCard>
               )}
 
               <SettingCard
                 title={
                   isAndroid
-                    ? "Motor de audio YouTube (Nativo Android)"
-                    : "Motor de audio YouTube (yt-dlp)"
+                    ? t("settings.engineAndroidTitle")
+                    : t("settings.engineDesktopTitle")
                 }
-                subtitle="Reproduce solo el audio directo desde YouTube usando los metadatos de tus playlists de Spotify."
+                subtitle={t("settings.engineSubtitle")}
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div
@@ -1106,14 +1170,18 @@ export function SettingsView() {
                         }`}
                       />
                       {isAndroid
-                        ? "Listo · Audio directo nativo"
+                        ? t("settings.engineAndroidReady")
                         : ytDlpStatus?.available
-                          ? `Listo · v${ytDlpStatus.version}`
-                          : "Descarga automática"}
+                          ? t("settings.engineDesktopReady", {
+                              version: ytDlpStatus.version ?? "",
+                            })
+                          : t("settings.engineAutoDownload")}
                     </span>
                     {!isAndroid && ytDlpStatus?.available && (
                       <span className="text-[12px] text-zinc-500">
-                        {ytDlpStatus.source === "managed" ? "gestionado" : "sistema"}
+                        {ytDlpStatus.source === "managed"
+                          ? t("settings.engineManaged")
+                          : t("settings.engineSystem")}
                       </span>
                     )}
                   </div>
@@ -1129,44 +1197,44 @@ export function SettingsView() {
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       )}
                       {isUpdatingYtDlp
-                        ? "Descargando..."
+                        ? t("settings.downloading")
                         : ytDlpStatus?.available
-                          ? "Actualizar"
-                          : "Instalar"}
+                          ? t("common.update")
+                          : t("common.install")}
                     </button>
                   )}
                 </div>
               </SettingCard>
 
               <SettingCard
-                title="Almacenamiento y mantenimiento"
-                subtitle="Todo se guarda localmente en tu dispositivo. La caché de audio se autolimita a 500 MB."
+                title={t("settings.storageTitle")}
+                subtitle={t("settings.storageSubtitle")}
               >
                 <div className="mb-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
                   <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.05]">
                     <p className="text-xl font-bold text-white tabular-nums">
                       {playlistsCount}
                     </p>
-                    <p className="text-[11px] text-zinc-400">Playlists</p>
+                    <p className="text-[11px] text-zinc-400">{t("common.playlists")}</p>
                   </div>
                   <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.05]">
                     <p className="text-xl font-bold text-white tabular-nums">
                       {localCount}
                     </p>
-                    <p className="text-[11px] text-zinc-400">Música local</p>
+                    <p className="text-[11px] text-zinc-400">{t("settings.statLocal")}</p>
                   </div>
                   <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.05]">
                     <p className="text-xl font-bold text-white tabular-nums">
                       {likesCount}
                     </p>
-                    <p className="text-[11px] text-zinc-400">Me gusta</p>
+                    <p className="text-[11px] text-zinc-400">{t("common.liked")}</p>
                   </div>
                   <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.05]">
                     <p className="text-xl font-bold text-white tabular-nums">
                       {formatBytes(cacheBytes)}
                     </p>
                     <p className="text-[11px] text-zinc-400">
-                      Caché ({cacheFiles})
+                      {t("settings.statCache", { count: cacheFiles })}
                     </p>
                   </div>
                 </div>
@@ -1183,7 +1251,7 @@ export function SettingsView() {
                     ) : (
                       <HardDrive className="h-3.5 w-3.5" />
                     )}
-                    Limpiar caché de audio
+                    {t("settings.clearAudioCache")}
                   </button>
                   <button
                     type="button"
@@ -1192,7 +1260,7 @@ export function SettingsView() {
                     className="inline-flex items-center gap-2 rounded-full bg-white/[0.07] px-4 py-2 text-[12.5px] font-semibold text-zinc-100 transition hover:bg-white/[0.13] disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    Limpiar historial
+                    {t("settings.clearHistory")}
                   </button>
                   <button
                     type="button"
@@ -1200,7 +1268,7 @@ export function SettingsView() {
                     className="inline-flex items-center gap-2 rounded-full bg-white/[0.07] px-4 py-2 text-[12.5px] font-semibold text-zinc-100 transition hover:bg-white/[0.13]"
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
-                    Recargar Inicio
+                    {t("settings.reloadHome")}
                   </button>
                   <button
                     type="button"
@@ -1208,21 +1276,23 @@ export function SettingsView() {
                     className="inline-flex items-center gap-2 rounded-full bg-white/[0.05] px-4 py-2 text-[12.5px] font-medium text-zinc-300 transition hover:bg-red-500/15 hover:text-red-300"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
-                    Restablecer ajustes
+                    {t("settings.resetSettings")}
                   </button>
                 </div>
               </SettingCard>
 
               <SettingCard
-                title="Spotify Web API (respaldo avanzado)"
-                subtitle="Modo automático activo: las playlists completas (+100 canciones) se importan sin API key."
+                title={t("settings.spotifyBackupTitle")}
+                subtitle={t("settings.spotifyBackupSubtitle")}
                 right={
                   <button
                     type="button"
                     onClick={() => setShowSpotifyBackup((v) => !v)}
                     className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-3 py-1.5 text-[11.5px] font-semibold text-zinc-200 transition hover:bg-white/[0.12]"
                   >
-                    <span>{showSpotifyBackup ? "Ocultar" : "Configurar"}</span>
+                    <span>
+                      {showSpotifyBackup ? t("common.hide") : t("common.configure")}
+                    </span>
                     <ChevronDown
                       className={`h-3.5 w-3.5 transition-transform duration-200 ${
                         showSpotifyBackup ? "rotate-180" : ""
@@ -1239,11 +1309,13 @@ export function SettingsView() {
                   />
                   {spotifyApiStatus?.configured ? (
                     <span className="font-semibold text-emerald-300">
-                      Respaldo configurado ({spotifyApiStatus.clientIdPreview})
+                      {t("settings.spotifyConfigured", {
+                        preview: spotifyApiStatus.clientIdPreview ?? "",
+                      })}
                     </span>
                   ) : (
                     <span className="text-zinc-400">
-                      No necesario · solo úsalo si quieres credenciales propias de respaldo
+                      {t("settings.spotifyNotNeeded")}
                     </span>
                   )}
                 </div>
@@ -1258,14 +1330,14 @@ export function SettingsView() {
                         type="text"
                         value={spotifyClientId}
                         onChange={(e) => setSpotifyClientId(e.target.value)}
-                        placeholder="Client ID de Spotify"
+                        placeholder={t("settings.spotifyClientId")}
                         className="h-10 rounded-xl bg-[#0d0e13] px-3.5 text-[12.5px] text-white placeholder-zinc-500 ring-1 ring-white/10 outline-none focus:ring-emerald-500/60"
                       />
                       <input
                         type="password"
                         value={spotifyClientSecret}
                         onChange={(e) => setSpotifyClientSecret(e.target.value)}
-                        placeholder="Client Secret de Spotify"
+                        placeholder={t("settings.spotifyClientSecret")}
                         className="h-10 rounded-xl bg-[#0d0e13] px-3.5 text-[12.5px] text-white placeholder-zinc-500 ring-1 ring-white/10 outline-none focus:ring-emerald-500/60"
                       />
                     </div>
@@ -1283,7 +1355,7 @@ export function SettingsView() {
                         {isSavingSpotifyApi && (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         )}
-                        Guardar y verificar
+                        {t("settings.spotifySaveVerify")}
                       </button>
 
                       {spotifyApiStatus?.configured && (
@@ -1293,7 +1365,7 @@ export function SettingsView() {
                           onClick={() => void saveSpotifyCredentials("", "")}
                           className="rounded-full bg-white/[0.06] px-4 py-2 text-[12.5px] font-medium text-zinc-300 transition hover:bg-red-500/15 hover:text-red-300"
                         >
-                          Eliminar credenciales
+                          {t("settings.spotifyRemove")}
                         </button>
                       )}
                     </div>
@@ -1303,11 +1375,11 @@ export function SettingsView() {
 
               {!isAndroid && (
                 <SettingCard
-                  title="Atajos de teclado"
-                  subtitle="Controla la reproducción rápidamente desde cualquier vista."
+                  title={t("settings.shortcutsTitle")}
+                  subtitle={t("settings.shortcutsSubtitle")}
                 >
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {SHORTCUTS.map((s) => (
+                    {shortcuts.map((s) => (
                       <div
                         key={s.keys}
                         className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.025] px-3.5 py-2 ring-1 ring-white/[0.05]"
@@ -1331,8 +1403,8 @@ export function SettingsView() {
           {settingsTab === "about" && (
             <>
               <SettingCard
-                title="Actualizaciones"
-                subtitle="Descarga e instala nuevas versiones automáticamente desde GitHub Releases."
+                title={t("settings.updatesTitle")}
+                subtitle={t("settings.updatesSubtitle")}
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2.5">
@@ -1355,17 +1427,24 @@ export function SettingsView() {
                         }`}
                       />
                       {updateInfo?.hasUpdate
-                        ? `Nueva versión: v${updateInfo.latestVersion}`
+                        ? t("settings.updateStatusNew", {
+                            version: updateInfo.latestVersion,
+                          })
                         : updateInfo && !updateError
-                          ? `Estás al día · v${updateInfo.currentVersion}`
-                          : `Versión instalada: v${appInfo?.version ?? "1.0.0"}`}
+                          ? t("settings.updateStatusUpToDate", {
+                              version: updateInfo.currentVersion,
+                            })
+                          : t("settings.updateStatusInstalled", {
+                              version: appInfo?.version ?? "1.1.0",
+                            })}
                     </span>
                     {lastUpdateCheckAt && (
                       <span className="text-[11.5px] text-zinc-500">
-                        Última revisión:{" "}
-                        {new Date(lastUpdateCheckAt).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
+                        {t("settings.lastCheck", {
+                          time: new Date(lastUpdateCheckAt).toLocaleTimeString(
+                            localeTag,
+                            { hour: "2-digit", minute: "2-digit" },
+                          ),
                         })}
                       </span>
                     )}
@@ -1378,7 +1457,9 @@ export function SettingsView() {
                         onClick={openUpdateModal}
                         className="bg-accent accent-shadow inline-flex items-center gap-2 rounded-full px-4 py-2 text-[12.5px] font-bold text-white transition active:scale-95"
                       >
-                        Actualizar a v{updateInfo.latestVersion}
+                        {t("settings.updateToVersion", {
+                          version: updateInfo.latestVersion,
+                        })}
                       </button>
                     )}
 
@@ -1394,8 +1475,8 @@ export function SettingsView() {
                         <RefreshCw className="h-3.5 w-3.5" />
                       )}
                       {isCheckingUpdates
-                        ? "Buscando..."
-                        : "Buscar actualizaciones"}
+                        ? t("settings.checkingUpdates")
+                        : t("settings.checkUpdates")}
                     </button>
                   </div>
                 </div>
@@ -1406,17 +1487,37 @@ export function SettingsView() {
                   </p>
                 )}
 
-                <div className="mt-4 border-t border-white/[0.06] pt-2">
+                <div className="mt-4 divide-y divide-white/[0.06] border-t border-white/[0.06] pt-1">
                   <Toggle
                     checked={settings.autoCheckUpdates}
-                    onChange={(v) => updateSettings({ autoCheckUpdates: v })}
-                    label="Buscar actualizaciones automáticamente al abrir"
-                    description="Te avisará con un cuadro en pantalla cuando haya una nueva versión disponible."
+                    onChange={(v) =>
+                      updateSettings({
+                        autoCheckUpdates: v,
+                        autoInstallUpdates: v ? settings.autoInstallUpdates : false,
+                      })
+                    }
+                    label={t("settings.autoCheckLabel")}
+                    description={t("settings.autoCheckDesc")}
+                  />
+                  <Toggle
+                    checked={settings.autoInstallUpdates}
+                    onChange={(v) =>
+                      updateSettings({
+                        autoInstallUpdates: v,
+                        ...(v ? { autoCheckUpdates: true } : {}),
+                      })
+                    }
+                    label={t("settings.autoInstallLabel")}
+                    description={
+                      isAndroid
+                        ? t("settings.autoInstallDescAndroid")
+                        : t("settings.autoInstallDescDesktop")
+                    }
                   />
                 </div>
               </SettingCard>
 
-              <SettingCard title="Acerca de Bodo">
+              <SettingCard title={t("settings.aboutTitle")}>
                 <div className="flex flex-wrap items-center gap-4 border-b border-white/[0.06] pb-5">
                   <img
                     src={appLogo}
@@ -1429,17 +1530,17 @@ export function SettingsView() {
                         Bodo
                       </p>
                       <span className="accent-soft-bg text-accent-soft rounded-full px-2.5 py-0.5 text-[11px] font-bold">
-                        v{appInfo?.version ?? "1.0.0"}
+                        v{appInfo?.version ?? "1.1.0"}
                       </span>
                     </div>
                     <p className="mt-1 text-[13px] text-zinc-400">
-                      Reproductor nativo para SoundCloud, Spotify, YouTube y música local.
+                      {t("settings.aboutTagline")}
                     </p>
                   </div>
                 </div>
 
                 <div className="mt-4 flex flex-wrap gap-2">
-                  {CAPABILITIES.map((cap) => (
+                  {capabilities.map((cap) => (
                     <span
                       key={cap}
                       className="rounded-full bg-white/[0.05] px-3 py-1 text-[11.5px] font-medium text-zinc-200 ring-1 ring-white/[0.07]"
@@ -1451,15 +1552,15 @@ export function SettingsView() {
 
                 <div className="mt-5 flex flex-col gap-3 text-[13px] text-zinc-300">
                   <div className="flex justify-between border-b border-white/[0.06] pb-2">
-                    <span className="text-zinc-400">Sistema</span>
+                    <span className="text-zinc-400">{t("common.system")}</span>
                     <span className="font-semibold capitalize text-white">
                       {appInfo?.os ?? "Windows"}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-zinc-400">Versión</span>
+                    <span className="text-zinc-400">{t("common.version")}</span>
                     <span className="font-semibold text-white">
-                      {appInfo?.version ?? "1.0.0"}
+                      {appInfo?.version ?? "1.1.0"}
                     </span>
                   </div>
                 </div>

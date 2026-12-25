@@ -55,7 +55,146 @@ const APP_DISPLAY_NAME: &str = "Bodo";
 #[cfg(windows)]
 const APP_USER_MODEL_ID: &str = "com.bodo.app";
 #[cfg(windows)]
+const AUTOSTART_RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+#[cfg(windows)]
+const AUTOSTART_VALUE_NAME: &str = "Bodo";
+#[cfg(windows)]
 const APP_ICON_ICO: &[u8] = include_bytes!("../icons/icon.ico");
+
+#[cfg(windows)]
+fn utf16_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(windows)]
+pub fn get_launch_at_startup() -> Result<bool, String> {
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_READ, REG_VALUE_TYPE, RegCloseKey, RegOpenKeyExW,
+        RegQueryValueExW,
+    };
+    use windows::core::PCWSTR;
+
+    let subkey = utf16_null(AUTOSTART_RUN_SUBKEY);
+    let value_name = utf16_null(AUTOSTART_VALUE_NAME);
+    let mut hkey = HKEY::default();
+
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            Some(0),
+            KEY_READ,
+            &mut hkey,
+        )
+    };
+    if status.0 != 0 {
+        return Ok(false);
+    }
+
+    let mut kind = REG_VALUE_TYPE::default();
+    let mut size: u32 = 0;
+    let q = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(value_name.as_ptr()),
+            None,
+            Some(&mut kind),
+            None,
+            Some(&mut size),
+        )
+    };
+    let _ = unsafe { RegCloseKey(hkey) };
+    Ok(q.0 == 0 && size > 2)
+}
+
+#[cfg(not(windows))]
+pub fn get_launch_at_startup() -> Result<bool, String> {
+    Ok(false)
+}
+
+#[cfg(windows)]
+pub fn set_launch_at_startup(enabled: bool) -> Result<bool, String> {
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
+        RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW,
+    };
+    use windows::core::PCWSTR;
+
+    let subkey = utf16_null(AUTOSTART_RUN_SUBKEY);
+    let value_name = utf16_null(AUTOSTART_VALUE_NAME);
+
+    if enabled {
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("No se pudo obtener la ruta de Bodo: {e}"))?;
+        let exe_clean = crate::local_music::strip_windows_verbatim_prefix(&exe.to_string_lossy());
+        let cmd = format!("\"{exe_clean}\" --autostart");
+        let wide_val = utf16_null(&cmd);
+        let bytes = unsafe {
+            std::slice::from_raw_parts(wide_val.as_ptr().cast::<u8>(), wide_val.len() * 2)
+        };
+
+        let mut hkey = HKEY::default();
+        let status = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(subkey.as_ptr()),
+                Some(0),
+                None,
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE,
+                None,
+                &mut hkey,
+                None,
+            )
+        };
+        if status.0 != 0 {
+            return Err(format!(
+                "No se pudo abrir la clave de inicio de Windows (código {})",
+                status.0
+            ));
+        }
+
+        let set_status = unsafe {
+            RegSetValueExW(
+                hkey,
+                PCWSTR(value_name.as_ptr()),
+                Some(0),
+                REG_SZ,
+                Some(bytes),
+            )
+        };
+        let _ = unsafe { RegCloseKey(hkey) };
+        if set_status.0 != 0 {
+            return Err(format!(
+                "No se pudo guardar la entrada de inicio (código {})",
+                set_status.0
+            ));
+        }
+        Ok(true)
+    } else {
+        let mut hkey = HKEY::default();
+        let status = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(subkey.as_ptr()),
+                Some(0),
+                KEY_SET_VALUE,
+                &mut hkey,
+            )
+        };
+        if status.0 != 0 {
+            return Ok(false);
+        }
+        let _ = unsafe { RegDeleteValueW(hkey, PCWSTR(value_name.as_ptr())) };
+        let _ = unsafe { RegCloseKey(hkey) };
+        Ok(false)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_launch_at_startup(_enabled: bool) -> Result<bool, String> {
+    Ok(false)
+}
 
 #[cfg(windows)]
 pub struct WindowsNativeState {
@@ -120,6 +259,11 @@ pub fn init_windows_native(app: &App) {
         let _ = window.with_webview(move |webview| unsafe {
             harden_webview2(webview.controller(), &state_for_wv);
         });
+
+        if std::env::args().any(|a| a == "--autostart") {
+            let _ = window.minimize();
+            apply_background_visibility(&window, true);
+        }
     }
 
     start_audio_session_monitor(state);

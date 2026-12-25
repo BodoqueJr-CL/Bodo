@@ -31,6 +31,8 @@ import {
 } from "lucide-react";
 import QRCode from "qrcode";
 import { useEffect, useRef, useState } from "react";
+import { useI18n } from "../i18n/useI18n";
+import type { TranslationKey } from "../i18n";
 import { formatDuration, resolveThumbnailSrc } from "../services/soundcloud";
 import {
   parseBackupJson,
@@ -60,15 +62,19 @@ function DeviceOsIcon({ os, className }: { os: string; className?: string }) {
   return <Laptop className={className} />;
 }
 
-function formatRelativeTime(ts?: number | null): string {
-  if (!ts) return "Sin sincronizar aún";
+function formatRelativeTime(
+  ts: number | null | undefined,
+  t: (k: TranslationKey, params?: Record<string, string | number>) => string,
+  localeTag: string,
+): string {
+  if (!ts) return t("sync.neverSynced");
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return "Hace unos segundos";
+  if (diffSec < 60) return t("sync.justNow");
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `Hace ${diffMin} min`;
+  if (diffMin < 60) return t("sync.minsAgo", { n: diffMin });
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `Hace ${diffHr} h`;
-  return new Date(ts).toLocaleDateString();
+  if (diffHr < 24) return t("sync.hrsAgo", { n: diffHr });
+  return new Date(ts).toLocaleDateString(localeTag);
 }
 
 function MiniToggle({
@@ -111,6 +117,7 @@ function MiniToggle({
 }
 
 export function SyncPanel() {
+  const { t, localeTag } = useI18n();
   const syncConfig = usePlayerStore((s) => s.syncConfig);
   const pairedDevices = usePlayerStore((s) => s.pairedDevices);
   const discoveredPeers = usePlayerStore((s) => s.discoveredPeers);
@@ -434,7 +441,7 @@ export function SyncPanel() {
                     <button
                       type="submit"
                       className="rounded-md bg-white/10 p-1 text-emerald-300"
-                      aria-label="Guardar nombre"
+                      aria-label={t("sync.saveName")}
                     >
                       <Check className="h-3.5 w-3.5" />
                     </button>
@@ -447,7 +454,7 @@ export function SyncPanel() {
                     <button
                       type="button"
                       onClick={() => setEditingName(true)}
-                      title="Renombrar este dispositivo"
+                      title={t("sync.renameDevice")}
                       className="rounded-md p-1 text-zinc-500 transition hover:bg-white/[0.07] hover:text-zinc-200"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
@@ -463,13 +470,13 @@ export function SyncPanel() {
                 ) : (
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[10.5px] font-semibold text-zinc-400 ring-1 ring-white/[0.08]">
                     <WifiOff className="h-3 w-3" />
-                    Desactivado
+                    {t("sync.disabled")}
                   </span>
                 )}
               </div>
 
               <p className="mt-0.5 text-[12px] text-zinc-400">
-                Sincronización directa de playlists y continuidad de audio PC ↔ Android en tu Wi-Fi local.
+                {t("sync.headerSubtitle")}
               </p>
             </div>
           </div>
@@ -482,7 +489,7 @@ export function SyncPanel() {
               className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.07] px-3.5 py-2 text-[12px] font-semibold text-zinc-100 transition hover:bg-white/[0.14] active:scale-95 disabled:opacity-50"
             >
               <Radar className={`h-3.5 w-3.5 ${isScanningPeers ? "animate-spin text-accent-soft" : ""}`} />
-              {isScanningPeers ? "Buscando..." : "Buscar en Wi-Fi"}
+              {isScanningPeers ? t("sync.scanning") : t("sync.scanWifi")}
             </button>
 
             <button
@@ -500,26 +507,26 @@ export function SyncPanel() {
               }`}
             >
               <Power className="h-3.5 w-3.5" />
-              {syncServerInfo?.running ? "Pausar" : "Activar"}
+              {syncServerInfo?.running ? t("sync.pause") : t("sync.enable")}
             </button>
           </div>
         </div>
 
         <div className="mt-3.5 flex flex-wrap items-center gap-2 text-[11.5px]">
           <span className="rounded-full bg-white/[0.05] px-2.5 py-1 text-zinc-200 ring-1 ring-white/[0.07]">
-            {playlistsCount} playlists
+            {t("sync.playlistsCount", { count: playlistsCount })}
           </span>
           <span className="rounded-full bg-white/[0.05] px-2.5 py-1 text-zinc-200 ring-1 ring-white/[0.07]">
-            {likesCount} Me gusta
+            {t("sync.likesCount", { count: likesCount })}
           </span>
           {pinnedCount > 0 && (
             <span className="rounded-full bg-white/[0.05] px-2.5 py-1 text-zinc-200 ring-1 ring-white/[0.07]">
-              {pinnedCount} versiones guardadas
+              {t("sync.pinnedCount", { count: pinnedCount })}
             </span>
           )}
           {syncServerInfo?.running && (
             <span className="ml-auto font-mono text-[11.5px] font-semibold text-zinc-300">
-              PIN actual:{" "}
+              {t("sync.currentPin")}{" "}
               <strong className="text-accent-soft tracking-wider">
                 {syncServerInfo.pin.slice(0, 3)} {syncServerInfo.pin.slice(3)}
               </strong>
@@ -541,10 +548,10 @@ export function SyncPanel() {
           <div>
             <h3 className="flex items-center gap-2 text-[15px] font-bold text-white">
               <ArrowLeftRight className="text-accent-soft h-4 w-4" />
-              Dispositivos vinculados
+              {t("sync.pairedTitle")}
             </h3>
             <p className="mt-0.5 text-[12px] text-zinc-400">
-              Sigue escuchando tu música entre teléfono y PC en el segundo exacto, controla la reproducción o sincroniza playlists con un toque.
+              {t("sync.pairedSubtitle")}
             </p>
           </div>
           {pairedDevices.length > 0 && (
@@ -558,10 +565,10 @@ export function SyncPanel() {
           <div className="mt-4 rounded-xl border border-dashed border-white/[0.1] bg-black/20 px-4 py-6 text-center">
             <Wifi className="mx-auto mb-2 h-6 w-6 text-zinc-500" />
             <p className="text-[13px] font-semibold text-zinc-200">
-              Aún no hay dispositivos vinculados
+              {t("sync.pairedEmptyTitle")}
             </p>
             <p className="mt-1 text-[12px] text-zinc-400">
-              Abre Bodo en tu PC y en tu teléfono en el mismo Wi-Fi: aparecerán automáticamente aquí abajo o puedes vincular con el QR / PIN una sola vez.
+              {t("sync.pairedEmptyBody")}
             </p>
           </div>
         ) : (
@@ -613,14 +620,14 @@ export function SyncPanel() {
                                 isOnline ? "bg-emerald-400" : "bg-zinc-500"
                               }`}
                             />
-                            {isOnline ? "En línea" : "Sin conexión"}
+                            {isOnline ? t("sync.online") : t("sync.offline")}
                           </span>
                         </div>
                         <p className="mt-0.5 truncate text-[11.5px] text-zinc-400">
                           {live?.os || dev.os} · {live?.ip || dev.lastIp}
                           {isOnline && live
-                            ? ` · ${live.playlistsCount} playlists · ${live.likesCount} Me gusta`
-                            : ` · ${formatRelativeTime(dev.lastSyncAt)}`}
+                            ? ` · ${t("sync.playlistsCount", { count: live.playlistsCount })} · ${t("sync.likesCount", { count: live.likesCount })}`
+                            : ` · ${formatRelativeTime(dev.lastSyncAt, t, localeTag)}`}
                         </p>
                       </div>
                     </div>
@@ -628,8 +635,8 @@ export function SyncPanel() {
                     <button
                       type="button"
                       onClick={() => void unpairDevice(dev.deviceId)}
-                      title="Desvincular dispositivo"
-                      aria-label="Desvincular dispositivo"
+                      title={t("sync.unpair")}
+                      aria-label={t("sync.unpair")}
                       className="rounded-full p-2 text-zinc-500 transition hover:bg-red-500/15 hover:text-red-300"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -657,8 +664,8 @@ export function SyncPanel() {
                           <div className="flex items-center gap-1.5">
                             <span className="text-accent-soft text-[10px] font-bold tracking-wider uppercase">
                               {remotePlayback.isPlaying
-                                ? "Sonando allá"
-                                : "En pausa allá"}
+                                ? t("sync.playingThere")
+                                : t("sync.pausedThere")}
                             </span>
                             <span className="text-[10.5px] tabular-nums text-zinc-400">
                               · {formatDuration(remotePlayback.positionMs)} /{" "}
@@ -680,7 +687,7 @@ export function SyncPanel() {
                             onClick={() =>
                               void controlRemoteDevice(dev.deviceId, "prev")
                             }
-                            title="Anterior allá"
+                            title={t("sync.prevThere")}
                             className="rounded-full p-1.5 text-zinc-300 transition hover:bg-white/10 hover:text-white active:scale-90"
                           >
                             <SkipBack className="h-4 w-4 fill-current" />
@@ -691,7 +698,9 @@ export function SyncPanel() {
                               void controlRemoteDevice(dev.deviceId, "toggle")
                             }
                             title={
-                              remotePlayback.isPlaying ? "Pausar allá" : "Reproducir allá"
+                              remotePlayback.isPlaying
+                                ? t("sync.pauseThere")
+                                : t("sync.playThere")
                             }
                             className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-zinc-950 shadow transition active:scale-90"
                           >
@@ -706,7 +715,7 @@ export function SyncPanel() {
                             onClick={() =>
                               void controlRemoteDevice(dev.deviceId, "next")
                             }
-                            title="Siguiente allá"
+                            title={t("sync.nextThere")}
                             className="rounded-full p-1.5 text-zinc-300 transition hover:bg-white/10 hover:text-white active:scale-90"
                           >
                             <SkipForward className="h-4 w-4 fill-current" />
@@ -717,7 +726,9 @@ export function SyncPanel() {
                       {/* Barra de volumen remota */}
                       <div className="mt-2.5 flex items-center gap-2.5 border-t border-white/[0.06] pt-2">
                         <Volume2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                        <span className="text-[11px] text-zinc-400">Volumen remoto</span>
+                        <span className="text-[11px] text-zinc-400">
+                          {t("sync.remoteVolume")}
+                        </span>
                         <SmoothSlider
                           value={remotePlayback.volume ?? 0.72}
                           min={0}
@@ -752,7 +763,7 @@ export function SyncPanel() {
                           ) : (
                             <ArrowDownToLine className="h-3.5 w-3.5" />
                           )}
-                          Seguir escuchando aquí
+                          {t("sync.continueHere")}
                         </button>
                       )}
 
@@ -772,7 +783,7 @@ export function SyncPanel() {
                         ) : (
                           <Send className="h-3.5 w-3.5" />
                         )}
-                        Pasar mi música allá
+                        {t("sync.sendThere")}
                       </button>
                     </div>
                   )}
@@ -783,9 +794,9 @@ export function SyncPanel() {
                       <div className="flex items-center gap-1 rounded-full bg-black/30 p-0.5 ring-1 ring-white/[0.06]">
                         {(
                           [
-                            { id: "merge", label: "Combinar" },
-                            { id: "push", label: "Enviar" },
-                            { id: "pull", label: "Traer" },
+                            { id: "merge", label: t("sync.modeMerge") },
+                            { id: "push", label: t("sync.modePush") },
+                            { id: "pull", label: t("sync.modePull") },
                           ] as const
                         ).map((opt) => (
                           <button
@@ -825,7 +836,7 @@ export function SyncPanel() {
                         ) : (
                           <RefreshCw className="h-3.5 w-3.5" />
                         )}
-                        Sincronizar playlists
+                        {t("sync.syncPlaylists")}
                       </button>
                     </div>
                   )}
@@ -843,10 +854,10 @@ export function SyncPanel() {
             <div>
               <h3 className="flex items-center gap-2 text-[15px] font-bold text-white">
                 <Radar className="text-accent-soft h-4 w-4" />
-                Encontrados en tu Wi-Fi
+                {t("sync.foundWifiTitle")}
               </h3>
               <p className="mt-0.5 text-[12px] text-zinc-400">
-                Detectados automáticamente. Pulsa Vincular e ingresa su PIN de 6 dígitos una sola vez.
+                {t("sync.foundWifiSubtitle")}
               </p>
             </div>
           </div>
@@ -887,7 +898,7 @@ export function SyncPanel() {
                         className="bg-accent inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-bold text-white transition active:scale-95"
                       >
                         <Link2 className="h-3.5 w-3.5" />
-                        Vincular
+                        {t("sync.pair")}
                       </button>
                     )}
                   </div>
@@ -907,7 +918,7 @@ export function SyncPanel() {
                         autoFocus
                         value={pairingPin}
                         onChange={(e) => setPairingPin(e.target.value)}
-                        placeholder="PIN de 6 dígitos"
+                        placeholder={t("sync.pinPlaceholder")}
                         className="bodo-input h-9 w-36 rounded-xl px-3 font-mono text-[13px] tracking-widest text-white placeholder-zinc-500 ring-1 ring-white/15 outline-none focus:ring-[var(--sc-accent)]/70"
                       />
                       <button
@@ -916,14 +927,14 @@ export function SyncPanel() {
                         className="bg-accent inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-[12px] font-bold text-white transition active:scale-95 disabled:opacity-50"
                       >
                         {isSyncBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                        Confirmar y sincronizar
+                        {t("sync.confirmAndSync")}
                       </button>
                       <button
                         type="button"
                         onClick={() => setPairingPeerId(null)}
                         className="h-9 rounded-xl px-2.5 text-[12px] text-zinc-400 hover:text-white"
                       >
-                        Cancelar
+                        {t("common.cancel")}
                       </button>
                     </form>
                   )}
@@ -944,10 +955,10 @@ export function SyncPanel() {
           <div className="min-w-0">
             <h3 className="flex items-center gap-2 text-[15px] font-bold text-white">
               <QrCode className="text-accent-soft h-4 w-4" />
-              Vincular con código QR o IP manual
+              {t("sync.manualTitle")}
             </h3>
             <p className="mt-0.5 text-[12px] text-zinc-400">
-              Escanea el QR o escribe el PIN de 6 dígitos si tu router bloquea la detección automática.
+              {t("sync.manualSubtitle")}
             </p>
           </div>
           <ChevronDown
@@ -969,7 +980,7 @@ export function SyncPanel() {
                     : "text-zinc-400 hover:text-white"
                 }`}
               >
-                Mostrar mi QR y PIN
+                {t("sync.showQrPin")}
               </button>
               <button
                 type="button"
@@ -980,7 +991,7 @@ export function SyncPanel() {
                     : "text-zinc-400 hover:text-white"
                 }`}
               >
-                Escanear o ingresar IP
+                {t("sync.scanOrIp")}
               </button>
             </div>
 
@@ -1003,7 +1014,7 @@ export function SyncPanel() {
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <div className="rounded-xl bg-white/[0.04] px-3 py-2 ring-1 ring-white/[0.07]">
                         <p className="text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
-                          IP y puerto
+                          {t("sync.ipPort")}
                         </p>
                         <p className="mt-0.5 font-mono text-[13.5px] font-bold text-white">
                           {syncServerInfo.ip}:{syncServerInfo.port}
@@ -1012,7 +1023,7 @@ export function SyncPanel() {
 
                       <div className="rounded-xl bg-white/[0.04] px-3 py-2 ring-1 ring-white/[0.07]">
                         <p className="text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
-                          PIN de vinculación
+                          {t("sync.pairPin")}
                         </p>
                         <p className="text-accent-soft mt-0.5 font-mono text-[16px] font-extrabold tracking-[0.2em]">
                           {syncServerInfo.pin.slice(0, 3)} {syncServerInfo.pin.slice(3)}
@@ -1031,10 +1042,10 @@ export function SyncPanel() {
                         ) : (
                           <Copy className="h-3.5 w-3.5" />
                         )}
-                        {copied ? "Copiado" : "Copiar código"}
+                        {copied ? t("sync.copied") : t("sync.copyCode")}
                       </button>
                       <span className="text-[11px] text-zinc-500">
-                        Solo necesitas vincular una vez. Si Windows muestra Firewall, permite Red Privada.
+                        {t("sync.firewallHint")}
                       </span>
                     </div>
                   </div>
@@ -1042,7 +1053,7 @@ export function SyncPanel() {
               ) : (
                 <div className="rounded-xl bg-black/25 p-4 text-center">
                   <p className="text-[12.5px] text-zinc-300">
-                    Activa Bodo Connect arriba para generar tu QR y PIN de vinculación.
+                    {t("sync.enableFirst")}
                   </p>
                 </div>
               )
@@ -1059,12 +1070,12 @@ export function SyncPanel() {
                     {isScanningQr ? (
                       <>
                         <X className="h-3.5 w-3.5" />
-                        Cerrar cámara
+                        {t("sync.closeCamera")}
                       </>
                     ) : (
                       <>
                         <Camera className="h-3.5 w-3.5" />
-                        Escanear QR
+                        {t("sync.scanQr")}
                       </>
                     )}
                   </button>
@@ -1090,7 +1101,7 @@ export function SyncPanel() {
                 >
                   <div>
                     <label className="mb-1 block text-[11.5px] font-medium text-zinc-400">
-                      Código rápido (opcional)
+                      {t("sync.quickCode")}
                     </label>
                     <input
                       type="text"
@@ -1104,7 +1115,7 @@ export function SyncPanel() {
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                     <div className="col-span-2 sm:col-span-1">
                       <label className="mb-1 block text-[11.5px] font-medium text-zinc-400">
-                        Dirección IP
+                        {t("sync.ipAddress")}
                       </label>
                       <input
                         type="text"
@@ -1116,7 +1127,7 @@ export function SyncPanel() {
                     </div>
                     <div>
                       <label className="mb-1 block text-[11.5px] font-medium text-zinc-400">
-                        Puerto
+                        {t("sync.port")}
                       </label>
                       <input
                         type="number"
@@ -1128,7 +1139,7 @@ export function SyncPanel() {
                     </div>
                     <div>
                       <label className="mb-1 block text-[11.5px] font-medium text-zinc-400">
-                        PIN (6 dígitos)
+                        {t("sync.pin6")}
                       </label>
                       <input
                         type="text"
@@ -1159,7 +1170,7 @@ export function SyncPanel() {
                       ) : (
                         <Link2 className="h-4 w-4" />
                       )}
-                      {isSyncBusy ? "Vinculando..." : "Vincular y sincronizar"}
+                      {isSyncBusy ? t("sync.pairing") : t("sync.pairAndSync")}
                     </button>
                   </div>
                 </form>
@@ -1172,51 +1183,51 @@ export function SyncPanel() {
       {/* 5. OPCIONES DE SINCRONIZACIÓN Y CONTINUIDAD */}
       <section className="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
         <h3 className="text-[15px] font-bold text-white">
-          Opciones de sincronización y continuidad
+          {t("sync.optionsTitle")}
         </h3>
         <p className="mt-0.5 text-[12px] text-zinc-400">
-          Elige cómo se comportan tus dispositivos vinculados y qué datos se mantienen sincronizados.
+          {t("sync.optionsSubtitle")}
         </p>
 
         <div className="mt-3 divide-y divide-white/[0.06]">
           <MiniToggle
             checked={syncConfig.autoStartConnect}
             onChange={(v) => updateSyncConfig({ autoStartConnect: v })}
-            label="Activar Bodo Connect automáticamente al abrir"
-            description="Permite que tu PC y tu teléfono se detecten solos al estar en el mismo Wi-Fi."
+            label={t("sync.autoStartLabel")}
+            description={t("sync.autoStartDesc")}
           />
           <MiniToggle
             checked={syncConfig.autoSyncLibrary}
             onChange={(v) => updateSyncConfig({ autoSyncLibrary: v })}
-            label="Auto-sincronizar playlists y Me gusta en segundo plano"
-            description="Cada vez que agregues, edites o borres una canción, se actualiza en tu otro dispositivo."
+            label={t("sync.autoSyncLabel")}
+            description={t("sync.autoSyncDesc")}
           />
           <MiniToggle
             checked={syncConfig.handoffPauseSource}
             onChange={(v) => updateSyncConfig({ handoffPauseSource: v })}
-            label="Pausar el otro dispositivo al transferir música"
-            description="Al continuar una canción en tu PC o teléfono, el origen se pausa automáticamente."
+            label={t("sync.pauseSourceLabel")}
+            description={t("sync.pauseSourceDesc")}
           />
           <MiniToggle
             checked={syncConfig.handoffAutoAccept}
             onChange={(v) => updateSyncConfig({ handoffAutoAccept: v })}
-            label="Aceptar transferencias de música al instante"
-            description="Reproduce automáticamente aquí cuando envíes audio desde tu otro dispositivo vinculado."
+            label={t("sync.autoAcceptLabel")}
+            description={t("sync.autoAcceptDesc")}
           />
         </div>
 
         <div className="mt-4 border-t border-white/[0.06] pt-3.5">
           <p className="mb-2.5 text-[11.5px] font-semibold tracking-wider text-zinc-400 uppercase">
-            Qué datos sincronizar
+            {t("sync.whatToSync")}
           </p>
           <div className="flex flex-wrap gap-2">
             {(
               [
-                { key: "syncPlaylists", label: "Playlists" },
-                { key: "syncLikes", label: "Me gusta" },
-                { key: "syncHistory", label: "Historial" },
-                { key: "syncPinnedVersions", label: "Versiones YT guardadas" },
-                { key: "syncAppearance", label: "Diseño, colores y EQ" },
+                { key: "syncPlaylists", label: t("sync.dataPlaylists") },
+                { key: "syncLikes", label: t("sync.dataLikes") },
+                { key: "syncHistory", label: t("sync.dataHistory") },
+                { key: "syncPinnedVersions", label: t("sync.dataPinned") },
+                { key: "syncAppearance", label: t("sync.dataAppearance") },
               ] as const
             ).map((item) => {
               const active = syncConfig[item.key];
@@ -1243,10 +1254,10 @@ export function SyncPanel() {
       {/* 6. RESPALDO PORTÁTIL (.bodo.json) */}
       <section className="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
         <h3 className="text-[15px] font-bold text-white">
-          Respaldo portátil (.bodo.json)
+          {t("sync.backupTitle")}
         </h3>
         <p className="mt-0.5 text-[12px] text-zinc-400">
-          Si no estás en el mismo Wi-Fi, exporta tus playlists y Me gusta a un archivo y ábrelo en tu otro dispositivo.
+          {t("sync.backupSubtitle")}
         </p>
 
         <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
@@ -1256,7 +1267,7 @@ export function SyncPanel() {
             className="inline-flex items-center gap-2 rounded-full bg-white/[0.08] px-4 py-2 text-[12.5px] font-semibold text-white transition hover:bg-white/[0.15] active:scale-95"
           >
             <Download className="h-4 w-4" />
-            Exportar respaldo
+            {t("sync.exportBackup")}
           </button>
 
           <button
@@ -1265,7 +1276,7 @@ export function SyncPanel() {
             className="inline-flex items-center gap-2 rounded-full bg-white/[0.08] px-4 py-2 text-[12.5px] font-semibold text-white transition hover:bg-white/[0.15] active:scale-95"
           >
             <Upload className="h-4 w-4" />
-            Importar respaldo
+            {t("sync.importBackup")}
           </button>
 
           <input

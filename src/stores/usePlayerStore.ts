@@ -13,6 +13,7 @@ import {
   getAppInfo,
   getAudioCacheInfo,
   getHomeFeed,
+  getLaunchAtStartup,
   getSpotifyCredentialsStatus,
   getTrackLyrics,
   getYtDlpStatus,
@@ -24,8 +25,11 @@ import {
   resolveYouTubeAudioStream,
   searchSoundCloud,
   setCloseToTray,
+  setLaunchAtStartup,
   setSpotifyCredentials,
+  setTrayLabels,
 } from "../services/soundcloud";
+import { LOCALE_TAGS, resolveLanguage, translate } from "../i18n";
 import {
   buildPlaybackSnapshot,
   buildSyncPayload,
@@ -261,6 +265,7 @@ interface PlayerState {
   updateSettings: (partial: Partial<AppSettings>) => void;
   applyAppThemePreset: (themeId: AppThemeId) => void;
   setDynamicAccentColor: (hex: string | null) => void;
+  toggleLaunchAtStartup: (enabled: boolean) => Promise<void>;
   resetSettings: () => void;
   clearHistory: () => void;
   saveSpotifyCredentials: (clientId: string, clientSecret: string) => Promise<boolean>;
@@ -714,6 +719,7 @@ export const usePlayerStore = create<PlayerState>()(
       checkForAppUpdates: async (silent = false) => {
         if (get().isCheckingUpdates) return;
         set({ isCheckingUpdates: true, updateError: null });
+        const lang = resolveLanguage(get().settings.language);
         try {
           const result = await checkForUpdates();
           set({
@@ -726,17 +732,32 @@ export const usePlayerStore = create<PlayerState>()(
             const dismissed = get().dismissedUpdateVersion;
             if (!silent || dismissed !== result.latestVersion) {
               set({ isUpdateModalOpen: true });
+              if (
+                get().settings.autoInstallUpdates &&
+                result.assetUrl &&
+                result.assetName
+              ) {
+                get().showToast(
+                  translate(lang, "update.autoInstallToast", {
+                    version: result.latestVersion,
+                  }),
+                  "info",
+                );
+                void get().installAvailableUpdate();
+              }
             }
           } else if (!silent) {
             get().showToast(
-              `Tienes la última versión (v${result.currentVersion})`,
+              translate(lang, "update.upToDateToast", {
+                version: result.currentVersion,
+              }),
               "success",
             );
           }
         } catch (err) {
           const msg = formatErrorMessage(
             err,
-            "No se pudieron buscar actualizaciones.",
+            translate(lang, "update.checkError"),
           );
           set({ isCheckingUpdates: false, updateError: msg });
           if (!silent) {
@@ -765,18 +786,16 @@ export const usePlayerStore = create<PlayerState>()(
       retryAndroidApkInstall: () => {
         const path = get().downloadedUpdatePath;
         if (!path) return;
+        const lang = resolveLanguage(get().settings.language);
         const status = triggerAndroidApkInstall(path);
         if (status === "started") {
           set({ updateNeedsAndroidPermission: false });
         } else if (status === "needs_permission") {
           set({ updateNeedsAndroidPermission: true });
-          get().showToast(
-            "Activa «Permitir instalar apps desconocidas» y vuelve a tocar Instalar.",
-            "info",
-          );
+          get().showToast(translate(lang, "update.androidPermissionToast"), "info");
         } else {
           set({
-            updateError: "No se pudo abrir el instalador de Android. Usa el botón de GitHub.",
+            updateError: translate(lang, "update.androidLaunchError"),
           });
         }
       },
@@ -784,10 +803,10 @@ export const usePlayerStore = create<PlayerState>()(
       installAvailableUpdate: async () => {
         const info = get().updateInfo;
         if (!info || !info.hasUpdate || get().isInstallingUpdate) return;
+        const lang = resolveLanguage(get().settings.language);
         if (!info.assetUrl || !info.assetName) {
           set({
-            updateError:
-              "Este release no incluye un instalador automático para tu dispositivo. Ábrelo en GitHub.",
+            updateError: translate(lang, "update.noAssetError"),
           });
           return;
         }
@@ -801,7 +820,7 @@ export const usePlayerStore = create<PlayerState>()(
             downloadedBytes: 0,
             totalBytes: info.assetSize || 0,
             percent: 0,
-            message: "Preparando descarga...",
+            message: translate(lang, "update.stagePreparing"),
           },
         });
 
@@ -817,10 +836,7 @@ export const usePlayerStore = create<PlayerState>()(
                 updateNeedsAndroidPermission: true,
                 updateProgress: null,
               });
-              get().showToast(
-                "Activa «Instalar apps de esta fuente» y vuelve a tocar Instalar.",
-                "info",
-              );
+              get().showToast(translate(lang, "update.androidPermissionToast"), "info");
               return;
             }
             if (installStatus === "started") {
@@ -830,20 +846,19 @@ export const usePlayerStore = create<PlayerState>()(
             set({
               isInstallingUpdate: false,
               updateProgress: null,
-              updateError:
-                "No se pudo lanzar el instalador automáticamente. Ábrelo desde GitHub.",
+              updateError: translate(lang, "update.androidLaunchError"),
             });
             return;
           }
 
-          // Windows: Rust launches detached updater / installer and exits cleanly
+          // Windows: Rust launches passive Setup (/P /R /UPDATE) or exe replacer and exits cleanly
           set({
             updateProgress: {
               stage: "installing",
               downloadedBytes: info.assetSize || 0,
               totalBytes: info.assetSize || 0,
               percent: 100,
-              message: "Aplicando actualización y reiniciando Bodo...",
+              message: translate(lang, "update.stageInstalling"),
             },
           });
         } catch (err) {
@@ -852,7 +867,7 @@ export const usePlayerStore = create<PlayerState>()(
             updateProgress: null,
             updateError: formatErrorMessage(
               err,
-              "Error descargando la actualización.",
+              translate(lang, "update.checkError"),
             ),
           });
         }
@@ -1778,6 +1793,12 @@ export const usePlayerStore = create<PlayerState>()(
         applyThemeAttributes(settings, get().dynamicAccentColor);
         audioEngine.applyAudioSettings(settings);
         setCloseToTray(settings.closeToTray);
+        const resolvedLang = resolveLanguage(settings.language);
+        document.documentElement.lang = LOCALE_TAGS[resolvedLang];
+        setTrayLabels(
+          translate(resolvedLang, "app.trayShow"),
+          translate(resolvedLang, "app.trayQuit"),
+        );
         if (!settings.openQueueOnStart) {
           set({ isQueueOpen: false });
         }
@@ -1931,14 +1952,25 @@ export const usePlayerStore = create<PlayerState>()(
         void getAppInfo()
           .then((info) => {
             set({ appInfo: info });
+            if ((info.os || "").toLowerCase() === "windows") {
+              void getLaunchAtStartup()
+                .then((enabled) => {
+                  if (get().settings.launchAtStartup !== enabled) {
+                    set((state) => ({
+                      settings: { ...state.settings, launchAtStartup: enabled },
+                    }));
+                  }
+                })
+                .catch(() => {});
+            }
             // Auto-start Bodo Connect in background if enabled
             if (get().syncConfig.autoStartConnect) {
               void get().startLanSyncHost(true);
             }
             // Silent update check 2.8s after startup so launch stays instant
-            if (get().settings.autoCheckUpdates) {
+            if (get().settings.autoCheckUpdates || get().settings.autoInstallUpdates) {
               setTimeout(() => {
-                if (get().settings.autoCheckUpdates) {
+                if (get().settings.autoCheckUpdates || get().settings.autoInstallUpdates) {
                   void get().checkForAppUpdates(true);
                 }
               }, 2800);
@@ -2077,11 +2109,44 @@ export const usePlayerStore = create<PlayerState>()(
 
       updateSettings: (partial) => {
         const next: AppSettings = { ...get().settings, ...partial };
+        if (partial.autoInstallUpdates === true) {
+          next.autoCheckUpdates = true;
+        }
         set({ settings: next });
         applyThemeAttributes(next, get().dynamicAccentColor);
         audioEngine.applyAudioSettings(next);
         if (partial.closeToTray !== undefined) {
           setCloseToTray(next.closeToTray);
+        }
+        if (partial.language !== undefined) {
+          const resolvedLang = resolveLanguage(next.language);
+          document.documentElement.lang = LOCALE_TAGS[resolvedLang];
+          setTrayLabels(
+            translate(resolvedLang, "app.trayShow"),
+            translate(resolvedLang, "app.trayQuit"),
+          );
+        }
+      },
+
+      toggleLaunchAtStartup: async (enabled) => {
+        const lang = resolveLanguage(get().settings.language);
+        try {
+          const applied = await setLaunchAtStartup(enabled);
+          set((state) => ({
+            settings: { ...state.settings, launchAtStartup: applied },
+          }));
+          get().showToast(
+            translate(
+              lang,
+              applied ? "toast.startupEnabled" : "toast.startupDisabled",
+            ),
+            "success",
+          );
+        } catch (err) {
+          get().showToast(
+            formatErrorMessage(err, translate(lang, "toast.startupError")),
+            "error",
+          );
         }
       },
 
@@ -2103,16 +2168,26 @@ export const usePlayerStore = create<PlayerState>()(
 
       resetSettings: () => {
         const defaults = { ...DEFAULT_SETTINGS };
+        const lang = resolveLanguage(defaults.language);
         set({ settings: defaults, dynamicAccentColor: null });
         applyThemeAttributes(defaults, null);
         audioEngine.applyAudioSettings(defaults);
         setCloseToTray(defaults.closeToTray);
-        get().showToast("Ajustes restablecidos a valores por defecto", "info");
+        document.documentElement.lang = LOCALE_TAGS[lang];
+        setTrayLabels(
+          translate(lang, "app.trayShow"),
+          translate(lang, "app.trayQuit"),
+        );
+        if ((get().appInfo?.os ?? "").toLowerCase() === "windows") {
+          void setLaunchAtStartup(false).catch(() => {});
+        }
+        get().showToast(translate(lang, "toast.settingsReset"), "info");
       },
 
       clearHistory: () => {
+        const lang = resolveLanguage(get().settings.language);
         set({ history: [] });
-        get().showToast("Historial de reproducción limpio", "info");
+        get().showToast(translate(lang, "toast.historyCleared"), "info");
       },
 
       saveSpotifyCredentials: async (clientId, clientSecret) => {

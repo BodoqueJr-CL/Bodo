@@ -9,6 +9,8 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useI18n } from "../i18n/useI18n";
+import type { TranslationKey } from "../i18n";
 import {
   formatDuration,
   resolveYouTubeAudioStream,
@@ -19,31 +21,32 @@ import type { YouTubeCandidate, YouTubeSourceKind } from "../types/music";
 
 const SOURCE_BADGES: Record<
   YouTubeSourceKind,
-  { label: string; className: string }
+  { labelKey: TranslationKey; className: string }
 > = {
   ytmusic_song: {
-    label: "YT Music · Estudio",
+    labelKey: "source.ytmusic",
     className: "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30",
   },
   topic: {
-    label: "Topic · Oficial",
+    labelKey: "source.topic",
     className: "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/25",
   },
   official_audio: {
-    label: "Audio oficial",
+    labelKey: "source.officialAudio",
     className: "bg-white/[0.08] text-zinc-200 ring-1 ring-white/[0.12]",
   },
   music_video: {
-    label: "Videoclip",
+    labelKey: "source.musicVideo",
     className: "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/25",
   },
   other: {
-    label: "YouTube",
+    labelKey: "source.other",
     className: "bg-white/[0.06] text-zinc-400 ring-1 ring-white/[0.08]",
   },
 };
 
 export function AudioSourcePickerModal() {
+  const { t } = useI18n();
   const track = usePlayerStore((s) => s.sourcePickerTrack);
   const pinnedVersions = usePlayerStore((s) => s.pinnedYouTubeVersions);
   const audioQuality = usePlayerStore((s) => s.settings.audioQuality);
@@ -80,7 +83,7 @@ export function AudioSourcePickerModal() {
       if (seq !== searchSeqRef.current) return;
       setResults(items);
       if (items.length === 0) {
-        setError("No se encontraron versiones con esa búsqueda.");
+        setError(t("source.noResults"));
       }
     } catch (err) {
       if (seq !== searchSeqRef.current) return;
@@ -90,7 +93,7 @@ export function AudioSourcePickerModal() {
           ? err
           : err instanceof Error
             ? err.message
-            : "No se pudieron buscar versiones en YouTube.",
+            : t("source.searchError"),
       );
     } finally {
       if (seq === searchSeqRef.current) {
@@ -166,7 +169,7 @@ export function AudioSourcePickerModal() {
           ? err
           : err instanceof Error
             ? err.message
-            : "No se pudo cargar esta versión de YouTube.";
+            : t("source.loadError");
       setBlockedErrors((prev) => ({ ...prev, [cand.videoId]: msg }));
       setVerifyingVideoId(null);
     }
@@ -187,12 +190,12 @@ export function AudioSourcePickerModal() {
             <div className="flex flex-wrap items-center gap-2">
               <AudioLines className="text-accent h-4 w-4 shrink-0" />
               <h2 className="text-[15px] font-bold text-white">
-                Elegir versión de audio
+                {t("source.title")}
               </h2>
               {pinned && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30">
                   <Check className="h-2.5 w-2.5" strokeWidth={3} />
-                  Versión guardada
+                  {t("source.saved")}
                 </span>
               )}
             </div>
@@ -201,7 +204,7 @@ export function AudioSourcePickerModal() {
               {track.durationMs > 0 ? ` · ${formatDuration(track.durationMs)}` : ""}
             </p>
             <p className="mt-0.5 text-[11.5px] text-zinc-400">
-              Elige la versión correcta; quedará guardada al volver a reproducirla.
+              {t("source.subtitle")}
             </p>
             {pinned && (
               <button
@@ -210,14 +213,14 @@ export function AudioSourcePickerModal() {
                 className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:bg-white/[0.12] hover:text-white"
               >
                 <RotateCcw className="h-3 w-3" />
-                Restablecer automática
+                {t("source.resetAuto")}
               </button>
             )}
           </div>
           <button
             type="button"
             onClick={closeSourcePicker}
-            aria-label="Cerrar"
+            aria-label={t("common.close")}
             className="rounded-full p-1.5 text-zinc-400 transition hover:bg-white/[0.08] hover:text-white"
           >
             <X className="h-4 w-4" />
@@ -235,7 +238,7 @@ export function AudioSourcePickerModal() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar otra versión o pegar link de YouTube..."
+              placeholder={t("source.searchPlaceholder")}
               className="bodo-input h-9 w-full rounded-xl pr-3 pl-9 text-[12.5px] text-white placeholder-zinc-500 ring-1 ring-white/10 outline-none focus:ring-[var(--sc-accent)]/60"
             />
           </div>
@@ -245,7 +248,7 @@ export function AudioSourcePickerModal() {
             className="bg-accent inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-4 text-[12.5px] font-bold text-white transition active:scale-95 disabled:opacity-50"
           >
             {isLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            Buscar
+            {t("common.search")}
           </button>
         </form>
 
@@ -254,7 +257,7 @@ export function AudioSourcePickerModal() {
           {isLoading ? (
             <div className="flex flex-col items-center justify-center gap-2.5 py-12 text-zinc-400">
               <Loader2 className="text-accent h-5 w-5 animate-spin" />
-              <p className="text-[12.5px]">Buscando en YouTube Music y YouTube…</p>
+              <p className="text-[12.5px]">{t("source.searching")}</p>
             </div>
           ) : error ? (
             <div className="px-4 py-12 text-center text-[12.5px] text-zinc-400">
@@ -317,12 +320,12 @@ export function AudioSourcePickerModal() {
                             {isPinnedActive && (
                               <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-500 px-1.5 py-[1px] text-[9.5px] font-bold text-zinc-950 uppercase">
                                 <Check className="h-2.5 w-2.5" strokeWidth={3} />
-                                Guardada
+                                {t("source.savedBadge")}
                               </span>
                             )}
                             {isCurrentActive && (
                               <span className="bg-accent inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-[1px] text-[9.5px] font-bold text-white uppercase">
-                                En uso
+                                {t("source.inUseBadge")}
                               </span>
                             )}
                           </div>
@@ -334,11 +337,11 @@ export function AudioSourcePickerModal() {
                             <span
                               className={`inline-flex items-center rounded px-1.5 py-[1px] text-[9.5px] font-semibold ${badge.className}`}
                             >
-                              {badge.label}
+                              {t(badge.labelKey)}
                             </span>
                             {isVerifying && (
                               <span className="text-[10.5px] font-medium text-zinc-300">
-                                Comprobando y guardando…
+                                {t("source.verifying")}
                               </span>
                             )}
                           </div>
@@ -358,7 +361,7 @@ export function AudioSourcePickerModal() {
                           <AlertCircle className="h-3.5 w-3.5 shrink-0 text-red-300" />
                           <span>
                             {blockedMsg.toLowerCase().includes("bloque")
-                              ? "Bloqueada por YouTube — prueba otra opción"
+                              ? t("source.blockedError")
                               : blockedMsg}
                           </span>
                         </div>

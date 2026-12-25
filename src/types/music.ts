@@ -219,6 +219,8 @@ export type AppThemeId = "bodo" | "liquid-glass" | "greenify";
 export type InterfaceDensity = "comfortable" | "compact";
 export type MotionMode = "smooth" | "reduced";
 export type EqPreset = "flat" | "bass" | "electronic" | "vocal" | "lofi" | "custom";
+export type AppLanguage = "auto" | "es" | "en" | "pt" | "fr" | "de";
+export type ResolvedLanguage = Exclude<AppLanguage, "auto">;
 
 export interface AppSettings {
   audioQuality: AudioQuality;
@@ -240,7 +242,10 @@ export interface AppSettings {
   openQueueOnStart: boolean;
   skipMusicIntros: boolean;
   closeToTray: boolean;
+  launchAtStartup: boolean;
+  language: AppLanguage;
   autoCheckUpdates: boolean;
+  autoInstallUpdates: boolean;
   glassBlur: number;
   glassRefraction: number;
   glassDispersion: number;
@@ -275,7 +280,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   openQueueOnStart: true,
   skipMusicIntros: true,
   closeToTray: true,
+  launchAtStartup: false,
+  language: "auto",
   autoCheckUpdates: true,
+  autoInstallUpdates: false,
   glassBlur: 15,
   glassRefraction: 100,
   glassDispersion: 50,

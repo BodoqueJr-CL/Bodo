@@ -1,5 +1,6 @@
 import { Disc3, GripVertical, History, ListMusic, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useI18n } from "../i18n/useI18n";
 import {
   formatDuration,
   resolveMediaSrc,
@@ -10,6 +11,7 @@ import { EqualizerBars } from "./BrandLogo";
 import { LyricsView } from "./LyricsView";
 
 export function QueuePanel() {
+  const { t } = useI18n();
   const isQueueOpen = usePlayerStore((state) => state.isQueueOpen);
   const queueTab = usePlayerStore((state) => state.queueTab);
   const queue = usePlayerStore((state) => state.queue);
@@ -178,7 +180,7 @@ export function QueuePanel() {
                   : "text-zinc-500 hover:text-zinc-200"
               }`}
             >
-              Cola
+              {t("queue.tabQueue")}
               {queueTab === "queue" && (
                 <span className="bg-accent absolute right-0 bottom-0 left-0 h-[2px] rounded-full" />
               )}
@@ -193,7 +195,7 @@ export function QueuePanel() {
                   : "text-zinc-500 hover:text-zinc-200"
               }`}
             >
-              Historial
+              {t("queue.tabHistory")}
               {queueTab === "history" && (
                 <span className="bg-accent absolute right-0 bottom-0 left-0 h-[2px] rounded-full" />
               )}
@@ -208,7 +210,7 @@ export function QueuePanel() {
                   : "text-zinc-500 hover:text-zinc-200"
               }`}
             >
-              Letras
+              {t("queue.tabLyrics")}
               {queueTab === "lyrics" && (
                 <span className="bg-accent absolute right-0 bottom-0 left-0 h-[2px] rounded-full" />
               )}
@@ -218,7 +220,7 @@ export function QueuePanel() {
           <button
             type="button"
             onClick={() => setQueueOpen(false)}
-            aria-label="Cerrar panel de cola"
+            aria-label={t("queue.closePanel")}
             className="mb-2.5 rounded-full p-1 text-zinc-400 transition hover:bg-white/[0.07] hover:text-white"
           >
             <X className="h-4 w-4" />
@@ -243,10 +245,10 @@ export function QueuePanel() {
                   <ListMusic className="h-5 w-5" />
                 </div>
                 <p className="text-[13px] font-medium text-zinc-300">
-                  Tu cola está vacía
+                  {t("queue.emptyTitle")}
                 </p>
                 <p className="mt-1 text-[11.5px] leading-relaxed text-zinc-500">
-                  Reproduce una canción o agrega música local para verla aquí.
+                  {t("queue.emptyBody")}
                 </p>
               </div>
             ) : (
@@ -254,7 +256,7 @@ export function QueuePanel() {
                 {activeTrack && (
                   <section>
                     <p className="mb-1.5 px-2 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
-                      Reproduciendo
+                      {t("player.playingNow")}
                     </p>
                     <div className="queue-active-row flex items-center gap-2.5 rounded-xl px-2.5 py-2">
                       <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/10">
@@ -303,7 +305,7 @@ export function QueuePanel() {
                 {upcomingEntries.length > 0 && (
                   <section>
                     <p className="mb-1.5 px-2 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
-                      A continuación ({upcomingEntries.length})
+                      {t("player.upNext", { count: upcomingEntries.length })}
                     </p>
                     <ul
                       ref={listRef}
@@ -353,7 +355,7 @@ export function QueuePanel() {
                                   setDragFromIdx(originalIndex);
                                   setDragOverIdx(originalIndex);
                                 }}
-                                title="Arrastrar para reordenar"
+                                title={t("queue.dragReorder")}
                                 className="flex h-7 w-4 shrink-0 cursor-grab items-center justify-center text-zinc-600 opacity-0 transition hover:text-zinc-300 group-hover:opacity-100 active:cursor-grabbing"
                               >
                                 <GripVertical className="h-3.5 w-3.5" />
@@ -405,7 +407,7 @@ export function QueuePanel() {
                                   e.stopPropagation();
                                   removeFromQueue(originalIndex);
                                 }}
-                                title="Quitar de la cola"
+                                title={t("player.removeFromQueue")}
                                 className="mr-1 hidden shrink-0 rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white group-hover:inline-flex"
                               >
                                 <X className="h-3.5 w-3.5" />
@@ -429,10 +431,10 @@ export function QueuePanel() {
                 <History className="h-5 w-5" />
               </div>
               <p className="text-[13px] font-medium text-zinc-300">
-                Sin historial reciente
+                {t("queue.historyEmptyTitle")}
               </p>
               <p className="mt-1 text-[11.5px] text-zinc-500">
-                Las canciones que escuches aparecerán aquí.
+                {t("queue.historyEmptyBody")}
               </p>
             </div>
           ) : (

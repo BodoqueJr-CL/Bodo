@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useI18n } from "../i18n/useI18n";
 import { usesYouTubePlayback } from "../services/audioEngine";
 import {
   formatDuration,
@@ -35,6 +36,7 @@ import { SmoothSlider } from "./SmoothSlider";
 type OverlayPanel = "player" | "lyrics" | "queue";
 
 export function ExpandedPlayerOverlay() {
+  const { t } = useI18n();
   const [heartKey, setHeartKey] = useState(0);
   const [panel, setPanel] = useState<OverlayPanel>("player");
 
@@ -117,27 +119,27 @@ export function ExpandedPlayerOverlay() {
         <button
           type="button"
           onClick={() => setExpandedPlayerOpen(false)}
-          aria-label="Minimizar reproductor"
+          aria-label={t("player.minimizePlayer")}
           className="inline-flex h-9 sm:h-auto items-center justify-center gap-1.5 rounded-full bg-white/[0.09] px-2.5 sm:px-3.5 sm:py-1.5 text-[12.5px] font-medium text-white transition hover:bg-white/[0.15] active:scale-95"
         >
           <ChevronDown className="h-4.5 w-4.5 sm:h-4 sm:w-4" />
-          <span className="hidden sm:inline">Minimizar</span>
+          <span className="hidden sm:inline">{t("player.minimize")}</span>
         </button>
 
         <span className="truncate text-[10.5px] sm:text-[11px] font-bold tracking-[0.18em] text-zinc-300 uppercase">
           {panel === "lyrics"
-            ? "Letras"
+            ? t("player.lyrics")
             : panel === "queue"
-              ? `Cola (${queue.length})`
-              : "Reproduciendo"}
+              ? `${t("player.queue")} (${queue.length})`
+              : t("player.playingNow")}
         </span>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => setConnectModalOpen(true)}
-            title="Bodo Connect · Pasar música a PC o teléfono"
-            aria-label="Dispositivos Bodo Connect"
+            title={t("player.devicesTooltip")}
+            aria-label={t("player.devicesTooltip")}
             className={`relative inline-flex h-9 sm:h-auto items-center justify-center gap-1.5 rounded-full px-2.5 sm:px-3 sm:py-1.5 text-[12.5px] font-medium transition active:scale-95 ${
               hasOnlinePeer
                 ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-500/25"
@@ -145,7 +147,7 @@ export function ExpandedPlayerOverlay() {
             }`}
           >
             <MonitorSmartphone className="h-4 w-4" />
-            <span className="hidden sm:inline">Dispositivos</span>
+            <span className="hidden sm:inline">{t("player.devices")}</span>
           </button>
 
           {usesYouTubePlayback(currentTrack) && (
@@ -154,14 +156,14 @@ export function ExpandedPlayerOverlay() {
               onClick={() => openSourcePicker(currentTrack)}
               title={
                 pinnedYouTubeVersions[currentTrack.id]
-                  ? "Versión guardada · cambiar"
-                  : "Cambiar versión de audio"
+                  ? t("player.versionSaved")
+                  : t("player.versionChoose")
               }
-              aria-label="Cambiar versión de audio"
+              aria-label={t("player.versionChoose")}
               className="relative inline-flex h-9 sm:h-auto items-center justify-center gap-1.5 rounded-full bg-white/[0.09] px-2.5 sm:px-3 sm:py-1.5 text-[12.5px] font-medium text-white transition hover:bg-white/[0.15] active:scale-95"
             >
               <AudioLines className="h-4 w-4" />
-              <span className="hidden sm:inline">Versión</span>
+              <span className="hidden sm:inline">{t("player.version")}</span>
               {pinnedYouTubeVersions[currentTrack.id] && (
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
               )}
@@ -171,7 +173,7 @@ export function ExpandedPlayerOverlay() {
           <button
             type="button"
             onClick={() => setPanel((p) => (p === "lyrics" ? "player" : "lyrics"))}
-            aria-label="Letras"
+            aria-label={t("player.lyrics")}
             className={`inline-flex h-9 sm:h-auto items-center justify-center gap-1.5 rounded-full px-2.5 sm:px-3.5 sm:py-1.5 text-[12.5px] font-medium transition active:scale-95 ${
               panel === "lyrics"
                 ? "bg-white text-zinc-900"
@@ -179,13 +181,13 @@ export function ExpandedPlayerOverlay() {
             }`}
           >
             <MicVocal className="h-4 w-4" />
-            <span className="hidden sm:inline">Letras</span>
+            <span className="hidden sm:inline">{t("player.lyrics")}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setPanel((p) => (p === "queue" ? "player" : "queue"))}
-            aria-label="Cola de reproducción"
+            aria-label={t("player.queue")}
             className={`inline-flex h-9 sm:h-auto items-center justify-center gap-1.5 rounded-full px-2.5 sm:px-3.5 sm:py-1.5 text-[12.5px] font-medium transition active:scale-95 ${
               panel === "queue"
                 ? "bg-white text-zinc-900"
@@ -193,7 +195,7 @@ export function ExpandedPlayerOverlay() {
             }`}
           >
             <ListMusic className="h-4 w-4" />
-            <span className="hidden sm:inline">Cola</span>
+            <span className="hidden sm:inline">{t("player.queue")}</span>
           </button>
         </div>
       </div>
@@ -252,7 +254,7 @@ export function ExpandedPlayerOverlay() {
                 setHeartKey((k) => k + 1);
                 toggleLikeTrack(currentTrack);
               }}
-              aria-label={isLiked ? "Quitar de Me gusta" : "Añadir a Me gusta"}
+              aria-label={isLiked ? t("player.likeRemove") : t("player.likeAdd")}
               className={`shrink-0 rounded-full p-2 transition ${
                 isLiked ? "text-accent animate-heart-pop" : "text-zinc-400 hover:text-white"
               }`}
@@ -267,7 +269,7 @@ export function ExpandedPlayerOverlay() {
               min={0}
               max={1}
               step={0.001}
-              ariaLabel="Progreso de reproducción"
+              ariaLabel={t("player.progress")}
               formatTooltip={(val) => formatDuration(val * durationMs)}
               onChange={seekTo}
             />
@@ -281,7 +283,7 @@ export function ExpandedPlayerOverlay() {
             <button
               type="button"
               onClick={toggleShuffle}
-              aria-label="Aleatorio"
+              aria-label={t("player.shuffle")}
               className={`p-2 transition active:scale-90 ${
                 isShuffled ? "text-accent" : "text-zinc-400 hover:text-white"
               }`}
@@ -291,7 +293,7 @@ export function ExpandedPlayerOverlay() {
             <button
               type="button"
               onClick={playPrevious}
-              aria-label="Anterior"
+              aria-label={t("player.previous")}
               className="p-2 text-zinc-200 transition hover:text-white active:scale-90"
             >
               <SkipBack className="h-6 w-6 fill-current" />
@@ -299,7 +301,7 @@ export function ExpandedPlayerOverlay() {
             <button
               type="button"
               onClick={togglePlay}
-              aria-label={isPlaying ? "Pausar" : "Reproducir"}
+              aria-label={isPlaying ? t("player.pause") : t("player.play")}
               className="flex h-15 w-15 sm:h-14 sm:w-14 items-center justify-center rounded-full bg-white text-zinc-950 shadow-xl transition hover:scale-105 active:scale-95"
             >
               {audioStatus === "loading" ? (
@@ -313,7 +315,7 @@ export function ExpandedPlayerOverlay() {
             <button
               type="button"
               onClick={() => playNext(false)}
-              aria-label="Siguiente"
+              aria-label={t("player.next")}
               className="p-2 text-zinc-200 transition hover:text-white active:scale-90"
             >
               <SkipForward className="h-6 w-6 fill-current" />
@@ -321,7 +323,7 @@ export function ExpandedPlayerOverlay() {
             <button
               type="button"
               onClick={cycleRepeat}
-              aria-label="Repetir"
+              aria-label={t("player.repeat")}
               className={`p-2 transition active:scale-90 ${
                 repeatMode !== "off" ? "text-accent" : "text-zinc-400 hover:text-white"
               }`}
@@ -343,7 +345,7 @@ export function ExpandedPlayerOverlay() {
           <div className="flex h-full min-h-0 w-full max-w-[540px] flex-1 flex-col overflow-hidden rounded-2xl bg-black/25 ring-1 ring-white/[0.08] lg:flex-none">
             <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
               <p className="mb-1.5 px-2 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
-                Reproduciendo ahora
+                {t("player.playingNowFull")}
               </p>
               <div className="queue-active-row mb-4 flex items-center gap-3 rounded-xl px-2.5 py-2">
                 <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/10">
@@ -376,12 +378,12 @@ export function ExpandedPlayerOverlay() {
               </div>
 
               <p className="mb-1.5 px-2 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
-                A continuación ({upcomingEntries.length})
+                {t("player.upNext", { count: upcomingEntries.length })}
               </p>
 
               {upcomingEntries.length === 0 ? (
                 <div className="py-12 text-center text-[13px] text-zinc-400">
-                  No hay más canciones en cola.
+                  {t("player.noMoreInQueue")}
                 </div>
               ) : (
                 <ul className="flex flex-col gap-0.5">
@@ -424,7 +426,7 @@ export function ExpandedPlayerOverlay() {
                         <button
                           type="button"
                           onClick={() => removeFromQueue(originalIndex)}
-                          aria-label="Quitar de la cola"
+                          aria-label={t("player.removeFromQueue")}
                           className="rounded-full p-1.5 text-zinc-500 active:bg-white/10 active:text-white"
                         >
                           <X className="h-3.5 w-3.5" />
@@ -470,7 +472,7 @@ export function ExpandedPlayerOverlay() {
             <button
               type="button"
               onClick={togglePlay}
-              aria-label={isPlaying ? "Pausar" : "Reproducir"}
+              aria-label={isPlaying ? t("player.pause") : t("player.play")}
               className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-zinc-950 shadow active:scale-95"
             >
               {audioStatus === "loading" ? (
@@ -484,7 +486,7 @@ export function ExpandedPlayerOverlay() {
             <button
               type="button"
               onClick={() => playNext(false)}
-              aria-label="Siguiente"
+              aria-label={t("player.next")}
               className="rounded-full p-2 text-zinc-200 active:scale-90"
             >
               <SkipForward className="h-4 w-4 fill-current" />

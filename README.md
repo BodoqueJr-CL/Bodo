@@ -6,13 +6,15 @@ Reproductor de música nativo y ultraligero para **Windows** y **Android**, cons
 
 Descarga la última versión desde la sección de **[Releases](https://github.com/benjapv06-sys/BodoSoundcloud/releases/latest)**:
 
-- **Windows:** `Bodo.exe`
-- **Android:** `Bodo-Android.apk`
+- **Windows:** `Bodo-Setup.exe` (instalador oficial por usuario: verifica e instala WebView2 automáticamente, crea accesos directos en Inicio y Escritorio, desinstalador y carpeta dedicada `%LOCALAPPDATA%\Bodo` sin pedir permisos de administrador)
+- **Android (ARM64):** `Bodo-Android.apk`
 
-Ambas apps incluyen **actualizaciones automáticas** desde GitHub Releases (aviso en pantalla al lanzar una nueva versión y botón **Buscar actualizaciones** en **Ajustes → Acerca de**).
+Ambas apps incluyen **actualizaciones automáticas** desde GitHub Releases (aviso en pantalla al lanzar una nueva versión, opción **Instalar actualizaciones automáticamente** y botón **Buscar actualizaciones** en **Ajustes → Acerca de**).
 
 ## Características principales
 
+- **Multi-idioma automático:** detecta el idioma del dispositivo y permite elegir entre **Español**, **English**, **Português**, **Français** y **Deutsch** en **Ajustes → Sistema**.
+- **Inicio con Windows:** opción **Iniciar Bodo con la PC** en segundo plano minimizado y sin consumir GPU.
 - **Spotify, SoundCloud, YouTube y música local** (MP3, FLAC, WAV, OGG, M4A, AAC, Opus) con importación completa de playlists sin límite de 100 canciones.
 - **Audio puro en PC y Android** sin abrir reproductores de video.
 - **Bodo Connect (PC ↔ Android en Wi-Fi local):** descubrimiento automático, vinculación segura con QR/PIN, sincronización bidireccional de playlists/Me gusta y continuidad de reproducción (**Seguir escuchando aquí** / **Pasar mi música allá** + control remoto).

@@ -1,5 +1,6 @@
 import { Disc3, Play } from "lucide-react";
 import type { CSSProperties } from "react";
+import { useI18n } from "../i18n/useI18n";
 import { formatPlayCount, formatTrackCount } from "../services/soundcloud";
 import type { HomePlaylistCard } from "../types/music";
 import { VerifiedBadge } from "./BrandLogo";
@@ -12,6 +13,7 @@ interface PlaylistCardProps {
 }
 
 export function PlaylistCard({ card, index = 0, onOpen, onPlay }: PlaylistCardProps) {
+  const { t } = useI18n();
   const meta =
     formatPlayCount(card.playbackCount) ||
     (card.trackCount ? formatTrackCount(card.trackCount) : "Playlist");
@@ -45,7 +47,7 @@ export function PlaylistCard({ card, index = 0, onOpen, onPlay }: PlaylistCardPr
             e.stopPropagation();
             onPlay(card);
           }}
-          aria-label={`Reproducir ${card.title}`}
+          aria-label={t("menu.playItem", { title: card.title })}
           className="bg-accent accent-shadow absolute right-2 bottom-2 sm:right-2.5 sm:bottom-2.5 flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full text-white opacity-95 sm:opacity-0 sm:translate-y-2.5 sm:scale-90 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:scale-110 active:scale-95 sm:group-hover:translate-y-0 sm:group-hover:scale-100 sm:group-hover:opacity-100"
         >
           <Play className="h-4 w-4 sm:h-4.5 sm:w-4.5 translate-x-0.5 fill-current" />

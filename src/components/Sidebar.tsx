@@ -1,5 +1,7 @@
 import { Heart, Home, Library, ListMusic, Plus, Search, Settings } from "lucide-react";
 import appLogo from "../assets/app-logo.png";
+import { useI18n } from "../i18n/useI18n";
+import type { TranslationKey } from "../i18n";
 import {
   formatTrackCount,
   resolveMediaSrc,
@@ -8,13 +10,14 @@ import {
 import { usePlayerStore } from "../stores/usePlayerStore";
 import type { ActiveView } from "../types/music";
 
-const NAV_ITEMS: { id: ActiveView; label: string; icon: typeof Home }[] = [
-  { id: "home", label: "Inicio", icon: Home },
-  { id: "library", label: "Tu Biblioteca", icon: Library },
-  { id: "liked", label: "Me gusta", icon: Heart },
+const NAV_ITEMS: { id: ActiveView; labelKey: TranslationKey; icon: typeof Home }[] = [
+  { id: "home", labelKey: "nav.home", icon: Home },
+  { id: "library", labelKey: "nav.library", icon: Library },
+  { id: "liked", labelKey: "nav.liked", icon: Heart },
 ];
 
 export function Sidebar() {
+  const { t } = useI18n();
   const activeView = usePlayerStore((state) => state.activeView);
   const selectedPlaylistId = usePlayerStore((state) => state.selectedPlaylistId);
   const playlists = usePlayerStore((state) => state.playlists);
@@ -36,7 +39,7 @@ export function Sidebar() {
           type="button"
           onClick={() => setActiveView("home")}
           className="flex h-16 shrink-0 items-center gap-2.5 px-4 text-left transition-opacity hover:opacity-90 active:opacity-80"
-          title="Inicio"
+          title={t("nav.home")}
         >
           <img
             src={appLogo}
@@ -50,7 +53,8 @@ export function Sidebar() {
 
         {/* Navegación principal */}
         <nav className="flex flex-col gap-0.5 px-2.5 pt-1" aria-label="Principal">
-          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+          {NAV_ITEMS.map(({ id, labelKey, icon: Icon }) => {
+            const label = t(labelKey);
             const isActive = activeView === id;
             return (
               <button
@@ -87,13 +91,13 @@ export function Sidebar() {
         {/* Cabecera Playlists con botón único + */}
         <div className="mb-2 flex items-center justify-between px-4">
           <span className="text-[11.5px] font-semibold tracking-wider text-zinc-400 uppercase">
-            Playlists
+            {t("nav.playlistsHeader")}
           </span>
           <button
             type="button"
             onClick={() => openCreateModal("menu")}
-            title="Nueva playlist (Ctrl+N)"
-            aria-label="Nueva playlist"
+            title={t("nav.newPlaylistShortcut")}
+            aria-label={t("nav.newPlaylist")}
             className="flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition hover:bg-white/[0.08] hover:text-white active:scale-95"
           >
             <Plus className="h-4 w-4" />
@@ -104,11 +108,10 @@ export function Sidebar() {
           {playlists.length === 0 ? (
             <div className="mx-1.5 rounded-xl border border-dashed border-white/[0.08] bg-white/[0.015] p-3.5 text-center">
               <p className="text-[12px] font-medium text-zinc-300">
-                Sin playlists aún
+                {t("nav.emptyPlaylistsTitle")}
               </p>
               <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">
-                Crea una con <span className="font-semibold text-zinc-400">+</span> o
-                importa desde Spotify, SoundCloud o YouTube.
+                {t("nav.emptyPlaylistsBody")}
               </p>
             </div>
           ) : (
@@ -169,15 +172,16 @@ export function Sidebar() {
   );
 }
 
-const MOBILE_NAV_ITEMS: { id: ActiveView; label: string; icon: typeof Home }[] = [
-  { id: "home", label: "Inicio", icon: Home },
-  { id: "search", label: "Buscar", icon: Search },
-  { id: "library", label: "Biblioteca", icon: Library },
-  { id: "liked", label: "Me gusta", icon: Heart },
-  { id: "settings", label: "Ajustes", icon: Settings },
+const MOBILE_NAV_ITEMS: { id: ActiveView; labelKey: TranslationKey; icon: typeof Home }[] = [
+  { id: "home", labelKey: "nav.home", icon: Home },
+  { id: "search", labelKey: "nav.search", icon: Search },
+  { id: "library", labelKey: "nav.libraryShort", icon: Library },
+  { id: "liked", labelKey: "nav.liked", icon: Heart },
+  { id: "settings", labelKey: "nav.settings", icon: Settings },
 ];
 
 export function MobileBottomNav() {
+  const { t } = useI18n();
   const activeView = usePlayerStore((state) => state.activeView);
   const settingsTab = usePlayerStore((state) => state.settingsTab);
   const playlistsCount = usePlayerStore((state) => state.playlists.length);
@@ -190,7 +194,8 @@ export function MobileBottomNav() {
       className="bodo-mobile-nav app-chrome flex md:hidden shrink-0 items-center justify-around border-t px-1.5 py-1.5 backdrop-blur-xl"
       aria-label="Navegación móvil"
     >
-      {MOBILE_NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+      {MOBILE_NAV_ITEMS.map(({ id, labelKey, icon: Icon }) => {
+        const label = t(labelKey);
         const isActive =
           activeView === id || (id === "library" && activeView === "playlist");
         return (

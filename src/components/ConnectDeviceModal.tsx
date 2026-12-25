@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect } from "react";
+import { useI18n } from "../i18n/useI18n";
 import { formatDuration, resolveThumbnailSrc } from "../services/soundcloud";
 import { usePlayerStore } from "../stores/usePlayerStore";
 
@@ -27,6 +28,7 @@ function OsIcon({ os, className }: { os: string; className?: string }) {
 }
 
 export function ConnectDeviceModal() {
+  const { t } = useI18n();
   const isOpen = usePlayerStore((s) => s.isConnectModalOpen);
   const setConnectModalOpen = usePlayerStore((s) => s.setConnectModalOpen);
   const syncConfig = usePlayerStore((s) => s.syncConfig);
@@ -76,7 +78,7 @@ export function ConnectDeviceModal() {
             <div>
               <h2 className="text-[15px] font-bold text-white">Bodo Connect</h2>
               <p className="text-[11.5px] text-zinc-400">
-                Continúa tu música entre PC y teléfono
+                {t("connect.subtitle")}
               </p>
             </div>
           </div>
@@ -86,7 +88,7 @@ export function ConnectDeviceModal() {
               type="button"
               onClick={() => void scanLanPeers(false)}
               disabled={isScanningPeers}
-              title="Actualizar dispositivos"
+              title={t("connect.refresh")}
               className="rounded-full p-2 text-zinc-400 transition hover:bg-white/[0.08] hover:text-white"
             >
               <RefreshCw
@@ -96,7 +98,7 @@ export function ConnectDeviceModal() {
             <button
               type="button"
               onClick={() => setConnectModalOpen(false)}
-              aria-label="Cerrar"
+              aria-label={t("common.close")}
               className="rounded-full p-2 text-zinc-400 transition hover:bg-white/[0.08] hover:text-white"
             >
               <X className="h-4 w-4" />
@@ -113,7 +115,7 @@ export function ConnectDeviceModal() {
             />
             <div className="min-w-0 flex-1">
               <p className="text-[10.5px] font-bold tracking-wider text-emerald-400 uppercase">
-                Este dispositivo
+                {t("connect.thisDevice")}
               </p>
               <p className="truncate text-[13.5px] font-semibold text-white">
                 {syncConfig.deviceName}
@@ -126,10 +128,10 @@ export function ConnectDeviceModal() {
             <div className="rounded-2xl border border-dashed border-white/[0.1] bg-black/20 px-4 py-8 text-center">
               <MonitorSmartphone className="mx-auto mb-2.5 h-7 w-7 text-zinc-500" />
               <p className="text-[13.5px] font-semibold text-zinc-200">
-                Conecta tu teléfono y tu PC
+                {t("connect.emptyTitle")}
               </p>
               <p className="mt-1 text-[12px] text-zinc-400">
-                Vincula tus dispositivos una sola vez en Ajustes → Sincronizar para continuar canciones y mantener tus playlists al día.
+                {t("connect.emptyBody")}
               </p>
             </div>
           ) : (
@@ -164,7 +166,7 @@ export function ConnectDeviceModal() {
                             {live?.deviceName || dev.deviceName}
                           </p>
                           <p className="text-[11px] text-zinc-400">
-                            {isOnline ? "Conectado en tu Wi-Fi" : "Sin conexión"}
+                            {isOnline ? t("connect.online") : t("connect.offline")}
                           </p>
                         </div>
                       </div>
@@ -200,7 +202,7 @@ export function ConnectDeviceModal() {
                             onClick={() =>
                               void controlRemoteDevice(dev.deviceId, "toggle")
                             }
-                            aria-label="Reproducir o pausar allá"
+                            aria-label={t("connect.playPauseRemote")}
                             className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-zinc-950 active:scale-90"
                           >
                             {pb.isPlaying ? (
@@ -214,7 +216,7 @@ export function ConnectDeviceModal() {
                             onClick={() =>
                               void controlRemoteDevice(dev.deviceId, "next")
                             }
-                            aria-label="Siguiente allá"
+                            aria-label={t("connect.nextRemote")}
                             className="rounded-full p-1.5 text-zinc-300 active:scale-90"
                           >
                             <SkipForward className="h-3.5 w-3.5 fill-current" />
@@ -240,7 +242,7 @@ export function ConnectDeviceModal() {
                             ) : (
                               <ArrowDownToLine className="h-3.5 w-3.5" />
                             )}
-                            Traer aquí
+                            {t("connect.bringHere")}
                           </button>
                         )}
                         <button
@@ -253,7 +255,7 @@ export function ConnectDeviceModal() {
                           className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-white/[0.1] px-3 py-1.5 text-[11.5px] font-semibold text-white transition hover:bg-white/[0.16] active:scale-95 disabled:opacity-40"
                         >
                           <Send className="h-3.5 w-3.5" />
-                          Enviar allá
+                          {t("connect.sendThere")}
                         </button>
                         <button
                           type="button"
@@ -261,7 +263,7 @@ export function ConnectDeviceModal() {
                           onClick={() =>
                             void syncWithPairedDevice(dev.deviceId, "merge", false)
                           }
-                          title="Sincronizar playlists"
+                          title={t("connect.syncPlaylists")}
                           className="inline-flex items-center justify-center rounded-full bg-white/[0.08] p-2 text-zinc-200 transition hover:bg-white/[0.16] active:scale-95"
                         >
                           <RefreshCw
@@ -288,7 +290,7 @@ export function ConnectDeviceModal() {
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-white/[0.07] py-2.5 text-[12.5px] font-semibold text-zinc-100 transition hover:bg-white/[0.13] active:scale-[0.98]"
           >
             <Settings className="h-4 w-4" />
-            Administrar dispositivos y sincronización
+            {t("connect.manageDevices")}
           </button>
         </div>
       </div>

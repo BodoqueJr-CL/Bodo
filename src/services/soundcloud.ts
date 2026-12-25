@@ -120,6 +120,18 @@ export function setCloseToTray(enabled: boolean): void {
   void invoke("set_close_to_tray", { enabled }).catch(() => {});
 }
 
+export async function getLaunchAtStartup(): Promise<boolean> {
+  return invoke<boolean>("get_launch_at_startup");
+}
+
+export async function setLaunchAtStartup(enabled: boolean): Promise<boolean> {
+  return invoke<boolean>("set_launch_at_startup", { enabled });
+}
+
+export function setTrayLabels(showLabel: string, quitLabel: string): void {
+  void invoke("set_tray_labels", { showLabel, quitLabel }).catch(() => {});
+}
+
 export function syncWindowsAudioSession(): void {
   void invoke("sync_windows_audio_session").catch(() => {});
 }

@@ -1,10 +1,12 @@
 import { Link2, Loader2, Plus, Search, Settings, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import appLogo from "../assets/app-logo.png";
+import { useI18n } from "../i18n/useI18n";
 import { isImportableUrl } from "../services/soundcloud";
 import { usePlayerStore } from "../stores/usePlayerStore";
 
 export function TopBar() {
+  const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -67,7 +69,7 @@ export function TopBar() {
       <button
         type="button"
         onClick={() => setActiveView("home")}
-        aria-label="Inicio"
+        aria-label={t("nav.home")}
         className="flex md:hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl transition active:scale-95"
       >
         <img
@@ -89,7 +91,7 @@ export function TopBar() {
           type="text"
           value={searchQuery}
           onChange={(e) => handleChange(e.target.value)}
-          placeholder="Buscar o pegar link..."
+          placeholder={t("topbar.searchPlaceholder")}
           className="bodo-input h-9 md:h-10 w-full rounded-full pr-10 sm:pr-24 pl-10 md:pl-11 text-[13px] text-zinc-100 placeholder-zinc-500 ring-1 ring-white/[0.06] outline-none transition-all duration-200 focus:ring-[var(--sc-accent)]/60"
         />
 
@@ -104,7 +106,7 @@ export function TopBar() {
             ) : (
               <Link2 className="h-3 w-3" />
             )}
-            Importar
+            {t("topbar.import")}
           </button>
         ) : searchQuery ? (
           <button
@@ -113,7 +115,7 @@ export function TopBar() {
               setSearchQuery("");
               void runSearch("");
             }}
-            aria-label="Limpiar búsqueda"
+            aria-label={t("topbar.clearSearch")}
             className="absolute right-2.5 md:right-3 rounded-full p-1 text-zinc-400 transition hover:bg-white/10 hover:text-white"
           >
             <X className="h-3.5 w-3.5" />
@@ -140,8 +142,8 @@ export function TopBar() {
         <button
           type="button"
           onClick={() => openCreateModal("menu")}
-          title="Nueva playlist o importar enlace"
-          aria-label="Nueva playlist"
+          title={t("topbar.newPlaylistOrImport")}
+          aria-label={t("nav.newPlaylist")}
           className="flex md:hidden h-9 w-9 items-center justify-center rounded-full bg-white/[0.07] text-zinc-200 transition active:scale-90"
         >
           <Plus className="h-[18px] w-[18px]" />
@@ -151,8 +153,8 @@ export function TopBar() {
         <button
           type="button"
           onClick={() => openSettings("audio")}
-          title="Ajustes (Ctrl+,)"
-          aria-label="Ajustes"
+          title={t("topbar.settingsTooltip")}
+          aria-label={t("nav.settings")}
           className={`hidden md:flex h-9 w-9 items-center justify-center rounded-full transition-colors duration-150 ${
             activeView === "settings"
               ? "accent-soft-bg text-accent-soft"

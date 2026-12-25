@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useI18n } from "../i18n/useI18n";
 import { usesYouTubePlayback } from "../services/audioEngine";
 import {
   formatDuration,
@@ -62,6 +63,7 @@ function TrackTable({
   onRemoveTrack,
   onReorder,
 }: TrackTableProps) {
+  const { t } = useI18n();
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
   const likedTracks = usePlayerStore((state) => state.likedTracks);
@@ -205,10 +207,10 @@ function TrackTable({
   const hasLocal = tracks.some((t) => t.isLocal);
   const hasPlays = tracks.some((t) => Boolean(t.playbackCount));
   const metricHeaderLabel = allLocal
-    ? "Calidad"
+    ? t("main.colQuality")
     : hasLocal && hasPlays
-      ? "Calidad / Repro."
-      : "Reproducciones";
+      ? t("main.colQualityPlays")
+      : t("main.colPlays");
 
   return (
     <div ref={containerRef} className="flex flex-col gap-0.5">
@@ -216,7 +218,7 @@ function TrackTable({
       <div className="mb-1 hidden sm:flex items-center gap-3 border-b border-white/[0.06] px-3 pb-2 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
         {onReorder && <span className="w-4 shrink-0" />}
         <span className="w-6 text-center">#</span>
-        <span className="flex-1">Título</span>
+        <span className="flex-1">{t("main.colTitle")}</span>
         <span className="hidden md:inline w-36 text-right">{metricHeaderLabel}</span>
         <span className="hidden sm:inline w-[132px]" />
         <span className="flex w-11 justify-end">
@@ -273,7 +275,7 @@ function TrackTable({
                     setDragFromIdx(idx);
                     setDragOverIdx(idx);
                   }}
-                  title="Arrastrar para cambiar orden"
+                  title={t("main.dragReorder")}
                   className="hidden sm:flex h-6 w-4 shrink-0 cursor-grab items-center justify-center text-zinc-600 opacity-0 transition hover:text-zinc-200 group-hover:opacity-100 active:cursor-grabbing"
                 >
                   <GripVertical className="h-3.5 w-3.5" />
@@ -373,10 +375,10 @@ function TrackTable({
                     }}
                     title={
                       pinnedYouTubeVersions[track.id]
-                        ? "Versión guardada · cambiar"
-                        : "Elegir versión de YouTube"
+                        ? t("player.versionSaved")
+                        : t("main.chooseYoutubeVersion")
                     }
-                    aria-label="Elegir versión de YouTube"
+                    aria-label={t("main.chooseYoutubeVersion")}
                     className={`rounded-full p-1.5 transition hover:text-white ${
                       pinnedYouTubeVersions[track.id]
                         ? "text-emerald-400"
@@ -393,7 +395,7 @@ function TrackTable({
                     e.stopPropagation();
                     toggleLikeTrack(track);
                   }}
-                  title={isLiked ? "Quitar de Me gusta" : "Añadir a Me gusta"}
+                  title={isLiked ? t("player.likeRemove") : t("player.likeAdd")}
                   className={`rounded-full p-1.5 transition active:scale-90 ${
                     isLiked
                       ? "text-accent"
@@ -411,7 +413,7 @@ function TrackTable({
                     e.stopPropagation();
                     addToQueue(track);
                   }}
-                  title="Añadir a la cola"
+                  title={t("main.addToQueue")}
                   className="rounded-full p-1.5 text-zinc-500 opacity-0 transition hover:text-white group-hover:opacity-100"
                 >
                   <ListPlus className="h-4 w-4" />
@@ -428,7 +430,7 @@ function TrackTable({
                         removeTrackFromPlaylist(removablePlaylistId, track.id);
                       }
                     }}
-                    title="Quitar"
+                    title={t("main.remove")}
                     className="rounded-full p-1.5 text-zinc-500 opacity-0 transition hover:text-red-400 group-hover:opacity-100"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -450,7 +452,7 @@ function TrackTable({
                 )}
                 <button
                   type="button"
-                  aria-label="Opciones de canción"
+                  aria-label={t("main.trackOptions")}
                   onClick={(e) => {
                     e.stopPropagation();
                     setSheetPickPlaylist(false);
@@ -515,7 +517,7 @@ function TrackTable({
                 <button
                   type="button"
                   onClick={closeSheet}
-                  aria-label="Cerrar"
+                  aria-label={t("common.close")}
                   className="rounded-full p-1.5 text-zinc-400 active:bg-white/10 active:text-white"
                 >
                   <X className="h-4 w-4" />
@@ -526,14 +528,14 @@ function TrackTable({
                 <div className="mt-3 flex flex-col gap-1">
                   <div className="mb-1 flex items-center justify-between px-1">
                     <span className="text-[11px] font-bold tracking-wider text-zinc-400 uppercase">
-                      Agregar a playlist
+                      {t("menu.addToPlaylist")}
                     </span>
                     <button
                       type="button"
                       onClick={() => setSheetPickPlaylist(false)}
                       className="text-[12px] font-semibold text-zinc-300"
                     >
-                      Volver
+                      {t("common.back")}
                     </button>
                   </div>
                   <div className="max-h-52 overflow-y-auto">
@@ -570,7 +572,7 @@ function TrackTable({
                     className="text-accent-soft mt-1 flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[13.5px] font-semibold active:bg-white/10"
                   >
                     <FolderPlus className="h-4 w-4" />
-                    Nueva playlist
+                    {t("nav.newPlaylist")}
                   </button>
                 </div>
               ) : (
@@ -587,7 +589,7 @@ function TrackTable({
                       className={`h-4.5 w-4.5 ${sheetLiked ? "text-accent" : "text-zinc-400"}`}
                       fill={sheetLiked ? "currentColor" : "none"}
                     />
-                    <span>{sheetLiked ? "Quitar de Me gusta" : "Añadir a Me gusta"}</span>
+                    <span>{sheetLiked ? t("player.likeRemove") : t("player.likeAdd")}</span>
                   </button>
 
                   {usesYouTubePlayback(sheetTrack) && (
@@ -605,8 +607,8 @@ function TrackTable({
                       />
                       <span>
                         {sheetPinned
-                          ? "Cambiar versión de audio guardada"
-                          : "Elegir versión de YouTube"}
+                          ? t("main.changeSavedVersion")
+                          : t("main.chooseYoutubeVersion")}
                       </span>
                     </button>
                   )}
@@ -620,7 +622,7 @@ function TrackTable({
                     className="flex w-full items-center gap-3.5 rounded-xl px-3 py-3 text-left text-[14px] font-medium text-zinc-100 active:bg-white/10"
                   >
                     <ListPlus className="h-4.5 w-4.5 text-zinc-400" />
-                    <span>Añadir a la cola</span>
+                    <span>{t("main.addToQueue")}</span>
                   </button>
 
                   <button
@@ -629,7 +631,7 @@ function TrackTable({
                     className="flex w-full items-center gap-3.5 rounded-xl px-3 py-3 text-left text-[14px] font-medium text-zinc-100 active:bg-white/10"
                   >
                     <Plus className="h-4.5 w-4.5 text-zinc-400" />
-                    <span>Agregar a playlist</span>
+                    <span>{t("menu.addToPlaylist")}</span>
                   </button>
 
                   {sheetCanRemove && (
@@ -646,7 +648,7 @@ function TrackTable({
                       className="flex w-full items-center gap-3.5 rounded-xl px-3 py-3 text-left text-[14px] font-medium text-red-300 active:bg-red-500/15"
                     >
                       <Trash2 className="h-4.5 w-4.5" />
-                      <span>Quitar de esta lista</span>
+                      <span>{t("main.removeFromList")}</span>
                     </button>
                   )}
                 </div>
@@ -679,6 +681,7 @@ function HomeSkeletonSection({ title }: { title: string }) {
 }
 
 function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
+  const { t } = useI18n();
   const [filterText, setFilterText] = useState("");
   const appInfo = usePlayerStore((state) => state.appInfo);
   const isAndroid = appInfo?.os?.toLowerCase() === "android";
@@ -755,14 +758,14 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
         <div className="relative z-10 flex min-w-0 w-full flex-1 flex-col items-center sm:items-start gap-2">
           <span className="text-accent-soft text-[11px] font-bold tracking-[0.14em] uppercase">
             {playlist.isRemotePreview
-              ? "Playlist de SoundCloud"
+              ? t("main.playlistSoundCloud")
               : playlist.sourcePlatform === "spotify"
-                ? "Playlist de Spotify"
+                ? t("main.playlistSpotify")
                 : playlist.sourcePlatform === "youtube"
-                  ? "Playlist de YouTube"
+                  ? t("main.playlistYouTube")
                   : playlist.isImported
-                    ? "Playlist de SoundCloud"
-                    : "Playlist local"}
+                    ? t("main.playlistSoundCloud")
+                    : t("main.playlistLocal")}
           </span>
           <h1 className="text-[22px] sm:text-4xl font-extrabold leading-tight tracking-tight text-white">
             {playlist.name}
@@ -814,7 +817,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
               className="bg-accent accent-shadow inline-flex items-center gap-2 rounded-full px-5 py-2 text-[13px] font-bold text-white transition-all hover:scale-[1.03] active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-white/[0.08] disabled:text-zinc-500 disabled:shadow-none disabled:hover:scale-100"
             >
               <Play className="h-4 w-4 fill-current" />
-              Reproducir
+              {t("player.play")}
             </button>
 
             <button
@@ -824,7 +827,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
               className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.1] px-4 py-2 text-[12.5px] font-semibold text-white backdrop-blur transition hover:bg-white/[0.16] active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-white/[0.05] disabled:text-zinc-500"
             >
               <Shuffle className="h-3.5 w-3.5" />
-              Aleatorio
+              {t("player.shuffle")}
             </button>
 
             {playlist.isRemotePreview ? (
@@ -835,7 +838,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
                 className="accent-soft-bg accent-border text-accent-soft inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-[12.5px] font-semibold transition hover:text-white disabled:opacity-50"
               >
                 <BookmarkPlus className="h-3.5 w-3.5" />
-                Guardar en Biblioteca
+                {t("main.saveToLibrary")}
               </button>
             ) : (
               <>
@@ -851,7 +854,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
                     ) : (
                       <FolderPlus className="h-3.5 w-3.5" />
                     )}
-                    Música local
+                    {t("main.localMusic")}
                   </button>
                 )}
 
@@ -866,7 +869,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`}
                     />
-                    {isSyncing ? "Sincronizando..." : "Sincronizar"}
+                    {isSyncing ? t("main.syncing") : t("main.sync")}
                   </button>
                 )}
 
@@ -876,7 +879,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
                   className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.08] px-3.5 py-2 text-[12.5px] font-medium text-zinc-300 backdrop-blur transition hover:bg-red-500/20 hover:text-red-300"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  Eliminar
+                  {t("main.delete")}
                 </button>
               </>
             )}
@@ -887,10 +890,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
       {/* Aviso si una playlist de Spotify quedó guardada con el antiguo límite de 100 canciones */}
       {playlist.sourcePlatform === "spotify" && playlist.truncatedAtLimit && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3 text-[12.5px] text-emerald-100">
-          <span>
-            Esta playlist se importó con el antiguo límite de <strong>100 canciones</strong>.
-            Ahora puedes traerla <strong>completa sin API key</strong>.
-          </span>
+          <span>{t("main.spotifyLimitNotice")}</span>
           <button
             type="button"
             disabled={isSyncing}
@@ -898,7 +898,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
             className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-500 px-3.5 py-1.5 text-[12px] font-bold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-60"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
-            {isSyncing ? "Sincronizando..." : "Sincronizar todas ahora"}
+            {isSyncing ? t("main.syncing") : t("main.syncAllNow")}
           </button>
         </div>
       )}
@@ -912,13 +912,13 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
               type="text"
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
-              placeholder="Filtrar en esta playlist..."
+              placeholder={t("main.filterPlaylist")}
               className="bodo-input h-9 w-full rounded-full pr-3 pl-9 text-[12.5px] text-zinc-100 placeholder-zinc-500 ring-1 ring-white/[0.06] outline-none transition focus:ring-[var(--sc-accent)]/50"
             />
           </div>
           {!playlist.isRemotePreview && !isFiltered && playlist.tracks.length > 1 && (
             <span className="hidden sm:inline text-[11.5px] text-zinc-500">
-              Arrastra desde <GripVertical className="inline h-3 w-3 align-text-bottom" /> para reordenar
+              {t("main.dragHint")}
             </span>
           )}
         </div>
@@ -928,15 +928,15 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
       {isLoadingRemotePlaylist && playlist.tracks.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-3 py-16 text-zinc-400">
           <Loader2 className="text-accent h-7 w-7 animate-spin" />
-          <p className="text-[13px]">Cargando todas las canciones desde SoundCloud...</p>
+          <p className="text-[13px]">{t("main.loadingSoundCloud")}</p>
         </div>
       ) : filteredTracks.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/[0.1] bg-white/[0.02] px-6 py-16 text-center">
           <ListMusic className="mb-3 h-9 w-9 text-zinc-600" />
           <p className="text-[14px] font-semibold text-zinc-200">
             {isFiltered
-              ? "No hay canciones que coincidan con el filtro"
-              : "Esta playlist todavía no tiene canciones"}
+              ? t("main.noFilterMatches")
+              : t("main.emptyPlaylist")}
           </p>
           {!isFiltered && !playlist.isRemotePreview && (
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
@@ -946,7 +946,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
                 className="bg-accent accent-shadow inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-bold text-white transition active:scale-95"
               >
                 <FolderPlus className="h-3.5 w-3.5" />
-                Agregar música local
+                {t("main.addLocalMusic")}
               </button>
               <button
                 type="button"
@@ -963,7 +963,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
                 className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.08] px-4 py-2 text-[12.5px] font-semibold text-zinc-100 transition hover:bg-white/[0.14]"
               >
                 <Search className="h-3.5 w-3.5" />
-                Buscar canciones
+                {t("main.searchSongs")}
               </button>
             </div>
           )}
@@ -988,6 +988,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
 }
 
 export function MainView() {
+  const { t } = useI18n();
   const [localFilter, setLocalFilter] = useState("");
 
   const activeView = usePlayerStore((state) => state.activeView);
@@ -1075,7 +1076,7 @@ export function MainView() {
                   onClick={() => void loadHomeFeed(true)}
                   className="shrink-0 rounded-full bg-red-500/20 px-3.5 py-1 text-[12px] font-semibold text-white hover:bg-red-500/30"
                 >
-                  Reintentar
+                  {t("main.retry")}
                 </button>
               </div>
             )}
@@ -1083,8 +1084,8 @@ export function MainView() {
             <div id="home-recommendations" className="flex flex-col gap-8">
               {isLoadingHome ? (
                 <>
-                  <HomeSkeletonSection title="Recomendado para ti" />
-                  <HomeSkeletonSection title="Más como esto" />
+                  <HomeSkeletonSection title={t("main.recommended")} />
+                  <HomeSkeletonSection title={t("main.moreLikeThis")} />
                 </>
               ) : (
                 homeSections.slice(0, 4).map((section) => (
@@ -1119,8 +1120,8 @@ export function MainView() {
             <div className="flex items-center justify-between">
               <h1 className="text-2xl font-bold tracking-tight text-white">
                 {searchQuery.trim()
-                  ? `Resultados para “${searchQuery.trim()}”`
-                  : "Buscar"}
+                  ? t("main.searchResultsFor", { query: searchQuery.trim() })
+                  : t("nav.search")}
               </h1>
             </div>
 
@@ -1128,7 +1129,7 @@ export function MainView() {
               <div className="accent-soft-bg accent-border flex items-center justify-between gap-4 rounded-xl border px-4 py-3">
                 <div className="min-w-0">
                   <p className="text-[13px] font-semibold text-white">
-                    Detectamos un enlace compatible
+                    {t("main.detectedLink")}
                   </p>
                   <p className="truncate text-[12px] text-zinc-300">{searchQuery}</p>
                 </div>
@@ -1137,7 +1138,7 @@ export function MainView() {
                   onClick={() => void importFromUrl(searchQuery)}
                   className="bg-accent shrink-0 rounded-full px-4 py-1.5 text-[12.5px] font-bold text-white"
                 >
-                  Importar ahora
+                  {t("main.importNow")}
                 </button>
               </div>
             )}
@@ -1145,7 +1146,7 @@ export function MainView() {
             {isSearching && (
               <div className="flex flex-col items-center justify-center gap-3 py-16 text-zinc-400">
                 <Loader2 className="text-accent h-7 w-7 animate-spin" />
-                <p className="text-[13px]">Buscando en SoundCloud...</p>
+                <p className="text-[13px]">{t("main.searchingSoundCloud")}</p>
               </div>
             )}
 
@@ -1159,11 +1160,10 @@ export function MainView() {
               <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/[0.1] bg-white/[0.02] py-16 text-center">
                 <Search className="mb-3 h-9 w-9 text-zinc-600" />
                 <p className="text-[14px] font-semibold text-zinc-200">
-                  Encuentra canciones, artistas o playlists
+                  {t("main.searchEmptyTitle")}
                 </p>
                 <p className="mt-1 max-w-sm text-[12.5px] text-zinc-500">
-                  También puedes pegar directamente el link de una playlist de Spotify,
-                  SoundCloud o YouTube en la barra superior para importarla completa.
+                  {t("main.searchEmptyBody")}
                 </p>
               </div>
             )}
@@ -1172,7 +1172,9 @@ export function MainView() {
               <>
                 {searchResults.playlists.length > 0 && (
                   <section>
-                    <h2 className="mb-3 sm:mb-4 text-[17px] font-bold text-white">Playlists</h2>
+                    <h2 className="mb-3 sm:mb-4 text-[17px] font-bold text-white">
+                      {t("common.playlists")}
+                    </h2>
                     <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
                       {searchResults.playlists.slice(0, 5).map((card, idx) => (
                         <PlaylistCard
@@ -1189,7 +1191,9 @@ export function MainView() {
 
                 {searchResults.tracks.length > 0 && (
                   <section>
-                    <h2 className="mb-3 text-[17px] font-bold text-white">Canciones</h2>
+                    <h2 className="mb-3 text-[17px] font-bold text-white">
+                      {t("main.songs")}
+                    </h2>
                     <TrackTable
                       tracks={searchResults.tracks}
                       onPlayTrack={(track) => playTrack(track, searchResults.tracks)}
@@ -1200,7 +1204,7 @@ export function MainView() {
                 {searchResults.tracks.length === 0 &&
                   searchResults.playlists.length === 0 && (
                     <p className="py-12 text-center text-[13.5px] text-zinc-400">
-                      No encontramos resultados para “{searchQuery}”.
+                      {t("main.noSearchResults", { query: searchQuery })}
                     </p>
                   )}
               </>
@@ -1214,10 +1218,10 @@ export function MainView() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h1 className="text-2xl font-bold tracking-tight text-white">
-                  Tu Biblioteca
+                  {t("nav.library")}
                 </h1>
                 <p className="mt-0.5 text-[13px] text-zinc-400">
-                  Tus playlists y archivos de audio locales.
+                  {t("main.librarySubtitle")}
                 </p>
               </div>
 
@@ -1230,7 +1234,7 @@ export function MainView() {
                         className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.08] px-4 py-2 text-[12.5px] font-semibold text-white transition hover:bg-white/[0.14]"
                       >
                         <Plus className="h-4 w-4" />
-                        Nueva playlist
+                        {t("nav.newPlaylist")}
                       </button>
                     )
                   : localTracks.length > 0 && (
@@ -1242,7 +1246,7 @@ export function MainView() {
                           className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.08] px-4 py-2 text-[12.5px] font-semibold text-white transition hover:bg-white/[0.14] disabled:opacity-50"
                         >
                           <FolderOpen className="h-4 w-4" />
-                          Carpeta
+                          {t("main.folder")}
                         </button>
                         <button
                           type="button"
@@ -1255,7 +1259,7 @@ export function MainView() {
                           ) : (
                             <FolderPlus className="h-4 w-4" />
                           )}
-                          Archivos
+                          {t("main.files")}
                         </button>
                       </>
                     )}
@@ -1273,7 +1277,7 @@ export function MainView() {
                     : "text-zinc-400 hover:text-white"
                 }`}
               >
-                Playlists ({playlists.length})
+                {t("common.playlists")} ({playlists.length})
               </button>
               <button
                 type="button"
@@ -1284,7 +1288,7 @@ export function MainView() {
                     : "text-zinc-400 hover:text-white"
                 }`}
               >
-                Música local ({localTracks.length})
+                {t("main.localMusic")} ({localTracks.length})
               </button>
             </div>
 
@@ -1295,11 +1299,10 @@ export function MainView() {
                     <Link2 className="h-7 w-7" />
                   </div>
                   <h2 className="text-[16px] font-bold text-white">
-                    Importa o crea tu primera playlist
+                    {t("main.firstPlaylistTitle")}
                   </h2>
                   <p className="mt-1.5 max-w-md text-[13px] text-zinc-400">
-                    Importa playlists completas de Spotify, SoundCloud o YouTube, o crea las
-                    tuyas combinando música local.
+                    {t("main.firstPlaylistBody")}
                   </p>
                   <div className="mt-5">
                     <button
@@ -1308,7 +1311,7 @@ export function MainView() {
                       className="bg-accent accent-shadow inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-[13px] font-bold text-white transition active:scale-[0.97]"
                     >
                       <Plus className="h-4 w-4" />
-                      Nueva playlist
+                      {t("nav.newPlaylist")}
                     </button>
                   </div>
                 </div>
@@ -1339,7 +1342,7 @@ export function MainView() {
                           )}
                           <button
                             type="button"
-                            aria-label={`Reproducir ${pl.name}`}
+                            aria-label={t("menu.playItem", { title: pl.name })}
                             onClick={(e) => {
                               e.stopPropagation();
                               if (pl.tracks.length > 0) {
@@ -1387,11 +1390,10 @@ export function MainView() {
                   <Music2 className="h-7 w-7" />
                 </div>
                 <h2 className="text-[16px] font-bold text-white">
-                  Agrega tu música desde el PC
+                  {t("main.addPcMusicTitle")}
                 </h2>
                 <p className="mt-1.5 max-w-md text-[13px] text-zinc-400">
-                  Compatible con MP3, FLAC, WAV, OGG, M4A, AAC y Opus. Lee automáticamente
-                  portadas, título, artista y duración.
+                  {t("main.addPcMusicBody")}
                 </p>
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
                   <button
@@ -1400,7 +1402,7 @@ export function MainView() {
                     className="bg-accent accent-shadow inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-[13px] font-bold text-white transition active:scale-[0.97]"
                   >
                     <FolderPlus className="h-4 w-4" />
-                    Seleccionar archivos
+                    {t("main.selectFiles")}
                   </button>
                   <button
                     type="button"
@@ -1408,7 +1410,7 @@ export function MainView() {
                     className="inline-flex items-center gap-2 rounded-full bg-white/[0.08] px-5 py-2.5 text-[13px] font-semibold text-white transition hover:bg-white/[0.14]"
                   >
                     <FolderOpen className="h-4 w-4" />
-                    Seleccionar carpeta
+                    {t("main.selectFolder")}
                   </button>
                 </div>
               </div>
@@ -1421,7 +1423,7 @@ export function MainView() {
                       type="text"
                       value={localFilter}
                       onChange={(e) => setLocalFilter(e.target.value)}
-                      placeholder="Buscar en tu música local..."
+                      placeholder={t("main.searchLocalPlaceholder")}
                       className="bodo-input h-9 w-full rounded-full pr-3 pl-9 text-[12.5px] text-zinc-100 placeholder-zinc-500 ring-1 ring-white/[0.06] outline-none focus:ring-[var(--sc-accent)]/50"
                     />
                   </div>
@@ -1431,7 +1433,7 @@ export function MainView() {
                     className="bg-accent accent-shadow inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-[12.5px] font-bold text-white transition active:scale-95"
                   >
                     <Play className="h-3.5 w-3.5 fill-current" />
-                    Reproducir todo
+                    {t("main.playAll")}
                   </button>
                 </div>
 
@@ -1466,10 +1468,10 @@ export function MainView() {
               </div>
               <div className="flex flex-col items-center sm:items-start gap-1.5 sm:gap-2">
                 <span className="text-accent-soft text-[11px] font-bold tracking-[0.14em] uppercase">
-                  Colección
+                  {t("main.collection")}
                 </span>
                 <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-                  Me gusta
+                  {t("nav.liked")}
                 </h1>
                 <p className="text-[13px] text-zinc-200">
                   {formatTrackCount(likedTracks.length)}
@@ -1481,7 +1483,7 @@ export function MainView() {
                     className="bg-accent accent-shadow mt-1 inline-flex w-fit items-center gap-2 rounded-full px-5 py-2 text-[13px] font-bold text-white transition hover:scale-[1.03] active:scale-[0.97]"
                   >
                     <Play className="h-4 w-4 fill-current" />
-                    Reproducir todo
+                    {t("main.playAll")}
                   </button>
                 )}
               </div>
@@ -1491,10 +1493,10 @@ export function MainView() {
               <div className="rounded-2xl border border-dashed border-white/[0.1] bg-white/[0.02] py-16 text-center">
                 <Heart className="mx-auto mb-2.5 h-8 w-8 text-zinc-600" />
                 <p className="text-[13.5px] font-medium text-zinc-300">
-                  Aún no tienes canciones en Me gusta
+                  {t("main.likedEmptyTitle")}
                 </p>
                 <p className="mt-1 text-[12px] text-zinc-500">
-                  Pulsa el corazón en cualquier canción para guardarla aquí.
+                  {t("main.likedEmptyBody")}
                 </p>
               </div>
             ) : (
