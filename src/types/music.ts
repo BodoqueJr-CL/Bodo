@@ -208,6 +208,36 @@ export interface AudioCacheInfo {
   totalBytes: number;
 }
 
+export interface StorageInfo {
+  path: string;
+  isInstallDir: boolean;
+}
+
+export interface McpConfig {
+  autoStart: boolean;
+  port: number;
+  requireAuth: boolean;
+  token: string;
+}
+
+export interface McpServerInfo {
+  running: boolean;
+  host: string;
+  port: number;
+  url: string;
+  requireAuth: boolean;
+  token?: string | null;
+  protocolVersion: string;
+  lastClient?: string | null;
+  requestCount: number;
+}
+
+export interface McpCommandEvent {
+  requestId: string;
+  tool: string;
+  args: Record<string, unknown>;
+}
+
 export interface AppInfo {
   name: string;
   version: string;
@@ -243,6 +273,7 @@ export interface AppSettings {
   skipMusicIntros: boolean;
   closeToTray: boolean;
   launchAtStartup: boolean;
+  customTitleBar: boolean;
   language: AppLanguage;
   autoCheckUpdates: boolean;
   autoInstallUpdates: boolean;
@@ -281,6 +312,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   skipMusicIntros: true,
   closeToTray: true,
   launchAtStartup: false,
+  customTitleBar: true,
   language: "auto",
   autoCheckUpdates: true,
   autoInstallUpdates: false,
@@ -296,7 +328,7 @@ export type ActiveView = "home" | "search" | "library" | "liked" | "playlist" | 
 
 export type LibraryTab = "playlists" | "local";
 
-export type SettingsTab = "audio" | "appearance" | "sync" | "app" | "about";
+export type SettingsTab = "audio" | "appearance" | "sync" | "mcp" | "app" | "about";
 
 export type QueueTab = "queue" | "history" | "lyrics";
 

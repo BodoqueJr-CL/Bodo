@@ -1,8 +1,10 @@
 import {
   ArrowLeftRight,
+  Bot,
   Check,
   ChevronDown,
   Cpu,
+  FolderOpen,
   HardDrive,
   Info,
   KeyRound,
@@ -40,6 +42,7 @@ import {
   type SettingsTab,
 } from "../types/music";
 import { ColorPicker } from "./ColorPicker";
+import { McpSettingsPanel } from "./McpSettingsPanel";
 import { SmoothSlider } from "./SmoothSlider";
 import { SyncPanel } from "./SyncPanel";
 
@@ -47,6 +50,7 @@ const TABS: { id: SettingsTab; labelKey: TranslationKey; icon: typeof SlidersHor
   { id: "audio", labelKey: "settings.tabAudio", icon: SlidersHorizontal },
   { id: "appearance", labelKey: "settings.tabAppearance", icon: Palette },
   { id: "sync", labelKey: "settings.tabSync", icon: ArrowLeftRight },
+  { id: "mcp", labelKey: "settings.tabMcp", icon: Bot },
   { id: "app", labelKey: "settings.tabApp", icon: Cpu },
   { id: "about", labelKey: "settings.tabAbout", icon: Info },
 ];
@@ -392,6 +396,10 @@ export function SettingsView() {
     (state) => state.installOrUpdateYtDlp,
   );
   const audioCacheInfo = usePlayerStore((state) => state.audioCacheInfo);
+  const storageInfo = usePlayerStore((state) => state.storageInfo);
+  const openStorageDir = usePlayerStore((state) => state.openStorageDir);
+  const refreshStorageInfo = usePlayerStore((state) => state.refreshStorageInfo);
+  const mcpServerInfo = usePlayerStore((state) => state.mcpServerInfo);
   const isClearingCache = usePlayerStore((state) => state.isClearingCache);
   const refreshAudioCacheInfo = usePlayerStore(
     (state) => state.refreshAudioCacheInfo,
@@ -422,7 +430,8 @@ export function SettingsView() {
 
   useEffect(() => {
     void refreshAudioCacheInfo();
-  }, [refreshAudioCacheInfo]);
+    void refreshStorageInfo();
+  }, [refreshAudioCacheInfo, refreshStorageInfo]);
 
   useEffect(() => {
     if (spotifyApiStatus?.configured) {
@@ -492,7 +501,7 @@ export function SettingsView() {
       <div className="flex flex-col gap-4 sm:gap-6 md:flex-row">
         {/* Rail izquierdo de secciones (horizontal scrollable en móvil) */}
         <nav className="no-scrollbar app-chrome -mx-1 flex md:mx-0 md:w-52 shrink-0 flex-row md:flex-col gap-1.5 md:gap-1 overflow-x-auto px-1 pb-1 md:px-0 md:pb-0">
-          {TABS.map(({ id, labelKey, icon: Icon }) => {
+          {TABS.filter((tab) => !(isAndroid && tab.id === "mcp")).map(({ id, labelKey, icon: Icon }) => {
             const active = settingsTab === id;
             const label = t(labelKey);
             return (
@@ -517,6 +526,12 @@ export function SettingsView() {
                   <span
                     className="ml-auto h-2 w-2 rounded-full bg-emerald-400"
                     title={t("settings.peerOnlineTitle")}
+                  />
+                )}
+                {id === "mcp" && mcpServerInfo?.running && (
+                  <span
+                    className="ml-auto h-2 w-2 rounded-full bg-emerald-400"
+                    title={t("settings.mcpActiveTitle")}
                   />
                 )}
                 {id === "app" && ytDlpStatus?.available && (
@@ -1074,6 +1089,14 @@ export function SettingsView() {
                   />
                   {!isAndroid && (
                     <Toggle
+                      checked={settings.customTitleBar}
+                      onChange={(v) => updateSettings({ customTitleBar: v })}
+                      label={t("settings.customTitleBarLabel")}
+                      description={t("settings.customTitleBarDesc")}
+                    />
+                  )}
+                  {!isAndroid && (
+                    <Toggle
                       checked={settings.openQueueOnStart}
                       onChange={(v) => updateSettings({ openQueueOnStart: v })}
                       label={t("settings.openQueueLabel")}
@@ -1088,6 +1111,9 @@ export function SettingsView() {
 
           {/* SINCRONIZAR PC <-> ANDROID */}
           {settingsTab === "sync" && <SyncPanel />}
+
+          {/* SERVIDOR MCP (IA) */}
+          {settingsTab === "mcp" && !isAndroid && <McpSettingsPanel />}
 
           {/* SISTEMA */}
           {settingsTab === "app" && (
@@ -1238,6 +1264,30 @@ export function SettingsView() {
                     </p>
                   </div>
                 </div>
+
+                {!isAndroid && storageInfo?.path && (
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/25 px-3.5 py-2.5 ring-1 ring-white/[0.06]">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+                        {t("settings.storageLocation")}
+                      </p>
+                      <p
+                        className="mt-0.5 truncate font-mono text-[12px] text-zinc-200"
+                        title={storageInfo.path}
+                      >
+                        {storageInfo.path}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void openStorageDir()}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/[0.08] px-3.5 py-1.5 text-[12px] font-semibold text-white transition hover:bg-white/[0.15] active:scale-95"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      {t("settings.openFolder")}
+                    </button>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap gap-2.5">
                   <button

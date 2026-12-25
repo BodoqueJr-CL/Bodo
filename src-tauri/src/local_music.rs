@@ -5,7 +5,7 @@ use lofty::file::FileType;
 use lofty::picture::MimeType;
 use lofty::prelude::{Accessor, AudioFile, TaggedFileExt};
 use lofty::probe::Probe;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use crate::soundcloud::TrackPayload;
 
@@ -218,11 +218,7 @@ pub fn parse_local_audio_file(path: &Path, covers_dir: &Path) -> Result<TrackPay
 }
 
 pub fn import_paths(app: &AppHandle, paths: Vec<String>) -> Result<Vec<TrackPayload>, String> {
-    let covers_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("No se pudo acceder a la carpeta de datos: {e}"))?
-        .join("local_covers");
+    let covers_dir = crate::storage::app_storage_dir(app)?.join("local_covers");
 
     let mut file_paths: Vec<PathBuf> = Vec::new();
     for raw in paths {

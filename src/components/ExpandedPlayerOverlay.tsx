@@ -49,6 +49,7 @@ export function ExpandedPlayerOverlay() {
   const durationMs = usePlayerStore((state) => state.durationMs);
   const repeatMode = usePlayerStore((state) => state.repeatMode);
   const isShuffled = usePlayerStore((state) => state.isShuffled);
+  const customTitleBar = usePlayerStore((state) => state.settings.customTitleBar);
   const likedTracks = usePlayerStore((state) => state.likedTracks);
   const queue = usePlayerStore((state) => state.queue);
   const queueIndex = usePlayerStore((state) => state.queueIndex);
@@ -103,7 +104,9 @@ export function ExpandedPlayerOverlay() {
 
   return (
     <div
-      className="animate-overlay-up fixed inset-0 z-40 flex flex-col overflow-hidden"
+      className={`animate-overlay-up fixed right-0 bottom-0 left-0 z-40 flex flex-col overflow-hidden ${
+        customTitleBar ? "top-0 md:top-8" : "top-0"
+      }`}
       style={{ backgroundColor: "var(--bodo-bg)" }}
     >
       {art && (

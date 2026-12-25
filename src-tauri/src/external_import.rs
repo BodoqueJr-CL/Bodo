@@ -7,7 +7,7 @@ use regex::Regex;
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use tokio::sync::RwLock;
 
 use crate::soundcloud::{PlaylistPayload, ResolvedResource, TrackPayload};
@@ -158,10 +158,7 @@ impl ExternalImportState {
     }
 
     fn creds_path(app: &AppHandle) -> Result<PathBuf, String> {
-        let dir = app
-            .path()
-            .app_data_dir()
-            .map_err(|e| format!("No se pudo acceder a la carpeta de datos: {e}"))?;
+        let dir = crate::storage::app_storage_dir(app)?;
         Ok(dir.join("spotify_api.json"))
     }
 

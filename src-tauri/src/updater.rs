@@ -9,8 +9,8 @@ use tauri::{AppHandle, Emitter};
 #[cfg(target_os = "android")]
 use tauri::Manager;
 
-pub const GITHUB_OWNER: &str = "benjapv06-sys";
-pub const GITHUB_REPO: &str = "BodoSoundcloud";
+pub const GITHUB_OWNER: &str = "BodoqueJr-CL";
+pub const GITHUB_REPO: &str = "Bodo";
 const MIN_UPDATE_FILE_BYTES: u64 = 1_000_000; // 1 MiB
 
 #[derive(Debug, Clone, Serialize)]

@@ -530,6 +530,41 @@ export const es = {
   "sync.backupSubtitle": "Si no estás en el mismo Wi-Fi, exporta tus playlists y Me gusta a un archivo y ábrelo en tu otro dispositivo.",
   "sync.exportBackup": "Exportar respaldo",
   "sync.importBackup": "Importar respaldo",
+
+  // Window & Storage
+  "window.minimize": "Minimizar",
+  "window.maximize": "Maximizar",
+  "window.restore": "Restaurar",
+  "settings.customTitleBarLabel": "Barra superior personalizada",
+  "settings.customTitleBarDesc": "Reemplaza la barra de Windows por controles integrados con el diseño de Bodo.",
+  "settings.openFolder": "Abrir carpeta",
+  "settings.storageLocation": "Ubicación de datos y caché",
+  "settings.tabMcp": "MCP / IA",
+  "settings.mcpActiveTitle": "Servidor MCP activo",
+
+  // MCP Panel
+  "mcp.title": "Servidor MCP (Control por IA)",
+  "mcp.subtitle": "Permite que agentes de IA (Claude Code, Codex, Cursor, Antigravity) controlen Bodo de forma local vía HTTP.",
+  "mcp.statusActive": "Activo · 127.0.0.1:{port}",
+  "mcp.statusInactive": "Inactivo",
+  "mcp.requests": "{count} solicitudes",
+  "mcp.lastClient": "Último cliente: {name}",
+  "mcp.start": "Iniciar servidor",
+  "mcp.stop": "Detener",
+  "mcp.restart": "Aplicar y reiniciar",
+  "mcp.configTitle": "Configuración",
+  "mcp.autoStartLabel": "Iniciar servidor MCP automáticamente al abrir",
+  "mcp.autoStartDesc": "Mantiene el endpoint local listo para tus asistentes de IA en segundo plano.",
+  "mcp.portLabel": "Puerto local (solo 127.0.0.1)",
+  "mcp.authLabel": "Requerir token Bearer",
+  "mcp.authDesc": "Protege el servidor con una clave secreta en el header Authorization.",
+  "mcp.tokenLabel": "Token de acceso",
+  "mcp.regenerate": "Regenerar",
+  "mcp.copy": "Copiar",
+  "mcp.copied": "Copiado",
+  "mcp.connectTitle": "Conectar tu asistente de IA",
+  "mcp.connectSubtitle": "Copia y pega el comando correspondiente en tu terminal o archivo de configuración.",
+  "mcp.toolsTitle": "Herramientas disponibles ({count})",
 } as const;
 
 export type TranslationKey = keyof typeof es;

@@ -910,18 +910,12 @@ fn configure_command(cmd: &mut Command) {
 
 #[cfg(not(target_os = "android"))]
 fn managed_binary_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("No se pudo acceder a la carpeta de datos: {e}"))?;
+    let dir = crate::storage::app_storage_dir(app)?;
     Ok(dir.join("bin").join(BIN_NAME))
 }
 
 fn audio_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("No se pudo acceder a la carpeta de datos: {e}"))?;
+    let dir = crate::storage::app_storage_dir(app)?;
     Ok(dir.join("yt_audio_cache"))
 }
 

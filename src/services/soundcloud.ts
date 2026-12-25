@@ -11,6 +11,7 @@ import type {
   SearchResults,
   SkipSegment,
   SpotifyCredentialsStatus,
+  StorageInfo,
   StreamResult,
   Track,
   TranscodingInfo,
@@ -130,6 +131,38 @@ export async function setLaunchAtStartup(enabled: boolean): Promise<boolean> {
 
 export function setTrayLabels(showLabel: string, quitLabel: string): void {
   void invoke("set_tray_labels", { showLabel, quitLabel }).catch(() => {});
+}
+
+export async function getStorageInfo(): Promise<StorageInfo> {
+  return invoke<StorageInfo>("get_storage_info");
+}
+
+export async function openStorageFolder(): Promise<void> {
+  return invoke<void>("open_storage_folder");
+}
+
+export async function windowMinimize(): Promise<void> {
+  return invoke<void>("window_minimize").catch(() => {});
+}
+
+export async function windowToggleMaximize(): Promise<boolean> {
+  return invoke<boolean>("window_toggle_maximize").catch(() => false);
+}
+
+export async function windowIsMaximized(): Promise<boolean> {
+  return invoke<boolean>("window_is_maximized").catch(() => false);
+}
+
+export async function windowClose(): Promise<void> {
+  return invoke<void>("window_close").catch(() => {});
+}
+
+export async function windowStartDragging(): Promise<void> {
+  return invoke<void>("window_start_dragging").catch(() => {});
+}
+
+export function setWindowDecorations(native: boolean): void {
+  void invoke("set_window_decorations", { native }).catch(() => {});
 }
 
 export function syncWindowsAudioSession(): void {

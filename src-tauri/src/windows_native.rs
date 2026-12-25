@@ -271,11 +271,8 @@ pub fn init_windows_native(app: &App) {
 
 #[cfg(windows)]
 fn extract_app_icon(app: &App) -> Result<String, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("No se pudo acceder a app_data_dir: {e}"))?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear app_data_dir: {e}"))?;
+    let dir = crate::storage::app_storage_dir(app.handle())?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear carpeta de datos: {e}"))?;
 
     let hash = crate::local_music::fnv1a64(APP_ICON_ICO);
     let filename = format!("bodo-{hash}.ico");

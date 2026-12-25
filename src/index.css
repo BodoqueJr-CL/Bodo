@@ -84,6 +84,25 @@ span.bg-accent {
   background-color: var(--bodo-bg);
   transition: background-color 260ms var(--sc-ease-out);
 }
+.bodo-titlebar {
+  background-color: color-mix(in srgb, var(--bodo-bg) 96%, transparent);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+  transition: background-color 260ms var(--sc-ease-out), border-color 260ms ease;
+}
+html[data-theme="liquid-glass"] .bodo-titlebar {
+  background-color: color-mix(in srgb, var(--bodo-bg) 26%, transparent);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-titlebar {
+  background-color: rgba(8, 9, 14, 0.22);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+html[data-theme="greenify"] .bodo-titlebar {
+  background-color: var(--bodo-bg);
+  border-bottom: none;
+}
 .bodo-mobile-nav {
   background-color: color-mix(in srgb, var(--bodo-player) 96%, transparent);
   border-color: rgba(255, 255, 255, 0.08);

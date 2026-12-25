@@ -1,8 +1,10 @@
 mod external_import;
 mod local_music;
 mod lyrics;
+mod mcp;
 mod soundcloud;
 mod spotify_web;
+mod storage;
 mod sync;
 mod updater;
 mod windows_native;
@@ -600,6 +602,136 @@ fn set_close_to_tray(enabled: bool) {
 }
 
 #[tauri::command]
+fn get_storage_info(app: tauri::AppHandle) -> Result<storage::StorageInfo, String> {
+    storage::get_storage_info(&app)
+}
+
+#[tauri::command]
+fn open_storage_folder(app: tauri::AppHandle) -> Result<(), String> {
+    storage::open_storage_folder(&app)
+}
+
+#[tauri::command]
+fn window_minimize(window: tauri::WebviewWindow) {
+    #[cfg(desktop)]
+    let _ = window.minimize();
+    #[cfg(not(desktop))]
+    let _ = window;
+}
+
+#[tauri::command]
+fn window_toggle_maximize(window: tauri::WebviewWindow) -> bool {
+    #[cfg(desktop)]
+    {
+        if window.is_maximized().unwrap_or(false) {
+            let _ = window.unmaximize();
+            false
+        } else {
+            let _ = window.maximize();
+            true
+        }
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = window;
+        false
+    }
+}
+
+#[tauri::command]
+fn window_is_maximized(window: tauri::WebviewWindow) -> bool {
+    #[cfg(desktop)]
+    {
+        window.is_maximized().unwrap_or(false)
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = window;
+        false
+    }
+}
+
+#[tauri::command]
+fn window_close(window: tauri::WebviewWindow) {
+    #[cfg(desktop)]
+    let _ = window.close();
+    #[cfg(not(desktop))]
+    let _ = window;
+}
+
+#[tauri::command]
+fn window_start_dragging(window: tauri::WebviewWindow) {
+    #[cfg(desktop)]
+    let _ = window.start_dragging();
+    #[cfg(not(desktop))]
+    let _ = window;
+}
+
+#[tauri::command]
+fn set_window_decorations(window: tauri::WebviewWindow, native: bool) {
+    #[cfg(desktop)]
+    let _ = window.set_decorations(native);
+    #[cfg(not(desktop))]
+    let _ = (window, native);
+}
+
+#[tauri::command]
+async fn start_mcp_server(
+    app: tauri::AppHandle,
+    sc_state: tauri::State<'_, Arc<SoundCloudState>>,
+    mcp_state: tauri::State<'_, Arc<mcp::McpState>>,
+    port: u16,
+    require_auth: bool,
+    token: Option<String>,
+) -> Result<mcp::McpServerInfo, String> {
+    mcp_state
+        .start_server(app, sc_state.inner().clone(), port, require_auth, token)
+        .await
+}
+
+#[tauri::command]
+async fn stop_mcp_server(
+    mcp_state: tauri::State<'_, Arc<mcp::McpState>>,
+) -> Result<mcp::McpServerInfo, String> {
+    Ok(mcp_state.stop_server().await)
+}
+
+#[tauri::command]
+async fn get_mcp_status(
+    mcp_state: tauri::State<'_, Arc<mcp::McpState>>,
+) -> Result<mcp::McpServerInfo, String> {
+    Ok(mcp_state.status().await)
+}
+
+#[tauri::command]
+fn generate_mcp_token() -> String {
+    mcp::generate_token()
+}
+
+#[tauri::command]
+async fn update_mcp_snapshot(
+    mcp_state: tauri::State<'_, Arc<mcp::McpState>>,
+    snapshot: serde_json::Value,
+) -> Result<(), String> {
+    mcp_state.update_snapshot(snapshot).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn mcp_command_result(
+    mcp_state: tauri::State<'_, Arc<mcp::McpState>>,
+    request_id: String,
+    ok: bool,
+    message: String,
+    data: Option<serde_json::Value>,
+) -> Result<(), String> {
+    mcp_state
+        .resolve_command(request_id, mcp::McpCommandReply { ok, message, data })
+        .await;
+    Ok(())
+}
+
+#[tauri::command]
 fn get_launch_at_startup() -> Result<bool, String> {
     windows_native::get_launch_at_startup()
 }
@@ -689,6 +821,7 @@ pub fn run() {
         .manage(Arc::new(YtDlpState::new()))
         .manage(Arc::new(lyrics::LyricsState::new()))
         .manage(Arc::new(sync::SyncState::new()))
+        .manage(Arc::new(mcp::McpState::new()))
         .manage(Arc::new(windows_native::WindowsNativeState::new()))
         .setup(|app| {
             windows_native::init_windows_native(app);
@@ -758,6 +891,20 @@ pub fn run() {
             search_lyrics_candidates,
             fetch_image_data_url,
             set_close_to_tray,
+            get_storage_info,
+            open_storage_folder,
+            window_minimize,
+            window_toggle_maximize,
+            window_is_maximized,
+            window_close,
+            window_start_dragging,
+            set_window_decorations,
+            start_mcp_server,
+            stop_mcp_server,
+            get_mcp_status,
+            generate_mcp_token,
+            update_mcp_snapshot,
+            mcp_command_result,
             get_launch_at_startup,
             set_launch_at_startup,
             set_tray_labels,

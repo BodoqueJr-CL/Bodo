@@ -9,6 +9,7 @@ import { MainView } from "./components/MainView";
 import { PlayerBar } from "./components/PlayerBar";
 import { QueuePanel } from "./components/QueuePanel";
 import { MobileBottomNav, Sidebar } from "./components/Sidebar";
+import { TitleBar } from "./components/TitleBar";
 import { TopBar } from "./components/TopBar";
 import { UpdateModal } from "./components/UpdateModal";
 import { YouTubePlayerDock } from "./components/YouTubePlayerDock";
@@ -211,6 +212,7 @@ export default function App() {
   return (
     <div className="bodo-shell relative flex h-dvh flex-col overflow-hidden text-zinc-100">
       {settings.appTheme === "liquid-glass" && <LiquidGlassBackdrop />}
+      <TitleBar />
 
       <div className="bodo-workspace relative z-10 flex min-h-0 flex-1 flex-col md:flex-row">
         <Sidebar />
