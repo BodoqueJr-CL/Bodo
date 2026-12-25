@@ -1,4 +1,6 @@
+mod downloads;
 mod external_import;
+mod integrations;
 mod local_music;
 mod lyrics;
 mod mcp;
@@ -581,6 +583,145 @@ fn set_close_to_tray(enabled: bool) {
 }
 
 #[tauri::command]
+async fn get_integrations_status(
+    app: tauri::AppHandle,
+    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
+) -> Result<integrations::IntegrationsStatus, String> {
+    Ok(int_state.get_status(&app).await)
+}
+
+#[tauri::command]
+async fn update_discord_rpc_config(
+    app: tauri::AppHandle,
+    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
+    enabled: bool,
+    client_id: String,
+) -> Result<integrations::IntegrationsStatus, String> {
+    int_state.update_discord_config(&app, enabled, client_id).await
+}
+
+#[tauri::command]
+async fn update_discord_presence(
+    app: tauri::AppHandle,
+    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
+    payload: Option<integrations::DiscordPresencePayload>,
+) -> Result<(), String> {
+    int_state.set_discord_presence(&app, payload).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn configure_listenbrainz(
+    app: tauri::AppHandle,
+    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
+    enabled: bool,
+    token: String,
+) -> Result<integrations::IntegrationsStatus, String> {
+    int_state.configure_listenbrainz(&app, enabled, token).await
+}
+
+#[tauri::command]
+async fn disconnect_listenbrainz(
+    app: tauri::AppHandle,
+    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
+) -> Result<integrations::IntegrationsStatus, String> {
+    int_state.disconnect_listenbrainz(&app).await
+}
+
+#[tauri::command]
+async fn lastfm_start_auth(
+    app: tauri::AppHandle,
+    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
+    api_key: String,
+    api_secret: String,
+) -> Result<integrations::LastFmAuthStart, String> {
+    int_state.lastfm_start_auth(&app, api_key, api_secret).await
+}
+
+#[tauri::command]
+async fn lastfm_complete_auth(
+    app: tauri::AppHandle,
+    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
+    token: String,
+) -> Result<integrations::IntegrationsStatus, String> {
+    int_state.lastfm_complete_auth(&app, token).await
+}
+
+#[tauri::command]
+async fn disconnect_lastfm(
+    app: tauri::AppHandle,
+    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
+) -> Result<integrations::IntegrationsStatus, String> {
+    int_state.disconnect_lastfm(&app).await
+}
+
+#[tauri::command]
+async fn report_now_playing(
+    app: tauri::AppHandle,
+    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
+    title: String,
+    artist: String,
+    album: Option<String>,
+    duration_ms: u64,
+) -> Result<(), String> {
+    int_state.report_now_playing(&app, title, artist, album, duration_ms).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn report_scrobble(
+    app: tauri::AppHandle,
+    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
+    title: String,
+    artist: String,
+    album: Option<String>,
+    duration_ms: u64,
+) -> Result<usize, String> {
+    Ok(int_state.report_scrobble(&app, title, artist, album, duration_ms).await)
+}
+
+#[tauri::command]
+async fn flush_scrobble_queue(
+    app: tauri::AppHandle,
+    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
+) -> Result<usize, String> {
+    Ok(int_state.flush_scrobble_queue(&app).await)
+}
+
+#[tauri::command]
+fn get_default_download_dir(app: tauri::AppHandle) -> Result<String, String> {
+    let dir = downloads::default_download_dir(&app)?;
+    Ok(local_music::strip_windows_verbatim_prefix(&dir.to_string_lossy()))
+}
+
+#[tauri::command]
+async fn download_track(
+    app: tauri::AppHandle,
+    sc_state: tauri::State<'_, Arc<SoundCloudState>>,
+    ytdlp_state: tauri::State<'_, Arc<YtDlpState>>,
+    track: downloads::DownloadTrackRequest,
+    destination_dir: Option<String>,
+    subfolder: Option<String>,
+    preferred_quality: Option<String>,
+) -> Result<downloads::DownloadResult, String> {
+    downloads::download_track(
+        &app,
+        &sc_state,
+        &ytdlp_state,
+        track,
+        destination_dir,
+        subfolder,
+        preferred_quality,
+    )
+    .await
+}
+
+#[tauri::command]
+fn open_download_folder(path: String) -> Result<(), String> {
+    downloads::open_folder(&path)
+}
+
+#[tauri::command]
 fn get_storage_info(app: tauri::AppHandle) -> Result<storage::StorageInfo, String> {
     storage::get_storage_info(&app)
 }
@@ -805,6 +946,10 @@ pub fn run() {
         }
     }
 
+    let integrations_state = Arc::new(integrations::IntegrationsState::new());
+    #[cfg(desktop)]
+    let integrations_for_setup = Arc::clone(&integrations_state);
+
     let builder = tauri::Builder::default()
         .manage(Arc::new(SoundCloudState::new()))
         .manage(Arc::new(ExternalImportState::new()))
@@ -812,11 +957,14 @@ pub fn run() {
         .manage(Arc::new(lyrics::LyricsState::new()))
         .manage(Arc::new(sync::SyncState::new()))
         .manage(Arc::new(mcp::McpState::new()))
+        .manage(integrations_state)
         .manage(Arc::new(windows_native::WindowsNativeState::new()))
-        .setup(|app| {
+        .setup(move |app| {
             windows_native::init_windows_native(app);
             #[cfg(windows)]
             windows_native::start_single_instance_listener(app.handle().clone());
+            #[cfg(desktop)]
+            integrations_for_setup.start_discord_worker(app.handle().clone());
             #[cfg(desktop)]
             if let Err(err) = setup_tray(app) {
                 eprintln!("No se pudo crear el icono de bandeja: {err}");
@@ -913,7 +1061,21 @@ pub fn run() {
             pull_peer_handoff,
             send_peer_remote_command,
             check_for_updates,
-            download_and_install_update
+            download_and_install_update,
+            get_integrations_status,
+            update_discord_rpc_config,
+            update_discord_presence,
+            configure_listenbrainz,
+            disconnect_listenbrainz,
+            lastfm_start_auth,
+            lastfm_complete_auth,
+            disconnect_lastfm,
+            report_now_playing,
+            report_scrobble,
+            flush_scrobble_queue,
+            get_default_download_dir,
+            download_track,
+            open_download_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

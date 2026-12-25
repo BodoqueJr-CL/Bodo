@@ -276,6 +276,8 @@ export interface AppSettings {
   language: AppLanguage;
   autoCheckUpdates: boolean;
   autoInstallUpdates: boolean;
+  downloadFolder: string | null;
+  downloadFolderLabel: string | null;
   glassBlur: number;
   glassRefraction: number;
   glassDispersion: number;
@@ -319,6 +321,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   language: "auto",
   autoCheckUpdates: true,
   autoInstallUpdates: false,
+  downloadFolder: null,
+  downloadFolderLabel: null,
   glassBlur: 15,
   glassRefraction: 100,
   glassDispersion: 50,
@@ -331,7 +335,61 @@ export type ActiveView = "home" | "search" | "library" | "liked" | "playlist" | 
 
 export type LibraryTab = "playlists" | "local";
 
-export type SettingsTab = "audio" | "appearance" | "sync" | "mcp" | "app" | "about";
+export type SettingsTab =
+  | "audio"
+  | "appearance"
+  | "sync"
+  | "integrations"
+  | "mcp"
+  | "app"
+  | "about";
+
+export interface IntegrationsStatus {
+  discordEnabled: boolean;
+  discordClientId: string;
+  discordState:
+    | "disabled"
+    | "missing_client_id"
+    | "waiting_discord"
+    | "connected"
+    | "error"
+    | string;
+  discordMessage?: string | null;
+  listenbrainzEnabled: boolean;
+  listenbrainzConnected: boolean;
+  listenbrainzUsername?: string | null;
+  lastfmEnabled: boolean;
+  lastfmApiKey: string;
+  lastfmHasSecret: boolean;
+  lastfmConnected: boolean;
+  lastfmUsername?: string | null;
+  pendingScrobbles: number;
+}
+
+export interface LastFmAuthStart {
+  token: string;
+  authUrl: string;
+}
+
+export interface DownloadResult {
+  filePath: string;
+  fileName: string;
+  mimeType: string;
+  skipped: boolean;
+  sizeBytes: number;
+}
+
+export interface DownloadProgressState {
+  active: boolean;
+  label: string;
+  current: number;
+  total: number;
+  completed: number;
+  skipped: number;
+  failed: number;
+  currentTrackTitle: string;
+  cancelled: boolean;
+}
 
 export type QueueTab = "queue" | "history" | "lyrics";
 

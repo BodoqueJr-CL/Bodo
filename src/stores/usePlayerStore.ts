@@ -61,6 +61,15 @@ import {
   updateSyncTrustedPeers,
 } from "../services/sync";
 import {
+  downloadSingleTrack,
+  getDefaultDownloadDir,
+  openDownloadFolder,
+  pickDownloadDestination,
+  reportNowPlaying,
+  reportScrobble,
+  updateDiscordPresence,
+} from "../services/integrations";
+import {
   checkForUpdates,
   downloadAndInstallUpdate,
   triggerAndroidApkInstall,
@@ -75,6 +84,7 @@ import {
   type AudioQuality,
   type AudioStatus,
   type DiscoveredPeer,
+  type DownloadProgressState,
   type HandoffIncomingEvent,
   type HomePlaylistCard,
   type HomeSection,
@@ -137,6 +147,7 @@ interface PlayerState {
   isUpdatingYtDlp: boolean;
   audioCacheInfo: AudioCacheInfo | null;
   isClearingCache: boolean;
+  downloadProgress: DownloadProgressState | null;
 
   // Search
   searchQuery: string;
@@ -166,6 +177,7 @@ interface PlayerState {
   isPlaying: boolean;
   audioStatus: AudioStatus;
   volume: number;
+  lastNonZeroVolume: number;
   progress: number;
   elapsedMs: number;
   durationMs: number;
@@ -357,8 +369,15 @@ interface PlayerState {
   reorderQueue: (fromIndex: number, toIndex: number) => void;
   seekTo: (ratio: number) => void;
   setVolume: (volume: number) => void;
+  toggleMute: () => void;
   cycleRepeat: () => void;
   toggleShuffle: () => void;
+  chooseDownloadFolder: () => Promise<string | null>;
+  openConfiguredDownloadFolder: () => Promise<void>;
+  downloadTrack: (track: Track, subfolder?: string | null) => Promise<void>;
+  downloadPlaylist: (playlist: Playlist, promptFolder?: boolean) => Promise<void>;
+  cancelActiveDownload: () => void;
+  playFromAndroidAutoId: (mediaId: string) => void;
 }
 
 const REPEAT_CYCLE: Record<RepeatMode, RepeatMode> = {
@@ -375,6 +394,7 @@ let connectRuntimeSubscribed = false;
 let suppressAutoSyncUntil = 0;
 let snapshotPushTimer: ReturnType<typeof setTimeout> | null = null;
 let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let downloadCancelRequested = false;
 const prefetchInFlight = new Set<string>();
 
 type PersistedPlayerState = Pick<
@@ -673,6 +693,7 @@ export const usePlayerStore = create<PlayerState>()(
       isUpdatingYtDlp: false,
       audioCacheInfo: null,
       isClearingCache: false,
+      downloadProgress: null,
 
       searchQuery: "",
       searchResults: null,
@@ -698,6 +719,7 @@ export const usePlayerStore = create<PlayerState>()(
       isPlaying: false,
       audioStatus: "idle",
       volume: 0.72,
+      lastNonZeroVolume: 0.72,
       progress: 0,
       elapsedMs: 0,
       durationMs: 0,
@@ -2363,6 +2385,198 @@ export const usePlayerStore = create<PlayerState>()(
         }
       },
 
+      cancelActiveDownload: () => {
+        downloadCancelRequested = true;
+        set((state) =>
+          state.downloadProgress
+            ? { downloadProgress: { ...state.downloadProgress, cancelled: true } }
+            : state,
+        );
+      },
+
+      chooseDownloadFolder: async () => {
+        const isAndroid = get().appInfo?.os?.toLowerCase() === "android";
+        const picked = await pickDownloadDestination(isAndroid);
+        if (!picked) return null;
+        get().updateSettings({
+          downloadFolder: picked.path,
+          downloadFolderLabel: picked.label,
+        });
+        get().showToast(`Carpeta de descargas: ${picked.label}`, "success");
+        return picked.path;
+      },
+
+      openConfiguredDownloadFolder: async () => {
+        const custom = get().settings.downloadFolder;
+        const target = custom || (await getDefaultDownloadDir());
+        try {
+          await openDownloadFolder(target);
+        } catch (err) {
+          get().showToast(formatErrorMessage(err, "No se pudo abrir la carpeta."), "error");
+        }
+      },
+
+      downloadTrack: async (track, subfolder = null) => {
+        if (track.isLocal) {
+          get().showToast("Esta canción ya está guardada localmente.", "info");
+          return;
+        }
+        const state = get();
+        const isAndroid = state.appInfo?.os?.toLowerCase() === "android";
+        if (state.downloadProgress?.active) {
+          state.showToast("Ya hay una descarga en progreso.", "info");
+          return;
+        }
+        downloadCancelRequested = false;
+        set({
+          downloadProgress: {
+            active: true,
+            label: track.title,
+            current: 0,
+            total: 1,
+            completed: 0,
+            skipped: 0,
+            failed: 0,
+            currentTrackTitle: `${track.artist} — ${track.title}`,
+            cancelled: false,
+          },
+        });
+        try {
+          const res = await downloadSingleTrack(
+            track,
+            state.settings.downloadFolder,
+            subfolder,
+            state.settings.audioQuality,
+            isAndroid,
+          );
+          set({ downloadProgress: null });
+          get().showToast(
+            res.skipped
+              ? `Ya descargada: ${res.fileName}`
+              : `Descargada: ${res.fileName}`,
+            res.skipped ? "info" : "success",
+          );
+        } catch (err) {
+          set({ downloadProgress: null });
+          get().showToast(formatErrorMessage(err, "No se pudo descargar la canción."), "error");
+        }
+      },
+
+      downloadPlaylist: async (playlist, promptFolder = false) => {
+        const downloadable = playlist.tracks.filter((t) => !t.isLocal);
+        if (downloadable.length === 0) {
+          get().showToast("No hay canciones descargables en esta playlist.", "info");
+          return;
+        }
+        const state = get();
+        if (state.downloadProgress?.active) {
+          state.showToast("Ya hay una descarga en progreso.", "info");
+          return;
+        }
+        const isAndroid = state.appInfo?.os?.toLowerCase() === "android";
+        let dest = state.settings.downloadFolder;
+        if (promptFolder) {
+          const picked = await pickDownloadDestination(isAndroid);
+          if (!picked) return;
+          dest = picked.path;
+          get().updateSettings({
+            downloadFolder: picked.path,
+            downloadFolderLabel: picked.label,
+          });
+        }
+
+        downloadCancelRequested = false;
+        let completed = 0;
+        let skipped = 0;
+        let failed = 0;
+
+        for (let i = 0; i < downloadable.length; i += 1) {
+          if (downloadCancelRequested) break;
+          const tr = downloadable[i];
+          set({
+            downloadProgress: {
+              active: true,
+              label: playlist.name,
+              current: i + 1,
+              total: downloadable.length,
+              completed,
+              skipped,
+              failed,
+              currentTrackTitle: `${tr.artist} — ${tr.title}`,
+              cancelled: false,
+            },
+          });
+          try {
+            const res = await downloadSingleTrack(
+              tr,
+              dest,
+              playlist.name,
+              get().settings.audioQuality,
+              isAndroid,
+            );
+            if (res.skipped) skipped += 1;
+            else completed += 1;
+          } catch {
+            failed += 1;
+          }
+        }
+
+        const wasCancelled = downloadCancelRequested;
+        set({ downloadProgress: null });
+        if (wasCancelled) {
+          get().showToast(
+            `Descarga cancelada (${completed} guardadas, ${skipped} ya existían).`,
+            "info",
+          );
+        } else {
+          get().showToast(
+            `Playlist lista: ${completed} descargadas, ${skipped} ya existían${failed > 0 ? `, ${failed} fallaron` : ""}.`,
+            failed > 0 && completed === 0 ? "error" : "success",
+          );
+        }
+      },
+
+      playFromAndroidAutoId: (mediaId) => {
+        const s = get();
+        if (mediaId.startsWith("playlist:")) {
+          const id = mediaId.slice("playlist:".length);
+          const pl = s.playlists.find((p) => p.id === id);
+          if (pl) s.playPlaylist(pl, 0, false);
+          return;
+        }
+        if (mediaId.startsWith("pltrack:")) {
+          const rest = mediaId.slice("pltrack:".length);
+          const sep = rest.indexOf(":");
+          if (sep > 0) {
+            const plId = rest.slice(0, sep);
+            const trId = rest.slice(sep + 1);
+            const pl = s.playlists.find((p) => p.id === plId);
+            if (pl) {
+              const idx = pl.tracks.findIndex((t) => t.id === trId);
+              if (idx >= 0) s.playPlaylist(pl, idx, false);
+            }
+          }
+          return;
+        }
+        if (mediaId.startsWith("like:")) {
+          const id = mediaId.slice("like:".length);
+          const tr = s.likedTracks.find((t) => t.id === id);
+          if (tr) s.playTrack(tr, s.likedTracks);
+          return;
+        }
+        if (mediaId.startsWith("recent:")) {
+          const id = mediaId.slice("recent:".length);
+          const tr = s.history.find((t) => t.id === id);
+          if (tr) s.playTrack(tr, s.history);
+          return;
+        }
+        if (mediaId.startsWith("queue:")) {
+          const id = mediaId.slice("queue:".length);
+          const idx = s.queue.findIndex((t) => t.id === id);
+          if (idx >= 0) s.jumpToQueueIndex(idx);
+        }
+      },
+
       refreshAudioCacheInfo: async () => {
         try {
           const info = await getAudioCacheInfo();
@@ -3464,7 +3678,23 @@ export const usePlayerStore = create<PlayerState>()(
       setVolume: (volume) => {
         const clamped = Math.max(0, Math.min(1, volume));
         audioEngine.setVolume(clamped);
-        set({ volume: clamped });
+        set((state) => ({
+          volume: clamped,
+          lastNonZeroVolume:
+            clamped > 0.005 ? clamped : state.lastNonZeroVolume || 0.72,
+        }));
+      },
+
+      toggleMute: () => {
+        const { volume, lastNonZeroVolume } = get();
+        if (volume > 0) {
+          audioEngine.setVolume(0);
+          set({ volume: 0, lastNonZeroVolume: volume });
+        } else {
+          const restored = lastNonZeroVolume > 0.005 ? lastNonZeroVolume : 0.72;
+          audioEngine.setVolume(restored);
+          set({ volume: restored });
+        }
       },
 
       cycleRepeat: () =>
@@ -3911,3 +4141,101 @@ async function handleIncomingMcpCommand(event: McpCommandEvent): Promise<void> {
     );
   }
 }
+
+// ===== Runtime observers: Discord RPC, Last.fm/ListenBrainz Scrobbling & Android Auto library =====
+let lastDiscordKey = "";
+let lastNowPlayingKey = "";
+let scrobbledTrackKey = "";
+let androidBrowseSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let lastBrowseSignature = "";
+
+usePlayerStore.subscribe((state) => {
+  const tr = state.currentTrack;
+  const isAndroid = state.appInfo?.os?.toLowerCase() === "android";
+
+  // 1. Discord Rich Presence (desktop only)
+  if (!isAndroid && state.appInfo) {
+    const posBucket = state.isPlaying ? Math.floor((state.elapsedMs || 0) / 10_000) : 0;
+    const dKey = tr
+      ? `${tr.id}|${state.isPlaying ? 1 : 0}|${posBucket}|${Math.round(state.durationMs || 0)}`
+      : "idle";
+    if (dKey !== lastDiscordKey) {
+      lastDiscordKey = dKey;
+      void updateDiscordPresence(
+        tr
+          ? {
+              title: tr.title,
+              artist: tr.artist,
+              album: null,
+              artworkUrl: tr.artworkUrl ?? null,
+              durationMs: Math.round(state.durationMs || tr.durationMs || 0),
+              positionMs: Math.round(state.elapsedMs || 0),
+              isPlaying: state.isPlaying,
+            }
+          : null,
+      ).catch(() => {});
+    }
+  }
+
+  // 2. Last.fm & ListenBrainz now playing + scrobble rule (>=50% or >=4m, skip <30s)
+  if (tr && state.isPlaying) {
+    const npKey = `${tr.id}|${tr.title}`;
+    if (npKey !== lastNowPlayingKey) {
+      lastNowPlayingKey = npKey;
+      scrobbledTrackKey = "";
+      void reportNowPlaying(tr).catch(() => {});
+    }
+    const durMs = state.durationMs || tr.durationMs || 0;
+    const thresholdMs = durMs > 0 ? Math.min(durMs * 0.5, 240_000) : 120_000;
+    if (
+      scrobbledTrackKey !== npKey &&
+      (durMs === 0 || durMs >= 30_000) &&
+      state.elapsedMs >= thresholdMs
+    ) {
+      scrobbledTrackKey = npKey;
+      void reportScrobble(tr).catch(() => {});
+    }
+  }
+
+  // 3. Android Auto MediaBrowserService browse tree sync
+  if (isAndroid) {
+    const bridge = (
+      window as unknown as {
+        BodoNative?: { updateBrowseLibrary?: (json: string) => void };
+      }
+    ).BodoNative;
+    if (bridge?.updateBrowseLibrary) {
+      const sig = `${state.playlists.length}:${state.playlists.map((p) => `${p.id}=${p.tracks.length}`).join(",")}|${state.likedTracks.length}|${state.history.length}|${state.queue.length}`;
+      if (sig !== lastBrowseSignature) {
+        lastBrowseSignature = sig;
+        if (androidBrowseSyncTimer) clearTimeout(androidBrowseSyncTimer);
+        androidBrowseSyncTimer = setTimeout(() => {
+          const cur = usePlayerStore.getState();
+          const mapTrack = (t: Track) => ({
+            id: t.id,
+            title: t.title,
+            artist: t.artist,
+            artworkUrl: t.artworkUrl ?? "",
+          });
+          const payload = {
+            playlists: cur.playlists.slice(0, 40).map((p) => ({
+              id: p.id,
+              name: p.name,
+              count: p.tracks.length,
+              artworkUrl: p.artworkUrl ?? "",
+              tracks: p.tracks.slice(0, 80).map(mapTrack),
+            })),
+            likes: cur.likedTracks.slice(0, 80).map(mapTrack),
+            recent: cur.history.slice(0, 50).map(mapTrack),
+            queue: cur.queue.slice(0, 50).map(mapTrack),
+          };
+          try {
+            bridge.updateBrowseLibrary?.(JSON.stringify(payload));
+          } catch {
+            // ignore
+          }
+        }, 600);
+      }
+    }
+  }
+});

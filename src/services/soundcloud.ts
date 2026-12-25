@@ -231,7 +231,39 @@ const LOCAL_AUDIO_EXTENSIONS = [
   "webm",
 ];
 
+interface AndroidLocalAudioBridge {
+  pickLocalAudioFiles?: () => void;
+  pickLocalAudioFolder?: () => void;
+}
+
+function pickLocalAudioOnAndroid(kind: "files" | "folder"): Promise<string[]> | null {
+  if (typeof window === "undefined") return null;
+  const bridge = (window as unknown as { BodoNative?: AndroidLocalAudioBridge }).BodoNative;
+  const fn =
+    kind === "files" ? bridge?.pickLocalAudioFiles : bridge?.pickLocalAudioFolder;
+  if (!fn) return null;
+
+  return new Promise((resolve) => {
+    const win = window as unknown as {
+      __bodoOnLocalAudioPicked?: (json: string) => void;
+    };
+    win.__bodoOnLocalAudioPicked = (json: string) => {
+      delete win.__bodoOnLocalAudioPicked;
+      try {
+        const arr = JSON.parse(json);
+        resolve(Array.isArray(arr) ? arr.filter((p) => typeof p === "string") : []);
+      } catch {
+        resolve([]);
+      }
+    };
+    fn.call(bridge);
+  });
+}
+
 export async function pickLocalAudioFiles(): Promise<string[]> {
+  const androidPick = pickLocalAudioOnAndroid("files");
+  if (androidPick) return androidPick;
+
   const selected = await open({
     multiple: true,
     directory: false,
@@ -243,6 +275,9 @@ export async function pickLocalAudioFiles(): Promise<string[]> {
 }
 
 export async function pickLocalAudioFolder(): Promise<string[]> {
+  const androidPick = pickLocalAudioOnAndroid("folder");
+  if (androidPick) return androidPick;
+
   const selected = await open({
     multiple: false,
     directory: true,

@@ -3,6 +3,7 @@ import {
   Bot,
   Check,
   Cpu,
+  Download,
   FolderOpen,
   HardDrive,
   Info,
@@ -10,10 +11,12 @@ import {
   Languages,
   Loader2,
   Palette,
+  Plug,
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Trash2,
+  X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import appLogo from "../assets/app-logo.png";
@@ -40,6 +43,7 @@ import {
   type SettingsTab,
 } from "../types/music";
 import { ColorPicker } from "./ColorPicker";
+import { IntegrationsPanel } from "./IntegrationsPanel";
 import { McpSettingsPanel } from "./McpSettingsPanel";
 import { SmoothSlider } from "./SmoothSlider";
 import { SyncPanel } from "./SyncPanel";
@@ -48,6 +52,7 @@ const TABS: { id: SettingsTab; labelKey: TranslationKey; icon: typeof SlidersHor
   { id: "audio", labelKey: "settings.tabAudio", icon: SlidersHorizontal },
   { id: "appearance", labelKey: "settings.tabAppearance", icon: Palette },
   { id: "sync", labelKey: "settings.tabSync", icon: ArrowLeftRight },
+  { id: "integrations", labelKey: "settings.tabIntegrations", icon: Plug },
   { id: "mcp", labelKey: "settings.tabMcp", icon: Bot },
   { id: "app", labelKey: "settings.tabApp", icon: Cpu },
   { id: "about", labelKey: "settings.tabAbout", icon: Info },
@@ -398,6 +403,12 @@ export function SettingsView() {
     (state) => state.refreshAudioCacheInfo,
   );
   const clearAudioCache = usePlayerStore((state) => state.clearAudioCache);
+  const downloadProgress = usePlayerStore((state) => state.downloadProgress);
+  const chooseDownloadFolder = usePlayerStore((state) => state.chooseDownloadFolder);
+  const openConfiguredDownloadFolder = usePlayerStore(
+    (state) => state.openConfiguredDownloadFolder,
+  );
+  const cancelActiveDownload = usePlayerStore((state) => state.cancelActiveDownload);
 
   const playlistsCount = usePlayerStore((state) => state.playlists.length);
   const localCount = usePlayerStore((state) => state.localTracks.length);
@@ -1145,6 +1156,9 @@ export function SettingsView() {
           {/* SINCRONIZAR PC <-> ANDROID */}
           {settingsTab === "sync" && <SyncPanel />}
 
+          {/* INTEGRACIONES (DISCORD RPC / LAST.FM / LISTENBRAINZ) */}
+          {settingsTab === "integrations" && <IntegrationsPanel />}
+
           {/* SERVIDOR MCP (IA) */}
           {settingsTab === "mcp" && !isAndroid && <McpSettingsPanel />}
 
@@ -1361,6 +1375,85 @@ export function SettingsView() {
                     <RotateCcw className="h-3.5 w-3.5" />
                     {t("settings.resetSettings")}
                   </button>
+                </div>
+              </SettingCard>
+
+              <SettingCard
+                title={t("downloads.settingsTitle")}
+                subtitle={t("downloads.settingsSubtitle")}
+                right={<Download className="h-4 w-4 text-zinc-400" />}
+              >
+                <div className="flex flex-col gap-3">
+                  <div className="rounded-xl bg-black/25 px-3.5 py-2.5 text-[12px] text-zinc-300 ring-1 ring-white/[0.06]">
+                    <span className="text-zinc-500">{t("downloads.destinationLabel")}: </span>
+                    <span className="font-mono text-zinc-100 break-all">
+                      {settings.downloadFolderLabel ||
+                        settings.downloadFolder ||
+                        (isAndroid ? "Music/Bodo" : t("downloads.defaultFolder"))}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void chooseDownloadFolder()}
+                      className="inline-flex items-center gap-2 rounded-full bg-white/[0.08] px-4 py-2 text-[12.5px] font-semibold text-white transition hover:bg-white/[0.14]"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      {t("downloads.chooseFolder")}
+                    </button>
+                    {!isAndroid && (
+                      <button
+                        type="button"
+                        onClick={() => void openConfiguredDownloadFolder()}
+                        className="inline-flex items-center gap-2 rounded-full bg-white/[0.06] px-4 py-2 text-[12.5px] font-medium text-zinc-200 transition hover:bg-white/[0.12]"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" />
+                        {t("settings.openFolder")}
+                      </button>
+                    )}
+                    {settings.downloadFolder && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSettings({
+                            downloadFolder: null,
+                            downloadFolderLabel: null,
+                          })
+                        }
+                        className="rounded-full bg-white/[0.05] px-4 py-2 text-[12px] font-medium text-zinc-400 transition hover:text-white"
+                      >
+                        {t("downloads.resetFolder")}
+                      </button>
+                    )}
+                  </div>
+                  {downloadProgress?.active && (
+                    <div className="mt-1 rounded-xl border border-white/[0.08] bg-black/25 p-3">
+                      <div className="flex items-center justify-between gap-2 text-[12px]">
+                        <span className="truncate font-semibold text-white">
+                          {downloadProgress.label} ({downloadProgress.current}/{downloadProgress.total})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={cancelActiveDownload}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/[0.08] px-2.5 py-0.5 text-[11px] text-zinc-200 hover:bg-red-500/20 hover:text-red-200"
+                        >
+                          <X className="h-3 w-3" />
+                          {t("common.cancel")}
+                        </button>
+                      </div>
+                      <p className="mt-1 truncate text-[11px] text-zinc-400">
+                        {downloadProgress.currentTrackTitle}
+                      </p>
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className="bg-accent h-full rounded-full transition-all duration-200"
+                          style={{
+                            width: `${Math.round((downloadProgress.current / Math.max(1, downloadProgress.total)) * 100)}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </SettingCard>
 

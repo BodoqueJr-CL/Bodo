@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { Download, X } from "lucide-react";
 import { useEffect } from "react";
 import { AudioSourcePickerModal } from "./components/AudioSourcePickerModal";
 import { ConnectDeviceModal } from "./components/ConnectDeviceModal";
@@ -30,6 +30,8 @@ export default function App() {
   );
   const toast = usePlayerStore((state) => state.toast);
   const clearToast = usePlayerStore((state) => state.clearToast);
+  const downloadProgress = usePlayerStore((state) => state.downloadProgress);
+  const cancelActiveDownload = usePlayerStore((state) => state.cancelActiveDownload);
 
   useEffect(() => {
     initAudioEngine();
@@ -118,9 +120,9 @@ export default function App() {
     };
 
     const mediaWin = window as unknown as {
-      __bodoMediaAction?: (action: string, positionMs?: number) => void;
+      __bodoMediaAction?: (action: string, arg?: number | string) => void;
     };
-    mediaWin.__bodoMediaAction = (action: string, positionMs?: number) => {
+    mediaWin.__bodoMediaAction = (action: string, arg?: number | string) => {
       const store = usePlayerStore.getState();
       switch (action) {
         case "play":
@@ -141,11 +143,16 @@ export default function App() {
           break;
         case "seek":
           if (
-            typeof positionMs === "number" &&
-            Number.isFinite(positionMs) &&
+            typeof arg === "number" &&
+            Number.isFinite(arg) &&
             store.durationMs > 0
           ) {
-            store.seekTo(Math.max(0, Math.min(1, positionMs / store.durationMs)));
+            store.seekTo(Math.max(0, Math.min(1, arg / store.durationMs)));
+          }
+          break;
+        case "playMediaId":
+          if (typeof arg === "string") {
+            store.playFromAndroidAutoId(arg);
           }
           break;
         default:
@@ -244,7 +251,7 @@ export default function App() {
         store.togglePlay();
       } else if (event.key.toLowerCase() === "m") {
         event.preventDefault();
-        store.setVolume(store.volume === 0 ? 0.78 : 0);
+        store.toggleMute();
       } else if (event.key.toLowerCase() === "l" && store.currentTrack) {
         event.preventDefault();
         store.toggleLikeTrack(store.currentTrack);
@@ -283,6 +290,40 @@ export default function App() {
       <CreatePlaylistModal />
       <UpdateModal />
       {isExpandedPlayerOpen && <ExpandedPlayerOverlay />}
+
+      {/* Indicador flotante de descarga */}
+      {downloadProgress?.active && (
+        <div
+          className={`bodo-modal fixed right-3 left-3 md:right-5 md:left-auto z-50 flex w-auto md:w-72 flex-col gap-1.5 rounded-xl border border-white/[0.12] px-3.5 py-2.5 shadow-2xl backdrop-blur-xl ${
+            toast ? "bottom-[190px] md:bottom-[152px]" : "bottom-[132px] md:bottom-24"
+          }`}
+        >
+          <div className="flex items-center gap-2 text-[12px]">
+            <Download className="text-accent h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 truncate font-semibold text-white">
+              {downloadProgress.label} · {downloadProgress.current}/{downloadProgress.total}
+            </span>
+            <button
+              type="button"
+              onClick={cancelActiveDownload}
+              className="rounded-full p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <p className="truncate text-[11px] text-zinc-400">
+            {downloadProgress.currentTrackTitle}
+          </p>
+          <div className="h-1 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              className="bg-accent h-full rounded-full transition-all duration-200"
+              style={{
+                width: `${Math.round((downloadProgress.current / Math.max(1, downloadProgress.total)) * 100)}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Notificación toast animada */}
       {toast && (

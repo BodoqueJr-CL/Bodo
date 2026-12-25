@@ -261,6 +261,15 @@ impl YtDlpState {
         }
     }
 
+    pub async fn cached_file_path_for_key(
+        &self,
+        app: &AppHandle,
+        stream_key: &str,
+    ) -> Result<Option<PathBuf>, String> {
+        let cache_dir = audio_cache_dir(app)?;
+        Ok(self.get_cached_file(&cache_dir, stream_key).await.map(|e| e.file_path))
+    }
+
     pub async fn clear_audio_cache(&self, app: &AppHandle) -> Result<AudioCacheInfo, String> {
         self.stream_cache.write().await.clear();
         let cache_dir = audio_cache_dir(app)?;

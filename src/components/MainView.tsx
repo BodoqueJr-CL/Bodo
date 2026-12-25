@@ -4,6 +4,7 @@ import {
   Check,
   Clock3,
   Disc3,
+  Download,
   FolderOpen,
   FolderPlus,
   GripVertical,
@@ -78,6 +79,7 @@ function TrackTable({
   );
   const openCreateModal = usePlayerStore((state) => state.openCreateModal);
   const openSourcePicker = usePlayerStore((state) => state.openSourcePicker);
+  const downloadTrack = usePlayerStore((state) => state.downloadTrack);
   const pinnedYouTubeVersions = usePlayerStore(
     (state) => state.pinnedYouTubeVersions,
   );
@@ -408,6 +410,21 @@ function TrackTable({
 
                 <AddToPlaylistMenu track={track} />
 
+                {!track.isLocal && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void downloadTrack(track);
+                    }}
+                    title={t("main.download")}
+                    aria-label={t("main.download")}
+                    className="rounded-full p-1.5 text-zinc-500 opacity-0 transition hover:text-white group-hover:opacity-100"
+                  >
+                    <Download className="h-4 w-4" />
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={(e) => {
@@ -627,6 +644,21 @@ function TrackTable({
                     <span>{t("main.addToQueue")}</span>
                   </button>
 
+                  {!sheetTrack.isLocal && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = sheetTrack;
+                        closeSheet();
+                        void downloadTrack(target);
+                      }}
+                      className="flex w-full items-center gap-3.5 rounded-xl px-3 py-3 text-left text-[14px] font-medium text-zinc-100 active:bg-white/10"
+                    >
+                      <Download className="h-4.5 w-4.5 text-zinc-400" />
+                      <span>{t("main.download")}</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => setSheetPickPlaylist(true)}
@@ -686,9 +718,9 @@ function HomeSkeletonSection({ title }: { title: string }) {
 function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
   const { t } = useI18n();
   const [filterText, setFilterText] = useState("");
-  const appInfo = usePlayerStore((state) => state.appInfo);
-  const isAndroid = appInfo?.os?.toLowerCase() === "android";
   const isSyncingPlaylistId = usePlayerStore((state) => state.isSyncingPlaylistId);
+  const downloadPlaylist = usePlayerStore((state) => state.downloadPlaylist);
+  const downloadProgress = usePlayerStore((state) => state.downloadProgress);
   const isImportingLocal = usePlayerStore((state) => state.isImportingLocal);
   const isLoadingRemotePlaylist = usePlayerStore(
     (state) => state.isLoadingRemotePlaylist,
@@ -845,23 +877,49 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
               </button>
             ) : (
               <>
-                {!isAndroid && (
-                  <button
-                    type="button"
-                    disabled={isImportingLocal}
-                    onClick={() => void handleAddLocalToPlaylist()}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.1] px-4 py-2 text-[12.5px] font-semibold text-zinc-100 backdrop-blur transition hover:bg-white/[0.16] disabled:opacity-60"
-                  >
-                    {isImportingLocal ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <FolderPlus className="h-3.5 w-3.5" />
-                    )}
-                    {t("main.localMusic")}
-                  </button>
+                <button
+                  type="button"
+                  disabled={isImportingLocal}
+                  onClick={() => void handleAddLocalToPlaylist()}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.1] px-4 py-2 text-[12.5px] font-semibold text-zinc-100 backdrop-blur transition hover:bg-white/[0.16] disabled:opacity-60"
+                >
+                  {isImportingLocal ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FolderPlus className="h-3.5 w-3.5" />
+                  )}
+                  {t("main.localMusic")}
+                </button>
+
+                {playlist.tracks.some((tr) => !tr.isLocal) && (
+                  <div className="inline-flex items-center overflow-hidden rounded-full bg-white/[0.1] backdrop-blur">
+                    <button
+                      type="button"
+                      disabled={Boolean(downloadProgress?.active)}
+                      onClick={() => void downloadPlaylist(playlist, false)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[12.5px] font-semibold text-zinc-100 transition hover:bg-white/[0.08] disabled:opacity-60"
+                    >
+                      {downloadProgress?.active ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                      {t("main.download")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(downloadProgress?.active)}
+                      onClick={() => void downloadPlaylist(playlist, true)}
+                      title={t("downloads.chooseFolder")}
+                      aria-label={t("downloads.chooseFolder")}
+                      className="border-l border-white/[0.1] px-2.5 py-2 text-zinc-200 transition hover:bg-white/[0.08] disabled:opacity-60"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 )}
 
-                {(playlist.sourceUrl || (!isAndroid && playlist.localFolderPath)) && (
+                {(playlist.sourceUrl || playlist.localFolderPath) && (
                   <button
                     type="button"
                     disabled={isSyncing}

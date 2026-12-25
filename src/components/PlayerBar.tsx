@@ -60,6 +60,7 @@ export function PlayerBar() {
   const playPrevious = usePlayerStore((state) => state.playPrevious);
   const seekTo = usePlayerStore((state) => state.seekTo);
   const setVolume = usePlayerStore((state) => state.setVolume);
+  const toggleMute = usePlayerStore((state) => state.toggleMute);
   const cycleRepeat = usePlayerStore((state) => state.cycleRepeat);
   const toggleShuffle = usePlayerStore((state) => state.toggleShuffle);
   const setQueueOpen = usePlayerStore((state) => state.setQueueOpen);
@@ -306,7 +307,7 @@ export function PlayerBar() {
         <div className="hidden sm:flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setVolume(volume === 0 ? 0.65 : 0)}
+            onClick={toggleMute}
             aria-label={volume === 0 ? t("player.unmute") : t("player.mute")}
             className="text-zinc-300 transition hover:text-white"
           >
