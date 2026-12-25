@@ -16,7 +16,7 @@
   </a>
   <img src="https://img.shields.io/badge/Windows-Setup%20Installer-0078D6?style=flat-square&logo=windows" alt="Windows" />
   <img src="https://img.shields.io/badge/Android-ARM64%20APK-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android" />
-  <img src="https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20React-24C8DB?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
+  <img src="https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20Svelte%205-24C8DB?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/MCP-AI%20Ready-10b981?style=flat-square" alt="MCP Server" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="GPL-3.0 License" />
@@ -131,7 +131,7 @@ Sync playlists, likes, history, and pinned YouTube versions over your local Wi-F
 
 ## Development
 
-Built with **Tauri v2**, **Rust**, **React 19**, **TypeScript**, **Tailwind CSS v4**, **Zustand**, and **Bun**.
+Built with **Tauri v2**, **Rust**, **Svelte 5**, **TypeScript**, **Tailwind CSS v4**, **Zustand**, and **Bun**.
 
 ### Prerequisites
 

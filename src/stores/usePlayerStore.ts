@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { create } from "zustand";
+import { createStore } from "zustand/vanilla";
 import {
   persist,
   type PersistStorage,
@@ -139,7 +139,7 @@ import {
   type YtDlpStatus,
 } from "../types/music";
 
-interface PlayerState {
+export interface PlayerState {
   // Navigation & UI
   activeView: ActiveView;
   libraryTab: LibraryTab;
@@ -675,7 +675,7 @@ function applyThemeAttributes(
   applyVisualTheme(settings, dynamicAccentColor);
 }
 
-export const usePlayerStore = create<PlayerState>()(
+export const usePlayerStore = createStore<PlayerState>()(
   persist(
     (set, get) => ({
       activeView: "home",

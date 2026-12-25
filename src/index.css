@@ -13,6 +13,12 @@
   --bodo-card: #17181f;
   --bodo-player: #0f1015;
   --bodo-input: #1a1c22;
+  --panel-radius: 0px;
+  --card-radius: 12px;
+  --shell-gap: 0px;
+  --player-height: 76px;
+  --divider-color: rgba(255, 255, 255, 0.065);
+  --surface-hover: rgba(255, 255, 255, 0.05);
   --sc-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --track-row-py: 0.5rem;
   font-family:
@@ -90,14 +96,16 @@ span.bg-accent {
   transition: background-color 260ms var(--sc-ease-out), border-color 260ms ease;
 }
 html[data-theme="liquid-glass"] .bodo-titlebar {
-  background-color: color-mix(in srgb, var(--bodo-bg) 26%, transparent);
+  background-color: transparent;
   backdrop-filter: blur(18px) saturate(165%);
   -webkit-backdrop-filter: blur(18px) saturate(165%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-titlebar {
-  background-color: rgba(8, 9, 14, 0.22);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background-color: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-bottom-color: transparent;
 }
 html[data-theme="greenify"] .bodo-titlebar {
   background-color: var(--bodo-bg);
@@ -105,34 +113,46 @@ html[data-theme="greenify"] .bodo-titlebar {
 }
 .bodo-mobile-nav {
   background-color: color-mix(in srgb, var(--bodo-player) 96%, transparent);
-  border-color: rgba(255, 255, 255, 0.08);
+  border-color: var(--divider-color);
 }
 .bodo-sidebar {
   background-color: var(--bodo-sidebar);
-  border-color: rgba(255, 255, 255, 0.06);
+  border-color: var(--divider-color);
+  border-radius: var(--panel-radius);
   transition: background-color 260ms var(--sc-ease-out), border-color 260ms ease, border-radius 260ms ease;
 }
 .bodo-topbar {
-  background-color: color-mix(in srgb, var(--bodo-bg) 88%, transparent);
-  border-color: rgba(255, 255, 255, 0.05);
+  background-color: color-mix(in srgb, var(--bodo-bg) 90%, transparent);
+  border-color: var(--divider-color);
+  border-radius: var(--panel-radius);
   transition: background-color 260ms var(--sc-ease-out), border-color 260ms ease, border-radius 260ms ease;
 }
 .bodo-main {
   background-color: var(--bodo-bg);
+  border-radius: var(--panel-radius);
   transition: background-color 260ms var(--sc-ease-out), border-radius 260ms ease;
+}
+.bodo-queue-wrap {
+  border-radius: var(--panel-radius);
 }
 .bodo-queue-card {
   background-color: var(--bodo-surface);
-  transition: background-color 260ms var(--sc-ease-out), border-radius 260ms ease;
+  border-radius: var(--panel-radius);
+  transition: background-color 260ms var(--sc-ease-out), border-radius 260ms ease, border-color 260ms ease;
 }
 .bodo-player {
   background-color: color-mix(in srgb, var(--bodo-player) 95%, transparent);
-  border-color: rgba(255, 255, 255, 0.06);
+  border-color: var(--divider-color);
   transition: background-color 260ms var(--sc-ease-out), border-radius 260ms ease, margin 260ms ease;
+}
+.bodo-hero {
+  border-radius: var(--card-radius);
+  transition: background 700ms ease, border-radius 260ms ease, box-shadow 260ms ease;
 }
 .bodo-surface-card {
   background-color: var(--bodo-surface);
-  transition: background-color 260ms var(--sc-ease-out), border-radius 260ms ease;
+  border-radius: var(--card-radius);
+  transition: background-color 260ms var(--sc-ease-out), border-radius 260ms ease, border-color 260ms ease;
 }
 .bodo-input {
   background-color: var(--bodo-input);
@@ -142,116 +162,223 @@ html[data-theme="greenify"] .bodo-titlebar {
   background-color: var(--bodo-surface);
 }
 .bodo-playlist-card {
+  border-radius: var(--card-radius);
   transition: transform 200ms var(--sc-ease-out), background-color 200ms ease, border-radius 260ms ease;
 }
 .bodo-playlist-card:hover {
-  background-color: rgba(255, 255, 255, 0.045);
+  background-color: var(--surface-hover);
 }
 
-/* ====== Tema: Bodo (Default) ====== */
+/* ====== Tema: Bodo (Default · Studio Flush) ====== */
+html[data-theme="bodo"] {
+  --panel-radius: 0px;
+  --card-radius: 12px;
+  --shell-gap: 0px;
+  --player-height: 76px;
+  --divider-color: rgba(255, 255, 255, 0.065);
+  --surface-hover: rgba(255, 255, 255, 0.05);
+}
 html[data-theme="bodo"] .bodo-sidebar {
-  border-right: 1px solid rgba(255, 255, 255, 0.065);
+  border-right: 1px solid var(--divider-color);
 }
 html[data-theme="bodo"] .bodo-topbar {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.065);
+  border-bottom: 1px solid var(--divider-color);
+}
+html[data-theme="bodo"] .bodo-queue-wrap[data-open="true"] .bodo-queue-card {
+  border-left: 1px solid var(--divider-color);
+}
+html[data-theme="bodo"] .bodo-queue-card {
+  background-color: color-mix(in srgb, var(--bodo-sidebar) 94%, var(--bodo-bg));
 }
 html[data-theme="bodo"] .bodo-main {
   background:
-    radial-gradient(900px 340px at 18% -10%, rgba(var(--sc-accent-rgb), 0.08), transparent 65%),
+    radial-gradient(880px 300px at 14% -8%, rgba(var(--sc-accent-rgb), 0.09), transparent 65%),
     var(--bodo-bg);
 }
 html[data-theme="bodo"] .bodo-player {
-  border-top: 1px solid rgba(255, 255, 255, 0.065);
+  border-top: 1px solid var(--divider-color);
 }
 html[data-theme="bodo"] .bodo-surface-card {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
 }
 
-/* ====== Tema: Apple Liquid Glass ====== */
+/* ====== Tema: Apple Liquid Glass (WWDC25 / macOS Tahoe) ====== */
+html[data-theme="liquid-glass"] {
+  --panel-radius: 26px;
+  --card-radius: 20px;
+  --shell-gap: 10px;
+  --player-height: 76px;
+  --divider-color: rgba(255, 255, 255, 0.14);
+  --surface-hover: rgba(255, 255, 255, 0.11);
+}
 html[data-theme="liquid-glass"] .bodo-workspace {
-  padding: 10px 10px 8px 10px;
-  gap: 10px;
+  padding: 6px var(--shell-gap) var(--shell-gap) var(--shell-gap);
+  gap: var(--shell-gap);
 }
 html[data-theme="liquid-glass"] .bodo-content-col {
-  gap: 10px;
+  gap: var(--shell-gap);
 }
 html[data-theme="liquid-glass"] .bodo-sidebar {
-  background-color: color-mix(in srgb, var(--bodo-sidebar) 52%, transparent);
-  backdrop-filter: blur(28px) saturate(190%);
-  -webkit-backdrop-filter: blur(28px) saturate(190%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 22px;
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(255, 255, 255, 0.05) 55%,
+    rgba(255, 255, 255, 0.09) 100%
+  );
+  backdrop-filter: blur(26px) saturate(210%) brightness(1.06);
+  -webkit-backdrop-filter: blur(26px) saturate(210%) brightness(1.06);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 18px 42px -14px rgba(0, 0, 0, 0.65);
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.14),
+    0 22px 48px -18px rgba(0, 0, 0, 0.55);
 }
 html[data-theme="liquid-glass"] .bodo-topbar {
-  background-color: color-mix(in srgb, var(--bodo-surface) 50%, transparent);
-  backdrop-filter: blur(28px) saturate(190%);
-  -webkit-backdrop-filter: blur(28px) saturate(190%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 20px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  border-radius: 9999px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.06) 100%
+  );
+  backdrop-filter: blur(26px) saturate(210%) brightness(1.08);
+  -webkit-backdrop-filter: blur(26px) saturate(210%) brightness(1.08);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.44),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.14),
+    0 14px 32px -12px rgba(0, 0, 0, 0.45);
 }
 html[data-theme="liquid-glass"] .bodo-main {
-  background-color: color-mix(in srgb, var(--bodo-surface) 44%, transparent);
-  backdrop-filter: blur(28px) saturate(185%);
-  -webkit-backdrop-filter: blur(28px) saturate(185%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 22px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  background: linear-gradient(
+    165deg,
+    rgba(255, 255, 255, 0.09) 0%,
+    rgba(255, 255, 255, 0.03) 50%,
+    rgba(255, 255, 255, 0.06) 100%
+  );
+  backdrop-filter: blur(26px) saturate(200%) brightness(1.04);
+  -webkit-backdrop-filter: blur(26px) saturate(200%) brightness(1.04);
+  border: 1px solid rgba(255, 255, 255, 0.19);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12),
+    0 20px 44px -18px rgba(0, 0, 0, 0.5);
 }
 html[data-theme="liquid-glass"] .bodo-queue-card {
-  background-color: color-mix(in srgb, var(--bodo-surface) 52%, transparent);
-  backdrop-filter: blur(28px) saturate(190%);
-  -webkit-backdrop-filter: blur(28px) saturate(190%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 22px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
-}
-html[data-theme="liquid-glass"] .bodo-queue-wrap {
-  margin-top: 0 !important;
-  margin-right: 0 !important;
-  margin-bottom: 0 !important;
-  border-radius: 22px;
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(255, 255, 255, 0.05) 55%,
+    rgba(255, 255, 255, 0.09) 100%
+  );
+  backdrop-filter: blur(26px) saturate(210%) brightness(1.06);
+  -webkit-backdrop-filter: blur(26px) saturate(210%) brightness(1.06);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.14),
+    0 22px 48px -18px rgba(0, 0, 0, 0.55);
 }
 html[data-theme="liquid-glass"] .bodo-queue-wrap[data-open="true"] {
-  margin-left: 10px;
+  margin-left: var(--shell-gap);
 }
 html[data-theme="liquid-glass"] .bodo-queue-wrap[data-open="false"] {
   margin-left: 0;
 }
 html[data-theme="liquid-glass"] .bodo-player {
-  margin: 0 10px 10px 10px;
-  height: 78px;
-  border-radius: 24px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background-color: color-mix(in srgb, var(--bodo-player) 58%, transparent);
-  backdrop-filter: blur(32px) saturate(200%);
-  -webkit-backdrop-filter: blur(32px) saturate(200%);
+  margin: 0 var(--shell-gap) var(--shell-gap) var(--shell-gap);
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.06) 55%,
+    rgba(255, 255, 255, 0.11) 100%
+  );
+  backdrop-filter: blur(30px) saturate(220%) brightness(1.08);
+  -webkit-backdrop-filter: blur(30px) saturate(220%) brightness(1.08);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.25),
-    0 20px 44px -14px rgba(0, 0, 0, 0.7);
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.18),
+    0 22px 48px -16px rgba(0, 0, 0, 0.62);
 }
 html[data-theme="liquid-glass"] .bodo-player-glow {
   display: none;
 }
 html[data-theme="liquid-glass"] .bodo-surface-card,
 html[data-theme="liquid-glass"] .bodo-modal {
-  background-color: color-mix(in srgb, var(--bodo-surface) 58%, transparent);
-  backdrop-filter: blur(26px) saturate(185%);
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 12px 32px -12px rgba(0, 0, 0, 0.55);
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.12) 0%,
+    rgba(255, 255, 255, 0.035) 48%,
+    rgba(255, 255, 255, 0.075) 100%
+  );
+  backdrop-filter: blur(24px) saturate(195%);
+  -webkit-backdrop-filter: blur(24px) saturate(195%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12),
+    0 14px 36px -14px rgba(0, 0, 0, 0.45);
+}
+html[data-theme="liquid-glass"] .bodo-modal {
+  background: linear-gradient(
+    155deg,
+    rgba(24, 28, 42, 0.72) 0%,
+    rgba(16, 18, 28, 0.66) 100%
+  );
+}
+html[data-theme="liquid-glass"] .bodo-hero {
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12),
+    0 16px 38px -16px rgba(0, 0, 0, 0.45);
 }
 html[data-theme="liquid-glass"] .bodo-input {
-  background-color: rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(12px);
+  background: rgba(255, 255, 255, 0.10);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+}
+html[data-theme="liquid-glass"] .nav-active-pill {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.20) 0%,
+    rgba(255, 255, 255, 0.10) 100%
+  );
+  border-radius: 9999px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12),
+    0 4px 14px -4px rgba(0, 0, 0, 0.3);
+}
+html[data-theme="liquid-glass"] .bodo-playlist-card:hover {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.05) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 12px 26px -12px rgba(0, 0, 0, 0.42);
+}
+html[data-theme="liquid-glass"] .bodo-sidebar h1,
+html[data-theme="liquid-glass"] .bodo-sidebar span,
+html[data-theme="liquid-glass"] .bodo-sidebar p,
+html[data-theme="liquid-glass"] .bodo-main h1,
+html[data-theme="liquid-glass"] .bodo-main h2,
+html[data-theme="liquid-glass"] .bodo-player p,
+html[data-theme="liquid-glass"] .bodo-queue-card p {
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.38);
 }
 html[data-theme="liquid-glass"] ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.24);
 }
 html[data-theme="liquid-glass"] ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.42);
 }
 html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-shell {
   background-color: transparent;
@@ -261,22 +388,37 @@ html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-topbar,
 html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-main,
 html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-queue-card,
 html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-player {
+  background: transparent !important;
   background-color: transparent !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   border-color: transparent !important;
   box-shadow: none !important;
 }
-html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-surface-card,
-html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-modal {
-  background-color: color-mix(in srgb, var(--bodo-surface) 48%, transparent);
-  border: 1px solid rgba(255, 255, 255, 0.13);
+html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-surface-card {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.11) 0%,
+    rgba(255, 255, 255, 0.03) 48%,
+    rgba(255, 255, 255, 0.07) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.18);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 12px 30px -12px rgba(0, 0, 0, 0.45);
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.10),
+    0 12px 30px -14px rgba(0, 0, 0, 0.38);
 }
 html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-input {
-  background-color: rgba(255, 255, 255, 0.085);
+  background: rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+}
+html[data-theme="liquid-glass"] .bodo-titlebar-btn {
+  border-radius: 9999px;
+  height: 24px;
+  width: 32px;
+  margin-right: 4px;
 }
 
 @media (max-width: 767px) {
@@ -287,19 +429,30 @@ html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-input {
   html[data-theme="liquid-glass"] .bodo-content-col {
     gap: 6px;
   }
+  html[data-theme="liquid-glass"] .bodo-topbar {
+    border-radius: 9999px;
+  }
   html[data-theme="liquid-glass"] .bodo-player {
-    margin: 0 6px 4px 6px;
+    margin: 0 6px 5px 6px;
     height: 64px;
-    border-radius: 18px;
+    border-radius: 9999px;
   }
   html[data-theme="liquid-glass"] .bodo-mobile-nav {
     margin: 0 6px calc(6px + env(safe-area-inset-bottom, 0px)) 6px;
     padding-bottom: 0;
-    border-radius: 18px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background-color: color-mix(in srgb, var(--bodo-player) 65%, transparent);
-    backdrop-filter: blur(26px) saturate(190%);
-    -webkit-backdrop-filter: blur(26px) saturate(190%);
+    border-radius: 9999px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.15) 0%,
+      rgba(255, 255, 255, 0.06) 100%
+    );
+    backdrop-filter: blur(26px) saturate(210%);
+    -webkit-backdrop-filter: blur(26px) saturate(210%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.40),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.12),
+      0 14px 32px -12px rgba(0, 0, 0, 0.5);
   }
   html[data-theme="greenify"] .bodo-workspace {
     padding: 4px 4px 0 4px;
@@ -310,58 +463,53 @@ html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-input {
   }
 }
 
-/* ====== Tema: Greenify ====== */
+/* ====== Tema: Greenify (Block Dark) ====== */
+html[data-theme="greenify"] {
+  --panel-radius: 10px;
+  --card-radius: 8px;
+  --shell-gap: 8px;
+  --player-height: 76px;
+  --divider-color: rgba(255, 255, 255, 0.05);
+  --surface-hover: #242424;
+}
 html[data-theme="greenify"] .bodo-workspace {
-  padding: 8px 8px 0 8px;
-  gap: 8px;
+  padding: 6px var(--shell-gap) 0 var(--shell-gap);
+  gap: var(--shell-gap);
 }
 html[data-theme="greenify"] .bodo-content-col {
-  gap: 8px;
+  gap: var(--shell-gap);
   background-color: transparent;
 }
 html[data-theme="greenify"] .bodo-sidebar {
-  border-right: none;
-  border-radius: 10px;
   background-color: var(--bodo-sidebar);
 }
 html[data-theme="greenify"] .bodo-topbar {
-  border-bottom: none;
-  border-radius: 10px;
   background-color: var(--bodo-surface);
 }
 html[data-theme="greenify"] .bodo-main {
-  border-radius: 10px;
   background: linear-gradient(
     180deg,
-    rgba(var(--sc-accent-rgb), 0.18) 0%,
-    var(--bodo-surface) 280px
+    rgba(var(--sc-accent-rgb), 0.17) 0%,
+    var(--bodo-surface) 240px
   );
 }
-html[data-theme="greenify"] .bodo-queue-wrap {
-  margin-top: 0 !important;
-  margin-right: 0 !important;
-  margin-bottom: 0 !important;
-  border-radius: 10px;
-}
 html[data-theme="greenify"] .bodo-queue-wrap[data-open="true"] {
-  margin-left: 8px;
+  margin-left: var(--shell-gap);
 }
 html[data-theme="greenify"] .bodo-queue-wrap[data-open="false"] {
   margin-left: 0;
 }
 html[data-theme="greenify"] .bodo-queue-card {
-  border-radius: 10px;
   background-color: var(--bodo-surface);
 }
 html[data-theme="greenify"] .bodo-player {
-  border-top: none;
   background-color: var(--bodo-player);
 }
 html[data-theme="greenify"] .bodo-surface-card {
   background-color: color-mix(in srgb, var(--bodo-card) 94%, #000000);
 }
 html[data-theme="greenify"] .bodo-playlist-card:hover {
-  background-color: color-mix(in srgb, var(--bodo-card) 100%, #1c1c1c);
+  background-color: #262626;
 }
 .text-accent {
   color: var(--sc-accent);

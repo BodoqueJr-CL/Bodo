@@ -172,19 +172,20 @@ void main() {
   vec4 base = texture(u_sourceBg, v_uv);
 
   if (u_panelCount > 0) {
-    // Soft drop shadow behind every glass panel (liquid-glass-studio style)
-    vec2 shadowSamplePos = gl_FragCoord.xy + vec2(0.0, 9.0 * u_dpr);
-    float shadowDistNorm = mainSDF(shadowSamplePos);
-    float shadowDistPx = shadowDistNorm * u_resolution1x.y;
-    const float shadowExpand = 26.0;
-    const float shadowFactor = 0.28;
-    float shadow = 0.0;
-    if (shadowDistPx > 0.0) {
-      shadow = exp(-shadowDistPx / (shadowExpand * 0.42)) * shadowFactor;
-    } else {
-      shadow = shadowFactor;
-    }
-    base.rgb = mix(base.rgb, vec3(0.0), clamp(shadow, 0.0, 0.6));
+    // Two-layer floating shadow (wide ambient lift + tight contact edge)
+    vec2 ambientPos = gl_FragCoord.xy + vec2(0.0, 14.0 * u_dpr);
+    float ambientDistPx = mainSDF(ambientPos) * u_resolution1x.y;
+    float ambient = ambientDistPx > 0.0
+      ? exp(-ambientDistPx / 15.5) * 0.28
+      : 0.28;
+
+    vec2 contactPos = gl_FragCoord.xy + vec2(0.0, 3.0 * u_dpr);
+    float contactDistPx = mainSDF(contactPos) * u_resolution1x.y;
+    float contact = contactDistPx > 0.0
+      ? exp(-contactDistPx / 4.2) * 0.16
+      : 0.16;
+
+    base.rgb = mix(base.rgb, vec3(0.0), clamp(ambient + contact, 0.0, 0.52));
   }
 
   fragColor = vec4(base.rgb, 1.0);
@@ -321,18 +322,24 @@ void main() {
   float dispSpreadPx = dispNorm * (6.0 + 26.0 * bevelCurve) * (0.45 + 0.55 * clamp(abs(edgeFactor) * 1.4 + bevelCurve * 0.6, 0.0, 1.5));
   vec2 dispVec = -normal * dispSpreadPx * pxToUv;
 
-  // Spectral dispersion across blurred interior and sharper curved bevel
+  // Spectral dispersion across blurred interior and crystal-sharp curved bevel
   vec3 blurredDisp = sampleSpectral(u_blurredBg, v_uv, refOffset, dispVec);
   vec3 sharpDisp = sampleSpectral(u_bg, v_uv, refOffset, dispVec);
-  float sharpBevel = clamp(max(abs(edgeFactor) * 0.9, bevelCurve * 0.85 * step(0.001, dispNorm)), 0.0, 0.88);
+  float sharpBevel = clamp(max(abs(edgeFactor) * 1.15, bevelCurve * 0.92), 0.0, 0.94);
   vec3 glassColor = mix(blurredDisp, sharpDisp, sharpBevel);
 
-  // Keep interior smoked tint strong for text readability while letting bevel crystal refract clearly
-  float rimClear = clamp(dispNorm * 0.8 + clamp(abs(edgeFactor), 0.0, 1.0) * 0.5, 0.0, 1.0);
-  float tintAlpha = mix(mix(u_tint.a, u_tint.a * 0.42, rimClear), u_tint.a, smoothstep(0.0, bevelW * 0.85, nmerged));
+  // Apple vibrancy boost so refracted artwork and light ribbons stay rich inside glass
+  float glassLuma = dot(glassColor, vec3(0.299, 0.587, 0.114));
+  glassColor = clamp(mix(vec3(glassLuma), glassColor, 1.34) * 1.05, 0.0, 1.0);
+
+  // Ultra-clear crystal glass tint: almost transparent at the curved rim, gently frosted in interior
+  float bevelClearMask = smoothstep(0.0, bevelW * 0.92, nmerged);
+  float interiorTint = clamp(u_tint.a, 0.12, 0.34);
+  float rimTint = interiorTint * 0.24;
+  float tintAlpha = mix(rimTint, interiorTint, bevelClearMask);
   vec4 outColor = vec4(mix(glassColor, u_tint.rgb, tintAlpha), 1.0);
 
-  // Fresnel reflection in CIELCH color space
+  // Soft cool-white convex edge Fresnel cushion (WWDC25 curved glass volume)
   float fresnelRange = max(u_fresnelRange, 1.0);
   float fresnelScale = 500.0 / fresnelRange;
   float fresnelBase = 1.0 + merged * u_resolution1x.y / 1500.0 * (fresnelScale * fresnelScale) + u_fresnelHardness;
@@ -341,11 +348,11 @@ void main() {
   float fresnelFactor = clamp(f2 * f2 * f1, 0.0, 1.0);
   if (fresnelFactor > 0.001 && u_fresnelFactor > 0.001) {
     vec3 lch = SRGB_TO_LCH(outColor.rgb);
-    lch.x += 22.0 * fresnelFactor * u_fresnelFactor;
+    lch.x += 26.0 * fresnelFactor * u_fresnelFactor;
     outColor.rgb = LCH_TO_SRGB(lch);
   }
 
-  // Directional specular glare in CIELCH color space (with subtle mouse parallax)
+  // Directional specular glare in CIELCH color space (tracks pointer softly)
   float glareRange = max(u_glareRange, 1.0);
   float glareScale = 500.0 / glareRange;
   float glareGeoBase = 1.0 + merged * u_resolution1x.y / 1500.0 * (glareScale * glareScale) + u_glareHardness;
@@ -364,42 +371,51 @@ void main() {
       : 0.0;
 
     vec3 lch = SRGB_TO_LCH(outColor.rgb);
-    lch.x += 120.0 * glareAngleFactor * glareGeoFactor * 0.34;
-    lch.y += 28.0 * glareAngleFactor * glareGeoFactor * 0.34;
+    lch.x += 110.0 * glareAngleFactor * glareGeoFactor * 0.28;
+    lch.y += 22.0 * glareAngleFactor * glareGeoFactor * 0.28;
     outColor.rgb = LCH_TO_SRGB(lch);
   }
 
-  // Prismatic optical rim sheen on the curved bevel so dispersion reads clearly even over dark scenes
+  // Delicate prismatic optical rim fringe (subtle rainbow only on high-curvature rim)
   if (dispNorm > 0.001) {
-    float prismRim = (1.0 - smoothstep(1.5, bevelW * 0.68, nmerged)) * smoothstep(0.0, 1.2, nmerged);
-    float prismPhase = sin(vec2ToAngle(normal) * 2.0 + u_glareAngle * 1.4 - 0.6);
-    vec3 warmSpec = vec3(1.00, 0.42, 0.36);
-    vec3 coolSpec = vec3(0.32, 0.78, 1.00);
-    float bandOuter = (1.0 - smoothstep(2.0, 11.0, nmerged)) * smoothstep(0.0, 1.1, nmerged);
-    float bandInner = (1.0 - smoothstep(5.5, 16.0, nmerged)) * smoothstep(1.5, 4.8, nmerged);
-    float lumaBoost = 0.60 + 0.65 * clamp(dot(glassColor, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+    float prismRim = (1.0 - smoothstep(1.2, bevelW * 0.58, nmerged)) * smoothstep(0.0, 1.2, nmerged);
+    float prismPhase = sin(vec2ToAngle(normal) * 2.0 + u_glareAngle * 1.6 - 0.5);
+    vec3 warmSpec = vec3(1.00, 0.45, 0.38);
+    vec3 coolSpec = vec3(0.30, 0.80, 1.00);
+    float bandOuter = (1.0 - smoothstep(1.4, 8.5, nmerged)) * smoothstep(0.0, 0.9, nmerged);
+    float bandInner = (1.0 - smoothstep(4.5, 13.0, nmerged)) * smoothstep(1.2, 4.0, nmerged);
+    float lumaGate = 0.25 + 0.95 * clamp(glassLuma, 0.0, 1.0);
     vec3 edgeSpectrum =
-      mix(warmSpec, coolSpec, smoothstep(-0.85, 0.85, prismPhase)) * bandOuter * 0.28 +
-      mix(coolSpec, warmSpec, smoothstep(-0.85, 0.85, prismPhase)) * bandInner * 0.18;
+      mix(warmSpec, coolSpec, smoothstep(-0.85, 0.85, prismPhase)) * bandOuter * 0.18 +
+      mix(coolSpec, warmSpec, smoothstep(-0.85, 0.85, prismPhase)) * bandInner * 0.11;
     vec3 neutralLuma = vec3(dot(sharpDisp, vec3(0.299, 0.587, 0.114)));
-    vec3 chromaBoost = (sharpDisp - neutralLuma) * bevelCurve * 0.30 * prismRim;
+    vec3 chromaBoost = (sharpDisp - neutralLuma) * bevelCurve * 0.34 * prismRim;
     outColor.rgb = clamp(
-      outColor.rgb + (edgeSpectrum * lumaBoost * (0.55 + 0.45 * u_glareFactor) + chromaBoost) * dispNorm,
+      outColor.rgb + (edgeSpectrum * lumaGate * (0.45 + 0.55 * u_glareFactor) + chromaBoost) * dispNorm,
       0.0,
       1.0
     );
   }
 
-  // Crisp inner specular hairline rim, delicate 3D inner bevel glow & subtle dark edge contrast
-  float rim = 1.0 - smoothstep(0.0, 1.4, nmerged);
-  float innerBevelGlow = (1.0 - smoothstep(0.0, 10.0, nmerged)) * (0.025 + 0.035 * u_glareFactor) * (1.0 - 0.35 * dispNorm);
-  float topLight = clamp(dot(normal, normalize(vec2(-0.45, 0.90))), -1.0, 1.0);
-  float specularRim = rim * smoothstep(-0.25, 0.95, topLight) * (0.20 + 0.22 * u_glareFactor);
-  float oppositeRim = rim * smoothstep(-0.15, 0.95, -topLight) * (0.06 + 0.08 * u_fresnelFactor);
-  outColor.rgb = mix(outColor.rgb, vec3(1.0), clamp(specularRim + oppositeRim + innerBevelGlow, 0.0, 0.48));
+  // Signature WWDC25 dual-corner crisp specular rim (bright top-left + opposing bottom-right bounce)
+  vec2 keyLightDir = normalize(vec2(-0.62, 0.78));
+  float ndotl = dot(normal, keyLightDir);
+  float cornerKey = max(ndotl, 0.0);
+  float cornerBounce = max(-ndotl, 0.0);
+  float dualLobe = (cornerKey * cornerKey * 0.82) + (cornerBounce * cornerBounce * 0.62);
 
-  float darkEdge = (1.0 - smoothstep(0.3, 2.4, nmerged)) * smoothstep(0.15, 1.0, -topLight) * 0.16;
-  outColor.rgb = mix(outColor.rgb, vec3(0.0), darkEdge);
+  // Subtle ambient rim connects sides cleanly without losing 3D pill silhouette
+  float hairline = 1.0 - smoothstep(0.0, 1.45, nmerged);
+  float outerGlassRim = hairline * (0.14 + dualLobe * (0.56 + 0.24 * u_glareFactor));
+
+  // Inner convex milky cushion right inside the razor-sharp hairline
+  float cushionBand = (1.0 - smoothstep(0.8, 12.0, nmerged)) * smoothstep(0.0, 1.8, nmerged);
+  float innerCushion = cushionBand * (0.04 + dualLobe * 0.09) * (0.7 + 0.3 * u_glareFactor);
+
+  // Delicate crisp micro dark line inside rim for physical glass thickness contrast
+  float glassGroove = (1.0 - smoothstep(1.2, 3.0, nmerged)) * smoothstep(0.5, 1.4, nmerged) * 0.09;
+  outColor.rgb = mix(outColor.rgb, vec3(0.0), glassGroove);
+  outColor.rgb = mix(outColor.rgb, vec3(1.0), clamp(outerGlassRim + innerCushion, 0.0, 0.82));
 
   fragColor = vec4(mix(bgPixel.rgb, outColor.rgb, insideMask), 1.0);
 }
@@ -939,24 +955,26 @@ export class LiquidGlassEngine {
     const ctx = this.sourceBgCanvas.getContext("2d");
     if (!ctx) return;
 
-    const deepBg = mixHex(this.palette.bg, "#04050a", 0.35);
-    const accentGlow = mixHex(this.palette.accent, "#ffffff", 0.14);
-    const warmAccent = mixHex(this.palette.accent, "#ff9f43", 0.25);
+    const deepBg = mixHex(this.palette.bg, "#081226", 0.42);
+    const accentGlow = mixHex(this.palette.accent, "#ffffff", 0.18);
+    const coolCyan = "#38bdf8";
+    const iceBlue = "#bae6fd";
 
     ctx.globalCompositeOperation = "source-over";
     ctx.globalAlpha = 1;
     ctx.fillStyle = deepBg;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle luminous base gradient reminiscent of macOS Tahoe dark wallpaper
+    // Luminous macOS Tahoe–inspired base sweep (rich cobalt/slate + gentle accent warmth)
     const baseGrad = ctx.createLinearGradient(0, 0, w, h);
-    baseGrad.addColorStop(0, mixHex(deepBg, this.palette.accent, 0.22));
-    baseGrad.addColorStop(0.5, mixHex(deepBg, "#162140", 0.45));
-    baseGrad.addColorStop(1, mixHex(deepBg, "#0b192c", 0.65));
+    baseGrad.addColorStop(0, mixHex(deepBg, "#1d4ed8", 0.34));
+    baseGrad.addColorStop(0.45, mixHex(deepBg, "#0ea5e9", 0.26));
+    baseGrad.addColorStop(0.8, mixHex(deepBg, this.palette.accent, 0.26));
+    baseGrad.addColorStop(1, mixHex(deepBg, "#1e1b4b", 0.55));
     ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, w, h);
 
-    // Optional album art layer (fetched CORS-free via Rust)
+    // Optional album art layer (high vibrancy so refracted rims glow)
     if (this.artworkImage && this.artworkImage.naturalWidth > 0) {
       const iw = this.artworkImage.naturalWidth;
       const ih = this.artworkImage.naturalHeight;
@@ -967,27 +985,26 @@ export class LiquidGlassEngine {
       const dy = (h - dh) / 2;
 
       ctx.save();
-      ctx.globalAlpha = 0.62;
-      ctx.filter = "saturate(1.25) contrast(1.06)";
+      ctx.globalAlpha = 0.68;
+      ctx.filter = "saturate(1.38) contrast(1.08)";
       ctx.drawImage(this.artworkImage, dx, dy, dw, dh);
       ctx.restore();
 
-      // Gentle vignette so panel contrast stays clean
       const vig = ctx.createRadialGradient(
         w * 0.5,
         h * 0.45,
-        w * 0.1,
+        w * 0.12,
         w * 0.5,
         h * 0.5,
-        w * 0.72,
+        w * 0.78,
       );
-      vig.addColorStop(0, "rgba(6, 7, 14, 0.08)");
-      vig.addColorStop(1, "rgba(5, 6, 12, 0.52)");
+      vig.addColorStop(0, "rgba(8, 12, 24, 0.06)");
+      vig.addColorStop(1, "rgba(5, 8, 18, 0.36)");
       ctx.fillStyle = vig;
       ctx.fillRect(0, 0, w, h);
     }
 
-    // Layered aurora ribbons & glowing orbs so refraction/dispersion always pops
+    // Layered fluid silk ribbons & crisp caustic crests so every glass rim catches bright bends
     const drawOrb = (
       cx: number,
       cy: number,
@@ -998,7 +1015,7 @@ export class LiquidGlassEngine {
       const { r: cr, g: cg, b: cb } = hexToRgb(color);
       const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
       grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, ${alpha})`);
-      grad.addColorStop(0.55, `rgba(${cr}, ${cg}, ${cb}, ${alpha * 0.35})`);
+      grad.addColorStop(0.5, `rgba(${cr}, ${cg}, ${cb}, ${alpha * 0.4})`);
       grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0)`);
       ctx.fillStyle = grad;
       ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
@@ -1006,15 +1023,13 @@ export class LiquidGlassEngine {
 
     ctx.save();
     ctx.globalCompositeOperation = "screen";
-    const artBoost = this.artworkImage ? 0.55 : 1.0;
+    const artBoost = this.artworkImage ? 0.5 : 1.0;
 
-    drawOrb(w * 0.16, h * 0.18, w * 0.42, accentGlow, 0.62 * artBoost);
-    drawOrb(w * 0.84, h * 0.78, w * 0.46, warmAccent, 0.48 * artBoost);
-    drawOrb(w * 0.54, h * 0.24, w * 0.36, "#38bdf8", 0.38 * artBoost);
-    drawOrb(w * 0.32, h * 0.82, w * 0.34, "#818cf8", 0.36 * artBoost);
-    drawOrb(w * 0.78, h * 0.16, w * 0.26, "#f472b6", 0.28 * artBoost);
+    drawOrb(w * 0.14, h * 0.18, w * 0.44, coolCyan, 0.54 * artBoost);
+    drawOrb(w * 0.86, h * 0.22, w * 0.38, iceBlue, 0.38 * artBoost);
+    drawOrb(w * 0.78, h * 0.84, w * 0.44, accentGlow, 0.48 * artBoost);
+    drawOrb(w * 0.26, h * 0.86, w * 0.40, "#818cf8", 0.38 * artBoost);
 
-    // Sweeping specular wave highlights across panel gaps to accentuate Snell bevels
     const drawRibbon = (
       yStart: number,
       yCtrl1: number,
@@ -1027,8 +1042,8 @@ export class LiquidGlassEngine {
       const { r: cr, g: cg, b: cb } = hexToRgb(color);
       const grad = ctx.createLinearGradient(0, 0, w, h);
       grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
-      grad.addColorStop(0.32, `rgba(${cr}, ${cg}, ${cb}, ${alpha})`);
-      grad.addColorStop(0.68, `rgba(${cr}, ${cg}, ${cb}, ${alpha * 0.85})`);
+      grad.addColorStop(0.28, `rgba(${cr}, ${cg}, ${cb}, ${alpha})`);
+      grad.addColorStop(0.72, `rgba(${cr}, ${cg}, ${cb}, ${alpha * 0.9})`);
       grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0)`);
       ctx.strokeStyle = grad;
       ctx.lineWidth = lineWidth;
@@ -1039,9 +1054,11 @@ export class LiquidGlassEngine {
       ctx.stroke();
     };
 
-    drawRibbon(h * 0.72, h * 0.14, h * 0.92, h * 0.26, 78, accentGlow, 0.22 * artBoost);
-    drawRibbon(h * 0.20, h * 0.74, h * 0.08, h * 0.66, 62, "#60a5fa", 0.18 * artBoost);
-    drawRibbon(h * 0.90, h * 0.50, h * 0.62, h * 0.12, 34, "#ffffff", 0.08 * artBoost);
+    // Broad ocean/accent sweeps + crisp silk white crests that bend visibly around curved corners
+    drawRibbon(h * 0.76, h * 0.16, h * 0.94, h * 0.22, 84, coolCyan, 0.30 * artBoost);
+    drawRibbon(h * 0.22, h * 0.78, h * 0.06, h * 0.68, 66, accentGlow, 0.24 * artBoost);
+    drawRibbon(h * 0.74, h * 0.15, h * 0.92, h * 0.20, 14, "#ffffff", 0.24 * artBoost);
+    drawRibbon(h * 0.24, h * 0.76, h * 0.08, h * 0.66, 10, iceBlue, 0.22 * artBoost);
     ctx.restore();
 
     gl.bindTexture(gl.TEXTURE_2D, this.sourceBgTex);
@@ -1203,19 +1220,19 @@ export class LiquidGlassEngine {
       surfaceRgb.r / 255,
       surfaceRgb.g / 255,
       surfaceRgb.b / 255,
-      0.5,
+      0.22,
     );
 
     const refT = this.params.refraction / 100;
     const dispT = this.params.dispersion / 100;
     const glareT = this.params.glare / 100;
 
-    gl.uniform1f(this.mainUniforms["u_refThickness"], 8.0 + refT * 26.0);
-    gl.uniform1f(this.mainUniforms["u_refStrength"], refT * 0.075);
-    gl.uniform1f(this.mainUniforms["u_refFactor"], 1.05 + refT * 0.6);
+    gl.uniform1f(this.mainUniforms["u_refThickness"], 14.0 + refT * 28.0);
+    gl.uniform1f(this.mainUniforms["u_refStrength"], refT * 0.11);
+    gl.uniform1f(this.mainUniforms["u_refFactor"], 1.08 + refT * 0.68);
     gl.uniform1f(this.mainUniforms["u_refDispersion"], dispT);
 
-    gl.uniform1f(this.mainUniforms["u_fresnelFactor"], 0.22 + 0.14 * glareT);
+    gl.uniform1f(this.mainUniforms["u_fresnelFactor"], 0.28 + 0.18 * glareT);
     gl.uniform1f(this.mainUniforms["u_fresnelRange"], 32.0);
     gl.uniform1f(this.mainUniforms["u_fresnelHardness"], 0.2);
 

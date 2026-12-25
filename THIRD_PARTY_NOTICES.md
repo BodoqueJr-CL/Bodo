@@ -38,7 +38,7 @@ SOFTWARE.
 
 ## Key Dependencies Summary
 
-- **Frontend (npm):** React, Vite, Tailwind CSS, Zustand, qrcode (`MIT`); `hls.js`, TypeScript (`Apache-2.0`); `lucide-react` (`ISC`); `@tauri-apps/*` (`MIT OR Apache-2.0`).
+- **Frontend (npm):** Svelte 5, Vite, Tailwind CSS, Zustand, qrcode (`MIT`); `hls.js`, TypeScript (`Apache-2.0`); `@lucide/svelte` (`ISC`); `@tauri-apps/*` (`MIT OR Apache-2.0`).
 - **Backend (Rust):** 501 crates audited via `cargo metadata`:
   - Majority dual-licensed `MIT OR Apache-2.0`, `MIT`, `Apache-2.0`, `BSD-3-Clause`, `ISC`, `Zlib`, `Unicode-3.0`, or `Unlicense`.
   - Weak file-level copyleft (`MPL-2.0`, unmodified): `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, `selectors`.

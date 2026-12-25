@@ -1,0 +1,150 @@
+<script lang="ts">
+  import { Heart, Home, Library, ListMusic, Plus } from "@lucide/svelte";
+  import appLogo from "../assets/app-logo.png";
+  import type { TranslationKey } from "../i18n";
+  import { t } from "../i18n/i18n.svelte";
+  import {
+    formatTrackCount,
+    resolveMediaSrc,
+    resolveThumbnailSrc,
+  } from "../services/soundcloud";
+  import { player } from "../stores/player.svelte";
+  import type { ActiveView } from "../types/music";
+
+  const NAV_ITEMS: { id: ActiveView; labelKey: TranslationKey; icon: typeof Home }[] = [
+    { id: "home", labelKey: "nav.home", icon: Home },
+    { id: "library", labelKey: "nav.library", icon: Library },
+    { id: "liked", labelKey: "nav.liked", icon: Heart },
+  ];
+</script>
+
+<!-- Sidebar desktop -->
+<aside
+  data-liquid-panel="sidebar"
+  class="bodo-sidebar app-chrome hidden md:flex w-[228px] shrink-0 flex-col"
+>
+  <!-- Marca compacta alineada con TopBar (56px) -->
+  <button
+    type="button"
+    onclick={() => player.setActiveView("home")}
+    class="flex h-14 shrink-0 items-center gap-2.5 px-4 text-left transition-opacity hover:opacity-90 active:opacity-80"
+    title={t("nav.home")}
+  >
+    <img
+      src={appLogo}
+      alt="Bodo"
+      class="h-[30px] w-[30px] shrink-0 object-contain"
+    />
+    <span class="truncate text-[15px] font-bold tracking-tight text-white">
+      Bodo
+    </span>
+  </button>
+
+  <!-- Navegación principal -->
+  <nav class="flex flex-col gap-0.5 px-2.5 pt-1" aria-label="Principal">
+    {#each NAV_ITEMS as item (item.id)}
+      {@const Icon = item.icon}
+      {@const isActive = player.activeView === item.id}
+      <button
+        type="button"
+        onclick={() => player.setActiveView(item.id)}
+        class="group relative flex items-center gap-3 rounded-lg px-3.5 py-2.5 text-[13.5px] font-medium transition-all duration-200 active:scale-[0.985] {isActive
+          ? 'nav-active-pill text-white'
+          : 'text-zinc-400 hover:bg-white/[0.045] hover:text-zinc-100'}"
+      >
+        <Icon
+          class="h-[18px] w-[18px] shrink-0 transition-transform duration-200 {isActive
+            ? 'text-white'
+            : 'text-zinc-400 group-hover:scale-105 group-hover:text-zinc-100'}"
+          fill={item.id === "home" && isActive ? "currentColor" : "none"}
+        />
+        <span class="truncate">{t(item.labelKey)}</span>
+        {#if item.id === "liked" && player.likedTracks.length > 0}
+          <span class="ml-auto text-[11px] tabular-nums text-zinc-500">
+            {player.likedTracks.length}
+          </span>
+        {/if}
+      </button>
+    {/each}
+  </nav>
+
+  <div class="mx-4 my-3.5 h-px bg-white/[0.06]"></div>
+
+  <!-- Cabecera Playlists con botón único + -->
+  <div class="mb-2 flex items-center justify-between px-4">
+    <span class="text-[11.5px] font-semibold tracking-wider text-zinc-400 uppercase">
+      {t("nav.playlistsHeader")}
+    </span>
+    <button
+      type="button"
+      onclick={() => player.openCreateModal("menu")}
+      title={t("nav.newPlaylistShortcut")}
+      aria-label={t("nav.newPlaylist")}
+      class="flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition hover:bg-white/[0.08] hover:text-white active:scale-95"
+    >
+      <Plus class="h-4 w-4" />
+    </button>
+  </div>
+
+  <div class="flex-1 overflow-y-auto px-2.5 pb-4">
+    {#if player.playlists.length === 0}
+      <div class="mx-1.5 rounded-xl border border-dashed border-white/[0.08] bg-white/[0.015] p-3.5 text-center">
+        <p class="text-[12px] font-medium text-zinc-300">
+          {t("nav.emptyPlaylistsTitle")}
+        </p>
+        <p class="mt-1 text-[11px] leading-relaxed text-zinc-500">
+          {t("nav.emptyPlaylistsBody")}
+        </p>
+      </div>
+    {:else}
+      <ul class="flex flex-col gap-0.5">
+        {#each player.playlists as pl (pl.id)}
+          {@const isSelected =
+            player.activeView === "playlist" &&
+            player.selectedPlaylistId === pl.id}
+          {@const art = resolveThumbnailSrc(pl.artworkUrl)}
+          {@const fullArt = resolveMediaSrc(pl.artworkUrl)}
+          <li>
+            <button
+              type="button"
+              onclick={() => player.openPlaylist(pl.id)}
+              class="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-all duration-150 active:scale-[0.985] {isSelected
+                ? 'bg-white/[0.09] text-white'
+                : 'text-zinc-300 hover:bg-white/[0.05] hover:text-white'}"
+            >
+              <div class="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md bg-zinc-800 ring-1 ring-white/[0.06]">
+                {#if art}
+                  <img
+                    src={art}
+                    alt={pl.name}
+                    width={36}
+                    height={36}
+                    loading="lazy"
+                    decoding="async"
+                    onerror={(e) => {
+                      const img = e.currentTarget as HTMLImageElement;
+                      if (fullArt && img.src !== fullArt) {
+                        img.src = fullArt;
+                      }
+                    }}
+                    class="h-full w-full object-cover"
+                  />
+                {:else}
+                  <ListMusic class="h-4 w-4 text-zinc-500" />
+                {/if}
+              </div>
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-[12.5px] font-medium leading-tight">
+                  {pl.name}
+                </p>
+                <p class="mt-0.5 truncate text-[11px] text-zinc-500">
+                  {formatTrackCount(pl.tracks.length)}
+                </p>
+              </div>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+</aside>
