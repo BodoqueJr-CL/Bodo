@@ -4,6 +4,7 @@ mod lyrics;
 mod soundcloud;
 mod spotify_web;
 mod sync;
+mod updater;
 mod windows_native;
 mod ytdlp;
 
@@ -222,22 +223,47 @@ async fn import_local_audio(
         .map_err(|e| format!("Error interno al importar música local: {e}"))?
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn get_track_lyrics(
     state: tauri::State<'_, Arc<SoundCloudState>>,
+    lyrics_state: tauri::State<'_, Arc<lyrics::LyricsState>>,
     title: String,
     artist: String,
     duration_ms: u64,
     local_path: Option<String>,
     custom_lrc_path: Option<String>,
+    pinned_lrclib_id: Option<i64>,
+    force_refresh: Option<bool>,
 ) -> Result<Option<lyrics::LyricsResult>, String> {
     Ok(lyrics::resolve_lyrics(
         state.http_client(),
+        lyrics_state.inner(),
         title,
         artist,
         duration_ms,
         local_path,
         custom_lrc_path,
+        pinned_lrclib_id,
+        force_refresh.unwrap_or(false),
+    )
+    .await)
+}
+
+#[tauri::command]
+async fn search_lyrics_candidates(
+    state: tauri::State<'_, Arc<SoundCloudState>>,
+    title: String,
+    artist: String,
+    duration_ms: u64,
+    custom_query: Option<String>,
+) -> Result<Vec<lyrics::LyricsCandidate>, String> {
+    Ok(lyrics::search_lyrics_candidates(
+        state.http_client(),
+        &title,
+        &artist,
+        duration_ms,
+        custom_query.as_deref(),
     )
     .await)
 }
@@ -352,9 +378,14 @@ async fn start_sync_server(
     app: tauri::AppHandle,
     sync_state: tauri::State<'_, Arc<sync::SyncState>>,
     snapshot: serde_json::Value,
+    playback: Option<serde_json::Value>,
+    device_id: Option<String>,
     device_name: Option<String>,
+    trusted_peers: Option<Vec<sync::TrustedPeerAuth>>,
 ) -> Result<sync::SyncServerInfo, String> {
-    sync_state.start_server(app, snapshot, device_name).await
+    sync_state
+        .start_server(app, snapshot, playback, device_id, device_name, trusted_peers)
+        .await
 }
 
 #[tauri::command]
@@ -380,17 +411,186 @@ async fn update_sync_snapshot(
 }
 
 #[tauri::command]
-async fn connect_and_sync(
+async fn update_sync_playback(
+    sync_state: tauri::State<'_, Arc<sync::SyncState>>,
+    playback: serde_json::Value,
+) -> Result<(), String> {
+    sync_state.update_playback(playback).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn update_sync_trusted_peers(
+    sync_state: tauri::State<'_, Arc<sync::SyncState>>,
+    peers: Vec<sync::TrustedPeerAuth>,
+) -> Result<(), String> {
+    sync_state.update_trusted_peers(peers).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn update_sync_device_name(
+    sync_state: tauri::State<'_, Arc<sync::SyncState>>,
+    device_name: String,
+) -> Result<Option<sync::SyncServerInfo>, String> {
+    Ok(sync_state.update_device_name(device_name).await)
+}
+
+#[tauri::command]
+async fn discover_lan_peers(
+    sync_state: tauri::State<'_, Arc<sync::SyncState>>,
+) -> Result<Vec<sync::DiscoveredPeer>, String> {
+    Ok(sync_state.discover_lan_peers().await)
+}
+
+#[tauri::command]
+async fn pair_with_peer(
     sync_state: tauri::State<'_, Arc<sync::SyncState>>,
     host: String,
     port: u16,
     pin: String,
+    local_device_id: String,
+    local_device_name: String,
+    local_port: u16,
+) -> Result<sync::PairResponse, String> {
+    sync_state
+        .pair_with_peer(
+            &host,
+            port,
+            &pin,
+            &local_device_id,
+            &local_device_name,
+            local_port,
+        )
+        .await
+}
+
+#[tauri::command]
+async fn fetch_peer_status(
+    sync_state: tauri::State<'_, Arc<sync::SyncState>>,
+    host: String,
+    port: u16,
+    token: Option<String>,
+    pin: Option<String>,
+) -> Result<sync::PeerStatusResponse, String> {
+    sync_state
+        .fetch_peer_status(&host, port, token.as_deref(), pin.as_deref())
+        .await
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn connect_and_sync(
+    sync_state: tauri::State<'_, Arc<sync::SyncState>>,
+    host: String,
+    port: u16,
+    pin: Option<String>,
+    token: Option<String>,
     mode: String,
     local_payload: Option<serde_json::Value>,
+    local_device_id: Option<String>,
     local_device_name: Option<String>,
 ) -> Result<sync::SyncExchangeResponse, String> {
     sync_state
-        .connect_and_sync(&host, port, &pin, &mode, local_payload, local_device_name)
+        .connect_and_sync(
+            &host,
+            port,
+            pin.as_deref(),
+            token.as_deref(),
+            &mode,
+            local_payload,
+            local_device_id,
+            local_device_name,
+        )
+        .await
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn send_peer_handoff(
+    sync_state: tauri::State<'_, Arc<sync::SyncState>>,
+    host: String,
+    port: u16,
+    token: String,
+    playback: serde_json::Value,
+    local_device_id: String,
+    local_device_name: String,
+    auto_play: Option<bool>,
+) -> Result<(), String> {
+    sync_state
+        .send_peer_handoff(
+            &host,
+            port,
+            &token,
+            playback,
+            &local_device_id,
+            &local_device_name,
+            auto_play.unwrap_or(true),
+        )
+        .await
+}
+
+#[tauri::command]
+async fn pull_peer_handoff(
+    sync_state: tauri::State<'_, Arc<sync::SyncState>>,
+    host: String,
+    port: u16,
+    token: String,
+    local_device_id: String,
+    local_device_name: String,
+    pause_source: Option<bool>,
+) -> Result<sync::HandoffPullResponse, String> {
+    sync_state
+        .pull_peer_handoff(
+            &host,
+            port,
+            &token,
+            &local_device_id,
+            &local_device_name,
+            pause_source.unwrap_or(true),
+        )
+        .await
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn send_peer_remote_command(
+    sync_state: tauri::State<'_, Arc<sync::SyncState>>,
+    host: String,
+    port: u16,
+    token: String,
+    local_device_id: String,
+    local_device_name: String,
+    action: String,
+    value: Option<f64>,
+) -> Result<(), String> {
+    sync_state
+        .send_peer_remote_command(
+            &host,
+            port,
+            &token,
+            &local_device_id,
+            &local_device_name,
+            &action,
+            value,
+        )
+        .await
+}
+
+#[tauri::command]
+async fn check_for_updates() -> Result<updater::UpdateCheckResult, String> {
+    updater::check_for_updates().await
+}
+
+#[tauri::command]
+async fn download_and_install_update(
+    app: tauri::AppHandle,
+    asset_url: String,
+    asset_name: String,
+    asset_kind: String,
+    expected_size: u64,
+) -> Result<updater::UpdateInstallResult, String> {
+    updater::download_and_prepare_update(&app, asset_url, asset_name, asset_kind, expected_size)
         .await
 }
 
@@ -450,6 +650,7 @@ pub fn run() {
         .manage(Arc::new(SoundCloudState::new()))
         .manage(Arc::new(ExternalImportState::new()))
         .manage(Arc::new(YtDlpState::new()))
+        .manage(Arc::new(lyrics::LyricsState::new()))
         .manage(Arc::new(sync::SyncState::new()))
         .manage(Arc::new(windows_native::WindowsNativeState::new()))
         .setup(|app| {
@@ -517,13 +718,25 @@ pub fn run() {
             resolve_track_stream,
             import_local_audio,
             get_track_lyrics,
+            search_lyrics_candidates,
             fetch_image_data_url,
             set_close_to_tray,
             start_sync_server,
             stop_sync_server,
             get_sync_server_status,
             update_sync_snapshot,
-            connect_and_sync
+            update_sync_playback,
+            update_sync_trusted_peers,
+            update_sync_device_name,
+            discover_lan_peers,
+            pair_with_peer,
+            fetch_peer_status,
+            connect_and_sync,
+            send_peer_handoff,
+            pull_peer_handoff,
+            send_peer_remote_command,
+            check_for_updates,
+            download_and_install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

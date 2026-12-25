@@ -6,6 +6,7 @@ import {
   ListMusic,
   Loader2,
   MicVocal,
+  MonitorSmartphone,
   Pause,
   Play,
   Repeat,
@@ -53,6 +54,10 @@ export function ExpandedPlayerOverlay() {
   const setExpandedPlayerOpen = usePlayerStore(
     (state) => state.setExpandedPlayerOpen,
   );
+  const setConnectModalOpen = usePlayerStore(
+    (state) => state.setConnectModalOpen,
+  );
+  const peerLiveStates = usePlayerStore((state) => state.peerLiveStates);
   const openSourcePicker = usePlayerStore((state) => state.openSourcePicker);
   const pinnedYouTubeVersions = usePlayerStore(
     (state) => state.pinnedYouTubeVersions,
@@ -84,6 +89,7 @@ export function ExpandedPlayerOverlay() {
   const RepeatIcon = repeatMode === "one" ? Repeat1 : Repeat;
   const art = resolveMediaSrc(currentTrack.artworkUrl);
   const showingSidePanel = panel !== "player";
+  const hasOnlinePeer = Object.values(peerLiveStates).some((p) => p.online);
 
   const activeIdx =
     queueIndex >= 0 && queueIndex < queue.length
@@ -127,6 +133,21 @@ export function ExpandedPlayerOverlay() {
         </span>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={() => setConnectModalOpen(true)}
+            title="Bodo Connect · Pasar música a PC o teléfono"
+            aria-label="Dispositivos Bodo Connect"
+            className={`relative inline-flex h-9 sm:h-auto items-center justify-center gap-1.5 rounded-full px-2.5 sm:px-3 sm:py-1.5 text-[12.5px] font-medium transition active:scale-95 ${
+              hasOnlinePeer
+                ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-500/25"
+                : "bg-white/[0.09] text-white hover:bg-white/[0.15]"
+            }`}
+          >
+            <MonitorSmartphone className="h-4 w-4" />
+            <span className="hidden sm:inline">Dispositivos</span>
+          </button>
+
           {usesYouTubePlayback(currentTrack) && (
             <button
               type="button"

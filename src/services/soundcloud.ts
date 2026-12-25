@@ -5,6 +5,7 @@ import type {
   AudioCacheInfo,
   AudioQuality,
   HomeFeed,
+  LyricsCandidate,
   LyricsResult,
   ResolvedResource,
   SearchResults,
@@ -149,13 +150,32 @@ export async function importLocalAudio(paths: string[]): Promise<Track[]> {
   return invoke<Track[]>("import_local_audio", { paths });
 }
 
-export async function getTrackLyrics(track: Track): Promise<LyricsResult | null> {
+export async function getTrackLyrics(
+  track: Track,
+  options?: { pinnedLrclibId?: number | null; forceRefresh?: boolean },
+): Promise<LyricsResult | null> {
   return invoke<LyricsResult | null>("get_track_lyrics", {
     title: track.title,
     artist: track.artist,
     durationMs: Math.max(0, Math.round(track.durationMs)),
     localPath: track.isLocal ? (track.localPath ?? null) : null,
     customLrcPath: track.customLrcPath ?? null,
+    pinnedLrclibId: options?.pinnedLrclibId ?? null,
+    forceRefresh: options?.forceRefresh ?? false,
+  });
+}
+
+export async function searchLyricsCandidates(
+  title: string,
+  artist: string,
+  durationMs: number,
+  customQuery?: string | null,
+): Promise<LyricsCandidate[]> {
+  return invoke<LyricsCandidate[]>("search_lyrics_candidates", {
+    title,
+    artist,
+    durationMs: Math.max(0, Math.round(durationMs)),
+    customQuery: customQuery?.trim() ? customQuery.trim() : null,
   });
 }
 

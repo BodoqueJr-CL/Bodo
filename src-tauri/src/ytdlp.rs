@@ -67,6 +67,7 @@ pub struct AudioCacheInfo {
     pub total_bytes: u64,
 }
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YtDlpEvent {

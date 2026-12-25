@@ -29,16 +29,38 @@ export interface Track {
   customLrcPath?: string | null;
 }
 
+export interface LyricWord {
+  timeMs: number;
+  endMs?: number;
+  text: string;
+}
+
 export interface LyricLine {
   timeMs: number | null;
   text: string;
+  words?: LyricWord[];
 }
 
 export interface LyricsResult {
   synced: boolean;
+  wordSynced?: boolean;
   source: "custom" | "sidecar" | "embedded" | "online";
   lines: LyricLine[];
   filePath?: string | null;
+  lrclibId?: number | null;
+  trackName?: string | null;
+  artistName?: string | null;
+}
+
+export interface LyricsCandidate {
+  id: number;
+  trackName: string;
+  artistName: string;
+  albumName?: string | null;
+  durationMs: number;
+  synced: boolean;
+  instrumental: boolean;
+  preview: string;
 }
 
 export type PlaylistSourcePlatform = "soundcloud" | "spotify" | "youtube" | "local";
@@ -218,6 +240,7 @@ export interface AppSettings {
   openQueueOnStart: boolean;
   skipMusicIntros: boolean;
   closeToTray: boolean;
+  autoCheckUpdates: boolean;
   glassBlur: number;
   glassRefraction: number;
   glassDispersion: number;
@@ -252,6 +275,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   openQueueOnStart: true,
   skipMusicIntros: true,
   closeToTray: true,
+  autoCheckUpdates: true,
   glassBlur: 15,
   glassRefraction: 100,
   glassDispersion: 50,
@@ -278,8 +302,134 @@ export interface ToastMessage {
 
 export type SyncMode = "merge" | "push" | "pull";
 
+export interface SyncConfig {
+  deviceId: string;
+  deviceName: string;
+  autoStartConnect: boolean;
+  autoSyncLibrary: boolean;
+  syncPlaylists: boolean;
+  syncLikes: boolean;
+  syncHistory: boolean;
+  syncPinnedVersions: boolean;
+  syncAppearance: boolean;
+  handoffPauseSource: boolean;
+  handoffAutoAccept: boolean;
+}
+
+export interface PairedDevice {
+  deviceId: string;
+  deviceName: string;
+  os: string;
+  lastIp: string;
+  port: number;
+  token: string;
+  pairedAt: number;
+  lastSyncAt?: number | null;
+}
+
+export interface PlaybackSnapshot {
+  track: Track | null;
+  queue: Track[];
+  queueIndex: number;
+  positionMs: number;
+  durationMs: number;
+  isPlaying: boolean;
+  repeatMode: RepeatMode;
+  isShuffled: boolean;
+  volume: number;
+  updatedAt: number;
+}
+
+export interface DiscoveredPeer {
+  deviceId: string;
+  deviceName: string;
+  os: string;
+  ip: string;
+  port: number;
+  nowPlayingTitle?: string | null;
+  nowPlayingArtist?: string | null;
+  isPlaying: boolean;
+  playlistsCount: number;
+  likesCount: number;
+  lastSeenMs: number;
+}
+
+export interface PeerStatusResponse {
+  ok: boolean;
+  deviceId: string;
+  deviceName: string;
+  os: string;
+  version: string;
+  playlistsCount: number;
+  likesCount: number;
+  playback?: PlaybackSnapshot | null;
+}
+
+export interface PeerLiveState {
+  deviceId: string;
+  online: boolean;
+  ip: string;
+  port: number;
+  deviceName: string;
+  os: string;
+  playlistsCount: number;
+  likesCount: number;
+  playback: PlaybackSnapshot | null;
+  lastCheckedAt: number;
+}
+
+export interface PairResponse {
+  deviceId: string;
+  deviceName: string;
+  os: string;
+  ip: string;
+  port: number;
+  token: string;
+}
+
+export interface PeerPairedEvent {
+  deviceId: string;
+  deviceName: string;
+  os: string;
+  ip: string;
+  port: number;
+  token: string;
+}
+
+export interface HandoffIncomingEvent {
+  fromDeviceId: string;
+  fromDevice: string;
+  fromOs: string;
+  playback: PlaybackSnapshot;
+  autoPlay: boolean;
+}
+
+export interface HandoffPullResponse {
+  deviceId: string;
+  deviceName: string;
+  os: string;
+  playback?: PlaybackSnapshot | null;
+}
+
+export type RemoteControlAction =
+  | "play"
+  | "pause"
+  | "toggle"
+  | "next"
+  | "prev"
+  | "seek"
+  | "volume";
+
+export interface RemoteControlEvent {
+  fromDeviceId: string;
+  fromDevice: string;
+  action: RemoteControlAction | string;
+  value?: number | null;
+}
+
 export interface SyncServerInfo {
   running: boolean;
+  deviceId: string;
   ip: string;
   port: number;
   pin: string;
@@ -296,18 +446,50 @@ export interface SyncPayload {
   likedTracks: Track[];
   history: Track[];
   pinnedYouTubeVersions: Record<string, PinnedYouTubeVersion>;
+  deletedPlaylists?: Record<string, number>;
+  deletedLikes?: Record<string, number>;
   settings?: Partial<AppSettings>;
 }
 
 export interface SyncIncomingEvent {
   mode: SyncMode;
+  fromDeviceId: string;
   fromDevice: string;
   fromOs: string;
   payload: SyncPayload;
 }
 
 export interface SyncExchangeResponse {
+  deviceId: string;
   deviceName: string;
   os: string;
   payload?: SyncPayload | null;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseName: string;
+  releaseNotes: string;
+  releaseUrl: string;
+  publishedAt?: string | null;
+  assetName?: string | null;
+  assetUrl?: string | null;
+  assetSize: number;
+  assetKind: "apk" | "exe" | "installer" | "other" | string;
+  platform: string;
+}
+
+export interface UpdateProgressEvent {
+  stage: "downloading" | "verifying" | "installing" | "ready" | "error" | string;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  message: string;
+}
+
+export interface UpdateInstallResult {
+  action: "restart_required" | "android_install" | "installer_launched" | "manual" | string;
+  filePath: string;
 }

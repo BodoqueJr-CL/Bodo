@@ -1,88 +1,35 @@
 # Bodo
 
-Reproductor de música de **SoundCloud** moderno, minimalista (inspirado en Spotify) y ultraligero, construido con **Tauri v2 + React + TypeScript + Bun**.
+Reproductor de música nativo y ultraligero para **Windows** y **Android**, construido con **Tauri v2**, **Rust**, **React 19**, **TypeScript** y **Tailwind CSS**.
 
-Diseñado para consumir la menor cantidad posible de memoria y recursos en **Windows** (usando WebView2 nativo en lugar de Chromium embebido) y listo para compilar en **Android** mediante Tauri Mobile. Sin necesidad de crear cuenta.
+## Descargas
 
-## Stack Tecnológico
+Descarga la última versión desde la sección de **[Releases](https://github.com/benjapv06-sys/BodoSoundcloud/releases/latest)**:
 
-- **Runtime / Gestor de paquetes:** [Bun](https://bun.sh/) (`v1.x+`)
-- **Shell nativo:** [Tauri v2](https://v2.tauri.app/) (Rust + WebView2 en Windows / WebView en Android)
-- **Frontend:** React 19 + TypeScript + Vite
-- **Audio:** `hls.js` + Web Audio API (ecualizador de 5 bandas y normalización)
-- **Estilos:** Tailwind CSS v4 (temas de acento dinámicos y animaciones GPU)
-- **Estado:** Zustand (persistencia local de playlists, favoritos, historial y ajustes)
-- **Iconos:** Lucide React
+- **Windows:** `Bodo.exe`
+- **Android:** `Bodo-Android.apk`
 
-## Requisitos previos
+Ambas apps incluyen **actualizaciones automáticas** desde GitHub Releases (aviso en pantalla al lanzar una nueva versión y botón **Buscar actualizaciones** en **Ajustes → Acerca de**).
 
-- [Bun](https://bun.sh/) (`v1.x+`)
-- [Rust y Cargo](https://www.rust-lang.org/tools/install)
-- WebView2 Runtime y Visual Studio C++ Build Tools (en Windows)
-- Para Android (a futuro): Android Studio, NDK y targets de Rust para Android
+## Características principales
 
-## Desarrollo y compilación
+- **Spotify, SoundCloud, YouTube y música local** (MP3, FLAC, WAV, OGG, M4A, AAC, Opus) con importación completa de playlists sin límite de 100 canciones.
+- **Audio puro en PC y Android** sin abrir reproductores de video.
+- **Bodo Connect (PC ↔ Android en Wi-Fi local):** descubrimiento automático, vinculación segura con QR/PIN, sincronización bidireccional de playlists/Me gusta y continuidad de reproducción (**Seguir escuchando aquí** / **Pasar mi música allá** + control remoto).
+- **Letras sincronizadas a 60 fps:** animación palabra por palabra, soporte real para `.lrc` mejorado (`<mm:ss.xx>`), ajuste fino de sincronización (`Sync`) y buscador manual (`lrclib.net`).
+- **3 diseños:** **Bodo**, **Liquid Glass** (WebGL2 óptico) y **Greenify**, con colores personalizables y acento dinámico según la portada.
+- **Ecualizador de 5 bandas**, normalización de volumen y mínimo consumo de RAM/GPU en segundo plano.
+
+## Desarrollo
 
 ```bash
-# Instalar dependencias
 bun install
-
-# Ejecutar en modo desarrollo (Windows)
-bun run tauri dev
-
-# Solo compilar el frontend
 bun run build
-
-# Generar ejecutable optimizado para Windows
-bun run tauri build
-
-# Inicializar soporte Android (cuando vayas a trabajar en la versión móvil)
-bun run tauri android init
-bun run tauri android dev
+bun run tauri dev
 ```
 
-## Estructura del proyecto
+Pruebas en Rust:
 
-```text
-├── src/
-│   ├── components/
-│   │   ├── BrandLogo.tsx            # Logo de nube/onda, badge verificado y ecualizador animado
-│   │   ├── Sidebar.tsx              # Navegación lateral, playlists locales/importadas y Ajustes
-│   │   ├── TopBar.tsx               # Búsqueda en vivo (Ctrl+K) y detección de links de SoundCloud
-│   │   ├── HeroBanner.tsx           # Banner carrusel de bienvenida
-│   │   ├── PlaylistCard.tsx         # Tarjetas con reproducción rápida en hover
-│   │   ├── MainView.tsx             # Inicio, Buscar, Tu Biblioteca, Me gusta, Playlists y Ajustes
-│   │   ├── QueuePanel.tsx           # Panel colapsable flotante de Cola e Historial
-│   │   ├── PlayerBar.tsx            # Barra inferior de reproducción
-│   │   ├── ExpandedPlayerOverlay.tsx# Vista expandida "Reproduciendo ahora"
-│   │   ├── ImportPlaylistModal.tsx  # Modal para importar playlists por link
-│   │   ├── CreatePlaylistModal.tsx  # Modal para crear playlists locales
-│   │   └── SettingsView.tsx         # Ajustes (Sonido/EQ, Diseño, Aplicación, Acerca de)
-│   ├── services/
-│   │   ├── soundcloud.ts            # Wrappers tipados hacia los comandos Rust
-│   │   └── audioEngine.ts           # Motor HLS/MP3 + EQ de 5 bandas + MediaSession
-│   ├── stores/
-│   │   └── usePlayerStore.ts        # Estado global persistente (Zustand)
-│   ├── types/
-│   │   └── music.ts                 # Tipos, presets de EQ y configuración por defecto
-│   ├── App.tsx
-│   ├── index.css
-│   └── main.tsx
-└── src-tauri/
-    ├── src/
-    │   ├── soundcloud.rs            # Cliente HTTP v2 de SoundCloud, hidratación y streams
-    │   ├── lib.rs                   # Punto de entrada Tauri (desktop y mobile) y comandos
-    │   └── main.rs                  # Binario de escritorio Windows
-    ├── Cargo.toml                   # Perfil release optimizado y reqwest nativo en Windows
-    └── tauri.conf.json              # Configuración de ventana y comandos con Bun
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml
 ```
-
-## Roadmap
-
-- [x] Base del proyecto Tauri v2 + React + Bun + Tailwind CSS v4 + Zustand
-- [x] Interfaz oscura inspirada en Spotify/SoundCloud con animaciones fluidas
-- [x] Recomendaciones reales de SoundCloud, búsqueda en vivo e importación de playlists por link
-- [x] Motor de audio HLS/MP3 con `hls.js`, cola, historial y favoritos locales
-- [x] Menú de Ajustes (calidad, EQ de 5 bandas, temas de color, densidad, animaciones y atajos)
-- [ ] Atajos multimedia globales del sistema e ícono en bandeja del sistema (Windows)
-- [ ] Adaptación y build nativo para Android (`tauri android`)

@@ -404,6 +404,14 @@ export function SettingsView() {
   const localCount = usePlayerStore((state) => state.localTracks.length);
   const likesCount = usePlayerStore((state) => state.likedTracks.length);
   const historyCount = usePlayerStore((state) => state.history.length);
+  const peerLiveStates = usePlayerStore((state) => state.peerLiveStates);
+  const hasOnlineSyncPeer = Object.values(peerLiveStates).some((p) => p.online);
+  const updateInfo = usePlayerStore((state) => state.updateInfo);
+  const isCheckingUpdates = usePlayerStore((state) => state.isCheckingUpdates);
+  const updateError = usePlayerStore((state) => state.updateError);
+  const lastUpdateCheckAt = usePlayerStore((state) => state.lastUpdateCheckAt);
+  const checkForAppUpdates = usePlayerStore((state) => state.checkForAppUpdates);
+  const openUpdateModal = usePlayerStore((state) => state.openUpdateModal);
 
   const [spotifyClientId, setSpotifyClientId] = useState("");
   const [spotifyClientSecret, setSpotifyClientSecret] = useState("");
@@ -485,10 +493,22 @@ export function SettingsView() {
                     EQ
                   </span>
                 )}
+                {id === "sync" && hasOnlineSyncPeer && (
+                  <span
+                    className="ml-auto h-2 w-2 rounded-full bg-emerald-400"
+                    title="Dispositivo vinculado en línea"
+                  />
+                )}
                 {id === "app" && ytDlpStatus?.available && (
                   <span
                     className="ml-auto h-2 w-2 rounded-full bg-emerald-400"
                     title="Motor de audio listo"
+                  />
+                )}
+                {id === "about" && updateInfo?.hasUpdate && (
+                  <span
+                    className="bg-accent ml-auto h-2 w-2 rounded-full"
+                    title={`Actualización v${updateInfo.latestVersion} disponible`}
                   />
                 )}
               </button>
@@ -1309,54 +1329,142 @@ export function SettingsView() {
 
           {/* ACERCA DE */}
           {settingsTab === "about" && (
-            <SettingCard title="Acerca de Bodo">
-              <div className="flex flex-wrap items-center gap-4 border-b border-white/[0.06] pb-5">
-                <img
-                  src={appLogo}
-                  alt="Bodo"
-                  className="h-16 w-16 object-contain"
-                />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2.5">
-                    <p className="text-[18px] font-extrabold tracking-tight text-white">
-                      Bodo
+            <>
+              <SettingCard
+                title="Actualizaciones"
+                subtitle="Descarga e instala nuevas versiones automáticamente desde GitHub Releases."
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold ring-1 ${
+                        updateInfo?.hasUpdate
+                          ? "accent-soft-bg text-accent-soft ring-[var(--sc-accent)]/40"
+                          : updateInfo && !updateError
+                            ? "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"
+                            : "bg-white/[0.05] text-zinc-300 ring-white/[0.1]"
+                      }`}
+                    >
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          updateInfo?.hasUpdate
+                            ? "bg-accent animate-pulse"
+                            : updateInfo && !updateError
+                              ? "bg-emerald-400"
+                              : "bg-zinc-500"
+                        }`}
+                      />
+                      {updateInfo?.hasUpdate
+                        ? `Nueva versión: v${updateInfo.latestVersion}`
+                        : updateInfo && !updateError
+                          ? `Estás al día · v${updateInfo.currentVersion}`
+                          : `Versión instalada: v${appInfo?.version ?? "1.0.0"}`}
+                    </span>
+                    {lastUpdateCheckAt && (
+                      <span className="text-[11.5px] text-zinc-500">
+                        Última revisión:{" "}
+                        {new Date(lastUpdateCheckAt).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {updateInfo?.hasUpdate && (
+                      <button
+                        type="button"
+                        onClick={openUpdateModal}
+                        className="bg-accent accent-shadow inline-flex items-center gap-2 rounded-full px-4 py-2 text-[12.5px] font-bold text-white transition active:scale-95"
+                      >
+                        Actualizar a v{updateInfo.latestVersion}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={isCheckingUpdates}
+                      onClick={() => void checkForAppUpdates(false)}
+                      className="inline-flex items-center gap-2 rounded-full bg-white/[0.08] px-4 py-2 text-[12.5px] font-semibold text-white transition hover:bg-white/[0.15] active:scale-95 disabled:opacity-50"
+                    >
+                      {isCheckingUpdates ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      )}
+                      {isCheckingUpdates
+                        ? "Buscando..."
+                        : "Buscar actualizaciones"}
+                    </button>
+                  </div>
+                </div>
+
+                {updateError && (
+                  <p className="mt-3 rounded-xl border border-red-500/25 bg-red-500/10 px-3 py-2 text-[12px] text-red-200">
+                    {updateError}
+                  </p>
+                )}
+
+                <div className="mt-4 border-t border-white/[0.06] pt-2">
+                  <Toggle
+                    checked={settings.autoCheckUpdates}
+                    onChange={(v) => updateSettings({ autoCheckUpdates: v })}
+                    label="Buscar actualizaciones automáticamente al abrir"
+                    description="Te avisará con un cuadro en pantalla cuando haya una nueva versión disponible."
+                  />
+                </div>
+              </SettingCard>
+
+              <SettingCard title="Acerca de Bodo">
+                <div className="flex flex-wrap items-center gap-4 border-b border-white/[0.06] pb-5">
+                  <img
+                    src={appLogo}
+                    alt="Bodo"
+                    className="h-16 w-16 object-contain"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2.5">
+                      <p className="text-[18px] font-extrabold tracking-tight text-white">
+                        Bodo
+                      </p>
+                      <span className="accent-soft-bg text-accent-soft rounded-full px-2.5 py-0.5 text-[11px] font-bold">
+                        v{appInfo?.version ?? "1.0.0"}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[13px] text-zinc-400">
+                      Reproductor nativo para SoundCloud, Spotify, YouTube y música local.
                     </p>
-                    <span className="accent-soft-bg text-accent-soft rounded-full px-2.5 py-0.5 text-[11px] font-bold">
-                      v{appInfo?.version ?? "0.1.0"}
+                  </div>
+                </div>
+
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {CAPABILITIES.map((cap) => (
+                    <span
+                      key={cap}
+                      className="rounded-full bg-white/[0.05] px-3 py-1 text-[11.5px] font-medium text-zinc-200 ring-1 ring-white/[0.07]"
+                    >
+                      {cap}
+                    </span>
+                  ))}
+                </div>
+
+                <div className="mt-5 flex flex-col gap-3 text-[13px] text-zinc-300">
+                  <div className="flex justify-between border-b border-white/[0.06] pb-2">
+                    <span className="text-zinc-400">Sistema</span>
+                    <span className="font-semibold capitalize text-white">
+                      {appInfo?.os ?? "Windows"}
                     </span>
                   </div>
-                  <p className="mt-1 text-[13px] text-zinc-400">
-                    Reproductor nativo para SoundCloud, Spotify, YouTube y música local.
-                  </p>
+                  <div className="flex justify-between">
+                    <span className="text-zinc-400">Versión</span>
+                    <span className="font-semibold text-white">
+                      {appInfo?.version ?? "1.0.0"}
+                    </span>
+                  </div>
                 </div>
-              </div>
-
-              <div className="mt-4 flex flex-wrap gap-2">
-                {CAPABILITIES.map((cap) => (
-                  <span
-                    key={cap}
-                    className="rounded-full bg-white/[0.05] px-3 py-1 text-[11.5px] font-medium text-zinc-200 ring-1 ring-white/[0.07]"
-                  >
-                    {cap}
-                  </span>
-                ))}
-              </div>
-
-              <div className="mt-5 flex flex-col gap-3 text-[13px] text-zinc-300">
-                <div className="flex justify-between border-b border-white/[0.06] pb-2">
-                  <span className="text-zinc-400">Sistema</span>
-                  <span className="font-semibold capitalize text-white">
-                    {appInfo?.os ?? "Windows"}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-zinc-400">Versión</span>
-                  <span className="font-semibold text-white">
-                    {appInfo?.version ?? "0.1.0"}
-                  </span>
-                </div>
-              </div>
-            </SettingCard>
+              </SettingCard>
+            </>
           )}
         </div>
       </div>

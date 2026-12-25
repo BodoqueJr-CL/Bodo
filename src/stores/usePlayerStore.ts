@@ -27,14 +27,31 @@ import {
   setSpotifyCredentials,
 } from "../services/soundcloud";
 import {
+  buildPlaybackSnapshot,
   buildSyncPayload,
   connectAndSync,
+  createDefaultSyncConfig,
+  discoverLanPeers,
+  fetchPeerStatus,
   getSyncServerStatus,
   mergeSyncPayloads,
+  normalizePlaylistSyncKey,
+  pairWithPeer,
+  pullPeerHandoff,
+  sendPeerHandoff,
+  sendPeerRemoteCommand,
   startSyncServer,
   stopSyncServer,
+  updateSyncDeviceName,
+  updateSyncPlayback,
   updateSyncSnapshot,
+  updateSyncTrustedPeers,
 } from "../services/sync";
+import {
+  checkForUpdates,
+  downloadAndInstallUpdate,
+  triggerAndroidApkInstall,
+} from "../services/updater";
 import {
   DEFAULT_SETTINGS,
   type ActiveView,
@@ -44,25 +61,36 @@ import {
   type AudioCacheInfo,
   type AudioQuality,
   type AudioStatus,
+  type DiscoveredPeer,
+  type HandoffIncomingEvent,
   type HomePlaylistCard,
   type HomeSection,
   type ImportProgress,
   type LibraryTab,
   type LyricsResult,
+  type PairedDevice,
+  type PeerLiveState,
+  type PeerPairedEvent,
   type PinnedYouTubeVersion,
+  type PlaybackSnapshot,
   type Playlist,
   type PlaylistCreateMode,
   type QueueTab,
+  type RemoteControlAction,
+  type RemoteControlEvent,
   type RepeatMode,
   type SearchResults,
   type SettingsTab,
   type SpotifyCredentialsStatus,
+  type SyncConfig,
   type SyncIncomingEvent,
   type SyncMode,
   type SyncPayload,
   type SyncServerInfo,
   type ToastMessage,
   type Track,
+  type UpdateCheckResult,
+  type UpdateProgressEvent,
   type YtDlpEvent,
   type YtDlpStatus,
 } from "../types/music";
@@ -139,18 +167,59 @@ interface PlayerState {
   lyrics: LyricsResult | null;
   lyricsKey: string | null;
   isLoadingLyrics: boolean;
-  loadLyricsForCurrent: () => Promise<void>;
+  pinnedLyrics: Record<string, number>;
+  lyricOffsets: Record<string, number>;
+  loadLyricsForCurrent: (forceRefresh?: boolean) => Promise<void>;
+  pinTrackLyrics: (trackId: string, lrclibId: number) => Promise<void>;
+  clearPinnedTrackLyrics: (trackId: string) => Promise<void>;
+  setTrackLyricOffset: (trackId: string, offsetMs: number) => void;
   attachCustomLrc: () => Promise<void>;
   clearCustomLrc: () => Promise<void>;
   toggleLyricsPanel: () => void;
 
-  // PC <-> Android Sync
+  // PC <-> Android Bodo Connect & Sync
+  syncConfig: SyncConfig;
+  pairedDevices: PairedDevice[];
+  deletedPlaylists: Record<string, number>;
+  deletedLikes: Record<string, number>;
   syncServerInfo: SyncServerInfo | null;
+  discoveredPeers: DiscoveredPeer[];
+  peerLiveStates: Record<string, PeerLiveState>;
+  isScanningPeers: boolean;
   isSyncBusy: boolean;
+  handoffBusyDeviceId: string | null;
   lastSyncSummary: string | null;
+  isConnectModalOpen: boolean;
+  setConnectModalOpen: (open: boolean) => void;
+  updateSyncConfig: (partial: Partial<SyncConfig>) => void;
   refreshLanSyncStatus: () => Promise<void>;
-  startLanSyncHost: (includeSettings?: boolean) => Promise<SyncServerInfo | null>;
+  startLanSyncHost: (silent?: boolean) => Promise<SyncServerInfo | null>;
   stopLanSyncHost: () => Promise<void>;
+  scanLanPeers: (silent?: boolean) => Promise<void>;
+  pairWithDevice: (
+    host: string,
+    port: number,
+    pin: string,
+    autoInitialSync?: boolean,
+  ) => Promise<PairedDevice | null>;
+  unpairDevice: (deviceId: string) => Promise<void>;
+  syncWithPairedDevice: (
+    deviceId: string,
+    mode?: SyncMode,
+    silent?: boolean,
+  ) => Promise<boolean>;
+  handoffToDevice: (deviceId: string) => Promise<boolean>;
+  continueFromDevice: (deviceId: string) => Promise<boolean>;
+  controlRemoteDevice: (
+    deviceId: string,
+    action: RemoteControlAction,
+    value?: number,
+  ) => Promise<boolean>;
+  applyPlaybackHandoff: (
+    playback: PlaybackSnapshot,
+    autoPlay?: boolean,
+    sourceLabel?: string,
+  ) => boolean;
   syncWithPeer: (
     host: string,
     port: number,
@@ -165,6 +234,24 @@ interface PlayerState {
     sourceLabel?: string,
   ) => { playlists: number; likes: number; pinned: number };
   exportSyncBackup: (includeSettings?: boolean) => SyncPayload;
+
+  // App Auto-Updater
+  updateInfo: UpdateCheckResult | null;
+  updateProgress: UpdateProgressEvent | null;
+  updateError: string | null;
+  isCheckingUpdates: boolean;
+  isInstallingUpdate: boolean;
+  isUpdateModalOpen: boolean;
+  updateNeedsAndroidPermission: boolean;
+  downloadedUpdatePath: string | null;
+  dismissedUpdateVersion: string | null;
+  lastUpdateCheckAt: number | null;
+  checkForAppUpdates: (silent?: boolean) => Promise<void>;
+  openUpdateModal: () => void;
+  closeUpdateModal: () => void;
+  skipUpdateVersion: (version: string) => void;
+  installAvailableUpdate: () => Promise<void>;
+  retryAndroidApkInstall: () => void;
 
   initAudioEngine: () => void;
   initAppData: () => Promise<void>;
@@ -256,6 +343,10 @@ let toastSeq = 0;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let audioInitialized = false;
 let appDataInitialized = false;
+let connectRuntimeSubscribed = false;
+let suppressAutoSyncUntil = 0;
+let snapshotPushTimer: ReturnType<typeof setTimeout> | null = null;
+let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
 const prefetchInFlight = new Set<string>();
 
 type PersistedPlayerState = Pick<
@@ -271,6 +362,13 @@ type PersistedPlayerState = Pick<
   | "settings"
   | "matchEngineVersion"
   | "pinnedYouTubeVersions"
+  | "pinnedLyrics"
+  | "lyricOffsets"
+  | "syncConfig"
+  | "pairedDevices"
+  | "deletedPlaylists"
+  | "deletedLikes"
+  | "dismissedUpdateVersion"
 >;
 
 function hasPersistedStateChanged(
@@ -586,10 +684,207 @@ export const usePlayerStore = create<PlayerState>()(
       lyrics: null,
       lyricsKey: null,
       isLoadingLyrics: false,
+      pinnedLyrics: {},
+      lyricOffsets: {},
 
+      syncConfig: createDefaultSyncConfig(),
+      pairedDevices: [],
+      deletedPlaylists: {},
+      deletedLikes: {},
       syncServerInfo: null,
+      discoveredPeers: [],
+      peerLiveStates: {},
+      isScanningPeers: false,
       isSyncBusy: false,
+      handoffBusyDeviceId: null,
       lastSyncSummary: null,
+      isConnectModalOpen: false,
+
+      updateInfo: null,
+      updateProgress: null,
+      updateError: null,
+      isCheckingUpdates: false,
+      isInstallingUpdate: false,
+      isUpdateModalOpen: false,
+      updateNeedsAndroidPermission: false,
+      downloadedUpdatePath: null,
+      dismissedUpdateVersion: null,
+      lastUpdateCheckAt: null,
+
+      checkForAppUpdates: async (silent = false) => {
+        if (get().isCheckingUpdates) return;
+        set({ isCheckingUpdates: true, updateError: null });
+        try {
+          const result = await checkForUpdates();
+          set({
+            updateInfo: result,
+            isCheckingUpdates: false,
+            lastUpdateCheckAt: Date.now(),
+          });
+
+          if (result.hasUpdate) {
+            const dismissed = get().dismissedUpdateVersion;
+            if (!silent || dismissed !== result.latestVersion) {
+              set({ isUpdateModalOpen: true });
+            }
+          } else if (!silent) {
+            get().showToast(
+              `Tienes la última versión (v${result.currentVersion})`,
+              "success",
+            );
+          }
+        } catch (err) {
+          const msg = formatErrorMessage(
+            err,
+            "No se pudieron buscar actualizaciones.",
+          );
+          set({ isCheckingUpdates: false, updateError: msg });
+          if (!silent) {
+            get().showToast(msg, "error");
+          }
+        }
+      },
+
+      openUpdateModal: () =>
+        set({
+          isUpdateModalOpen: true,
+          updateError: null,
+        }),
+
+      closeUpdateModal: () => {
+        if (get().isInstallingUpdate) return;
+        set({ isUpdateModalOpen: false });
+      },
+
+      skipUpdateVersion: (version) =>
+        set({
+          dismissedUpdateVersion: version,
+          isUpdateModalOpen: false,
+        }),
+
+      retryAndroidApkInstall: () => {
+        const path = get().downloadedUpdatePath;
+        if (!path) return;
+        const status = triggerAndroidApkInstall(path);
+        if (status === "started") {
+          set({ updateNeedsAndroidPermission: false });
+        } else if (status === "needs_permission") {
+          set({ updateNeedsAndroidPermission: true });
+          get().showToast(
+            "Activa «Permitir instalar apps desconocidas» y vuelve a tocar Instalar.",
+            "info",
+          );
+        } else {
+          set({
+            updateError: "No se pudo abrir el instalador de Android. Usa el botón de GitHub.",
+          });
+        }
+      },
+
+      installAvailableUpdate: async () => {
+        const info = get().updateInfo;
+        if (!info || !info.hasUpdate || get().isInstallingUpdate) return;
+        if (!info.assetUrl || !info.assetName) {
+          set({
+            updateError:
+              "Este release no incluye un instalador automático para tu dispositivo. Ábrelo en GitHub.",
+          });
+          return;
+        }
+
+        set({
+          isInstallingUpdate: true,
+          updateError: null,
+          updateNeedsAndroidPermission: false,
+          updateProgress: {
+            stage: "downloading",
+            downloadedBytes: 0,
+            totalBytes: info.assetSize || 0,
+            percent: 0,
+            message: "Preparando descarga...",
+          },
+        });
+
+        try {
+          const res = await downloadAndInstallUpdate(info);
+          set({ downloadedUpdatePath: res.filePath });
+
+          if (res.action === "android_install") {
+            const installStatus = triggerAndroidApkInstall(res.filePath);
+            if (installStatus === "needs_permission") {
+              set({
+                isInstallingUpdate: false,
+                updateNeedsAndroidPermission: true,
+                updateProgress: null,
+              });
+              get().showToast(
+                "Activa «Instalar apps de esta fuente» y vuelve a tocar Instalar.",
+                "info",
+              );
+              return;
+            }
+            if (installStatus === "started") {
+              set({ isInstallingUpdate: false, updateProgress: null });
+              return;
+            }
+            set({
+              isInstallingUpdate: false,
+              updateProgress: null,
+              updateError:
+                "No se pudo lanzar el instalador automáticamente. Ábrelo desde GitHub.",
+            });
+            return;
+          }
+
+          // Windows: Rust launches detached updater / installer and exits cleanly
+          set({
+            updateProgress: {
+              stage: "installing",
+              downloadedBytes: info.assetSize || 0,
+              totalBytes: info.assetSize || 0,
+              percent: 100,
+              message: "Aplicando actualización y reiniciando Bodo...",
+            },
+          });
+        } catch (err) {
+          set({
+            isInstallingUpdate: false,
+            updateProgress: null,
+            updateError: formatErrorMessage(
+              err,
+              "Error descargando la actualización.",
+            ),
+          });
+        }
+      },
+
+      setConnectModalOpen: (open) => {
+        set({ isConnectModalOpen: open });
+        if (open) {
+          void get().scanLanPeers(true);
+        }
+      },
+
+      updateSyncConfig: (partial) => {
+        const prev = get().syncConfig;
+        const next: SyncConfig = { ...prev, ...partial };
+        set({ syncConfig: next });
+
+        if (
+          partial.deviceName !== undefined &&
+          partial.deviceName.trim() &&
+          get().syncServerInfo?.running
+        ) {
+          void updateSyncDeviceName(partial.deviceName.trim())
+            .then((info) => {
+              if (info) set({ syncServerInfo: info });
+            })
+            .catch(() => {});
+        }
+        if (partial.autoStartConnect === true && !get().syncServerInfo?.running) {
+          void get().startLanSyncHost(true);
+        }
+      },
 
       refreshLanSyncStatus: async () => {
         try {
@@ -603,60 +898,109 @@ export const usePlayerStore = create<PlayerState>()(
                 likedTracks: s.likedTracks,
                 history: s.history,
                 pinnedYouTubeVersions: s.pinnedYouTubeVersions,
+                deletedPlaylists: s.deletedPlaylists,
+                deletedLikes: s.deletedLikes,
                 settings: s.settings,
                 os: s.appInfo?.os,
               },
-              true,
+              s.syncConfig,
             );
-            await updateSyncSnapshot(payload);
+            const playback = buildPlaybackSnapshot({
+              currentTrack: s.currentTrack,
+              queue: s.queue,
+              queueIndex: s.queueIndex,
+              positionMs: Math.round(audioEngine.getCurrentTimeSec() * 1000) || s.elapsedMs,
+              durationMs: s.durationMs,
+              isPlaying: s.isPlaying,
+              repeatMode: s.repeatMode,
+              isShuffled: s.isShuffled,
+              volume: s.volume,
+            });
+            await Promise.all([
+              updateSyncSnapshot(payload),
+              updateSyncPlayback(playback),
+              updateSyncTrustedPeers(s.pairedDevices),
+            ]);
           }
         } catch {
           // Ignore outside Tauri runtime.
         }
       },
 
-      exportSyncBackup: (includeSettings = true) => {
+      exportSyncBackup: (includeSettings) => {
         const s = get();
+        const cfg = s.syncConfig;
         return buildSyncPayload(
           {
             playlists: s.playlists,
             likedTracks: s.likedTracks,
             history: s.history,
             pinnedYouTubeVersions: s.pinnedYouTubeVersions,
+            deletedPlaylists: s.deletedPlaylists,
+            deletedLikes: s.deletedLikes,
             settings: s.settings,
             os: s.appInfo?.os,
           },
-          includeSettings,
+          includeSettings === undefined
+            ? cfg
+            : {
+                syncPlaylists: cfg.syncPlaylists,
+                syncLikes: cfg.syncLikes,
+                syncHistory: cfg.syncHistory,
+                syncPinnedVersions: cfg.syncPinnedVersions,
+                syncAppearance: includeSettings,
+              },
         );
       },
 
       applyIncomingSyncPayload: (
         payload,
         mode,
-        includeSettings = true,
+        includeSettings,
         sourceLabel = "otro dispositivo",
       ) => {
         const s = get();
+        const cfg = s.syncConfig;
+        const scope =
+          includeSettings === undefined
+            ? cfg
+            : {
+                syncPlaylists: cfg.syncPlaylists,
+                syncLikes: cfg.syncLikes,
+                syncHistory: cfg.syncHistory,
+                syncPinnedVersions: cfg.syncPinnedVersions,
+                syncAppearance: includeSettings,
+              };
+
+        suppressAutoSyncUntil = Date.now() + 5000;
         const merged = mergeSyncPayloads(
           {
             playlists: s.playlists,
             likedTracks: s.likedTracks,
             history: s.history,
             pinnedYouTubeVersions: s.pinnedYouTubeVersions,
+            deletedPlaylists: s.deletedPlaylists,
+            deletedLikes: s.deletedLikes,
             settings: s.settings,
             os: s.appInfo?.os,
           },
           payload,
           mode,
-          includeSettings,
+          scope,
         );
 
-        const summary = `Sincronizado con ${sourceLabel}: ${merged.stats.playlistsCount} playlists · ${merged.stats.likesCount} Me gusta`;
+        const timeLabel = new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        const summary = `Sincronizado con ${sourceLabel} (${timeLabel}) · ${merged.stats.playlistsCount} playlists · ${merged.stats.likesCount} Me gusta`;
         set({
           playlists: merged.playlists,
           likedTracks: merged.likedTracks,
           history: merged.history,
           pinnedYouTubeVersions: merged.pinnedYouTubeVersions,
+          deletedPlaylists: merged.deletedPlaylists,
+          deletedLikes: merged.deletedLikes,
           settings: merged.settings,
           lastSyncSummary: summary,
         });
@@ -666,7 +1010,7 @@ export const usePlayerStore = create<PlayerState>()(
 
         // Keep host snapshot updated if hosting is active
         if (get().syncServerInfo?.running) {
-          const nextSnap = get().exportSyncBackup(true);
+          const nextSnap = get().exportSyncBackup();
           void updateSyncSnapshot(nextSnap).catch(() => {});
         }
 
@@ -677,23 +1021,49 @@ export const usePlayerStore = create<PlayerState>()(
         };
       },
 
-      startLanSyncHost: async (includeSettings = true) => {
+      startLanSyncHost: async (silent = false) => {
         set({ isSyncBusy: true });
         try {
-          const snapshot = get().exportSyncBackup(includeSettings);
-          const info = await startSyncServer(snapshot);
+          const s = get();
+          const snapshot = s.exportSyncBackup();
+          const playback = buildPlaybackSnapshot({
+            currentTrack: s.currentTrack,
+            queue: s.queue,
+            queueIndex: s.queueIndex,
+            positionMs: Math.round(audioEngine.getCurrentTimeSec() * 1000) || s.elapsedMs,
+            durationMs: s.durationMs,
+            isPlaying: s.isPlaying,
+            repeatMode: s.repeatMode,
+            isShuffled: s.isShuffled,
+            volume: s.volume,
+          });
+          const info = await startSyncServer({
+            snapshot,
+            playback,
+            deviceId: s.syncConfig.deviceId,
+            deviceName: s.syncConfig.deviceName,
+            trustedPeers: s.pairedDevices,
+          });
           set({ syncServerInfo: info, isSyncBusy: false });
-          get().showToast(
-            `Wi-Fi Sync activo en ${info.ip}:${info.port}`,
-            "success",
-          );
+          if (!silent) {
+            get().showToast(
+              `Bodo Connect activo en ${info.ip}:${info.port}`,
+              "success",
+            );
+          }
+          void get().scanLanPeers(true);
           return info;
         } catch (error) {
           set({ isSyncBusy: false });
-          get().showToast(
-            formatErrorMessage(error, "No se pudo iniciar la sincronización Wi-Fi."),
-            "error",
-          );
+          if (!silent) {
+            get().showToast(
+              formatErrorMessage(
+                error,
+                "No se pudo iniciar Bodo Connect en esta red Wi-Fi.",
+              ),
+              "error",
+            );
+          }
           return null;
         }
       },
@@ -702,10 +1072,471 @@ export const usePlayerStore = create<PlayerState>()(
         set({ isSyncBusy: true });
         try {
           await stopSyncServer();
-          set({ syncServerInfo: null, isSyncBusy: false });
-          get().showToast("Sincronización Wi-Fi detenida", "info");
+          set({
+            syncServerInfo: null,
+            discoveredPeers: [],
+            isSyncBusy: false,
+          });
+          get().showToast("Bodo Connect detenido", "info");
         } catch {
           set({ isSyncBusy: false });
+        }
+      },
+
+      scanLanPeers: async (silent = false) => {
+        if (!silent) set({ isScanningPeers: true });
+        try {
+          const discovered = await discoverLanPeers();
+          const currentState = get();
+
+          // Update cached DHCP IP/port for any paired device spotted on LAN
+          let pairedUpdated = false;
+          const nextPaired = currentState.pairedDevices.map((dev) => {
+            const found = discovered.find((d) => d.deviceId === dev.deviceId);
+            if (!found) return dev;
+            if (
+              found.ip !== dev.lastIp ||
+              found.port !== dev.port ||
+              found.deviceName !== dev.deviceName
+            ) {
+              pairedUpdated = true;
+              return {
+                ...dev,
+                lastIp: found.ip,
+                port: found.port,
+                deviceName: found.deviceName || dev.deviceName,
+                os: found.os || dev.os,
+              };
+            }
+            return dev;
+          });
+
+          const updates: Partial<PlayerState> = {
+            discoveredPeers: discovered,
+          };
+          if (pairedUpdated) {
+            updates.pairedDevices = nextPaired;
+          }
+          set(updates);
+
+          // Probe live status of every paired device in parallel
+          const liveEntries = await Promise.all(
+            nextPaired.map(async (dev): Promise<[string, PeerLiveState]> => {
+              try {
+                const status = await fetchPeerStatus({
+                  host: dev.lastIp,
+                  port: dev.port,
+                  token: dev.token,
+                });
+                return [
+                  dev.deviceId,
+                  {
+                    deviceId: dev.deviceId,
+                    online: true,
+                    ip: dev.lastIp,
+                    port: dev.port,
+                    deviceName: status.deviceName || dev.deviceName,
+                    os: status.os || dev.os,
+                    playlistsCount: status.playlistsCount ?? 0,
+                    likesCount: status.likesCount ?? 0,
+                    playback: status.playback ?? null,
+                    lastCheckedAt: Date.now(),
+                  },
+                ];
+              } catch {
+                return [
+                  dev.deviceId,
+                  {
+                    deviceId: dev.deviceId,
+                    online: false,
+                    ip: dev.lastIp,
+                    port: dev.port,
+                    deviceName: dev.deviceName,
+                    os: dev.os,
+                    playlistsCount: 0,
+                    likesCount: 0,
+                    playback: null,
+                    lastCheckedAt: Date.now(),
+                  },
+                ];
+              }
+            }),
+          );
+
+          const liveMap: Record<string, PeerLiveState> = {};
+          for (const [id, entry] of liveEntries) {
+            liveMap[id] = entry;
+          }
+          set({ peerLiveStates: liveMap, isScanningPeers: false });
+        } catch {
+          set({ isScanningPeers: false });
+        }
+      },
+
+      pairWithDevice: async (host, port, pin, autoInitialSync = true) => {
+        set({ isSyncBusy: true });
+        try {
+          let server = get().syncServerInfo;
+          if (!server?.running) {
+            server = await get().startLanSyncHost(true);
+          }
+          const cfg = get().syncConfig;
+          const res = await pairWithPeer({
+            host,
+            port,
+            pin,
+            localDeviceId: cfg.deviceId,
+            localDeviceName: cfg.deviceName,
+            localPort: server?.port ?? 47821,
+          });
+
+          const paired: PairedDevice = {
+            deviceId: res.deviceId,
+            deviceName: res.deviceName || res.os || host,
+            os: res.os || "Bodo",
+            lastIp: res.ip || host,
+            port: res.port || port,
+            token: res.token,
+            pairedAt: Date.now(),
+            lastSyncAt: null,
+          };
+
+          const existing = get().pairedDevices.filter(
+            (d) => d.deviceId !== paired.deviceId,
+          );
+          const nextPaired = [paired, ...existing];
+          set({ pairedDevices: nextPaired, isSyncBusy: false });
+          void updateSyncTrustedPeers(nextPaired).catch(() => {});
+
+          get().showToast(
+            `Dispositivo vinculado: ${paired.deviceName}`,
+            "success",
+          );
+
+          if (autoInitialSync) {
+            await get().syncWithPairedDevice(paired.deviceId, "merge", false);
+          }
+          void get().scanLanPeers(true);
+          return paired;
+        } catch (error) {
+          set({ isSyncBusy: false });
+          get().showToast(
+            formatErrorMessage(error, "No se pudo vincular el dispositivo."),
+            "error",
+          );
+          return null;
+        }
+      },
+
+      unpairDevice: async (deviceId) => {
+        const target = get().pairedDevices.find((d) => d.deviceId === deviceId);
+        const nextPaired = get().pairedDevices.filter(
+          (d) => d.deviceId !== deviceId,
+        );
+        const nextLive = { ...get().peerLiveStates };
+        delete nextLive[deviceId];
+        set({ pairedDevices: nextPaired, peerLiveStates: nextLive });
+        void updateSyncTrustedPeers(nextPaired).catch(() => {});
+        if (target) {
+          get().showToast(
+            `Desvinculado: ${target.deviceName}`,
+            "info",
+          );
+        }
+      },
+
+      syncWithPairedDevice: async (
+        deviceId,
+        mode = "merge",
+        silent = false,
+      ) => {
+        const dev = get().pairedDevices.find((d) => d.deviceId === deviceId);
+        if (!dev) return false;
+
+        if (!silent) set({ isSyncBusy: true });
+        try {
+          const s = get();
+          const localPayload =
+            mode === "pull" ? null : s.exportSyncBackup();
+          const res = await connectAndSync({
+            host: dev.lastIp,
+            port: dev.port,
+            token: dev.token,
+            mode,
+            localPayload,
+            localDeviceId: s.syncConfig.deviceId,
+            localDeviceName: s.syncConfig.deviceName,
+          });
+          const peerLabel = res.deviceName || dev.deviceName || dev.os;
+
+          if (mode !== "push" && res.payload) {
+            const stats = get().applyIncomingSyncPayload(
+              res.payload,
+              mode,
+              undefined,
+              peerLabel,
+            );
+            if (!silent) {
+              get().showToast(
+                `Sincronizado con ${peerLabel}: ${stats.playlists} playlists · ${stats.likes} Me gusta`,
+                "success",
+              );
+            }
+          } else {
+            const timeLabel = new Date().toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+            });
+            const summary = `Biblioteca enviada a ${peerLabel} (${timeLabel})`;
+            set({ lastSyncSummary: summary });
+            if (!silent) {
+              get().showToast(summary, "success");
+            }
+          }
+
+          set((state) => ({
+            pairedDevices: state.pairedDevices.map((d) =>
+              d.deviceId === deviceId
+                ? {
+                    ...d,
+                    deviceName: res.deviceName || d.deviceName,
+                    os: res.os || d.os,
+                    lastSyncAt: Date.now(),
+                  }
+                : d,
+            ),
+            isSyncBusy: false,
+          }));
+          return true;
+        } catch (error) {
+          set({ isSyncBusy: false });
+          if (!silent) {
+            get().showToast(
+              formatErrorMessage(
+                error,
+                `No se pudo sincronizar con ${dev.deviceName}.`,
+              ),
+              "error",
+            );
+          }
+          return false;
+        }
+      },
+
+      applyPlaybackHandoff: (
+        playback,
+        autoPlay = true,
+        sourceLabel = "otro dispositivo",
+      ) => {
+        if (!playback?.track) {
+          get().showToast(
+            `${sourceLabel} no tiene una canción compatible reproduciéndose.`,
+            "info",
+          );
+          return false;
+        }
+        if (playback.track.isLocal) {
+          get().showToast(
+            "Las canciones locales solo están en el dispositivo de origen.",
+            "info",
+          );
+          return false;
+        }
+
+        get().initAudioEngine();
+        const pinnedMap = get().pinnedYouTubeVersions;
+        const resolvedTrack = applyPinnedToTrack(playback.track, pinnedMap);
+        const incomingQueue =
+          Array.isArray(playback.queue) && playback.queue.length > 0
+            ? playback.queue
+                .filter((t) => t && !t.isLocal)
+                .map((t) => applyPinnedToTrack(t, pinnedMap))
+            : [resolvedTrack];
+        let foundIndex = incomingQueue.findIndex(
+          (t) => t.id === resolvedTrack.id,
+        );
+        const finalQueue =
+          foundIndex >= 0 ? incomingQueue : [resolvedTrack, ...incomingQueue];
+        if (foundIndex < 0) foundIndex = 0;
+
+        // Compensate network transit latency when source was actively playing
+        const elapsedSinceSnapshot = playback.isPlaying
+          ? Math.max(0, Math.min(4000, Date.now() - (playback.updatedAt || Date.now())))
+          : 0;
+        const targetMs = Math.max(
+          0,
+          (playback.positionMs || 0) + elapsedSinceSnapshot,
+        );
+        const durMs = playback.durationMs || resolvedTrack.durationMs || 0;
+        const clampedMs = durMs > 0 ? Math.min(targetMs, Math.max(0, durMs - 1000)) : targetMs;
+        const startAtSec = clampedMs / 1000;
+        const shouldPlay = autoPlay && (playback.isPlaying ?? true);
+
+        set((state) => ({
+          currentTrack: resolvedTrack,
+          queue: finalQueue,
+          queueIndex: foundIndex,
+          history: pushHistory(state.history, resolvedTrack),
+          repeatMode: playback.repeatMode ?? state.repeatMode,
+          isShuffled: playback.isShuffled ?? state.isShuffled,
+          isPlaying: shouldPlay,
+          audioStatus: "loading",
+          elapsedMs: clampedMs,
+          durationMs: durMs,
+          progress: durMs > 0 ? Math.max(0, Math.min(1, clampedMs / durMs)) : 0,
+        }));
+
+        void audioEngine.loadAndPlay(resolvedTrack, startAtSec, shouldPlay);
+        prefetchUpcomingTrack(
+          finalQueue,
+          foundIndex,
+          get().settings.audioQuality,
+          (id, videoId) => get().cacheTrackYouTubeId(id, videoId),
+        );
+
+        get().showToast(
+          `Continuando "${resolvedTrack.title}" desde ${sourceLabel}`,
+          "success",
+        );
+        return true;
+      },
+
+      handoffToDevice: async (deviceId) => {
+        const dev = get().pairedDevices.find((d) => d.deviceId === deviceId);
+        if (!dev) return false;
+        const s = get();
+        if (!s.currentTrack) {
+          get().showToast("No hay ninguna canción activa para enviar.", "info");
+          return false;
+        }
+        if (s.currentTrack.isLocal) {
+          get().showToast(
+            "Las canciones locales solo existen en este dispositivo; elige una de Spotify, SoundCloud o YouTube.",
+            "info",
+          );
+          return false;
+        }
+
+        set({ handoffBusyDeviceId: deviceId });
+        try {
+          const livePosMs =
+            Math.round(audioEngine.getCurrentTimeSec() * 1000) || s.elapsedMs;
+          const playback = buildPlaybackSnapshot({
+            currentTrack: s.currentTrack,
+            queue: s.queue,
+            queueIndex: s.queueIndex,
+            positionMs: livePosMs,
+            durationMs: s.durationMs,
+            isPlaying: true,
+            repeatMode: s.repeatMode,
+            isShuffled: s.isShuffled,
+            volume: s.volume,
+          });
+
+          await sendPeerHandoff({
+            host: dev.lastIp,
+            port: dev.port,
+            token: dev.token,
+            playback,
+            localDeviceId: s.syncConfig.deviceId,
+            localDeviceName: s.syncConfig.deviceName,
+            autoPlay: true,
+          });
+
+          if (s.syncConfig.handoffPauseSource && s.isPlaying) {
+            audioEngine.pause();
+            set({ isPlaying: false, audioStatus: "paused" });
+          }
+
+          set({ handoffBusyDeviceId: null });
+          get().showToast(
+            `Reproduciendo ahora en ${dev.deviceName}`,
+            "success",
+          );
+          setTimeout(() => void get().scanLanPeers(true), 700);
+          return true;
+        } catch (error) {
+          set({ handoffBusyDeviceId: null });
+          get().showToast(
+            formatErrorMessage(
+              error,
+              `No se pudo pasar la música a ${dev.deviceName}.`,
+            ),
+            "error",
+          );
+          return false;
+        }
+      },
+
+      continueFromDevice: async (deviceId) => {
+        const dev = get().pairedDevices.find((d) => d.deviceId === deviceId);
+        if (!dev) return false;
+        set({ handoffBusyDeviceId: deviceId });
+        try {
+          const s = get();
+          const res = await pullPeerHandoff({
+            host: dev.lastIp,
+            port: dev.port,
+            token: dev.token,
+            localDeviceId: s.syncConfig.deviceId,
+            localDeviceName: s.syncConfig.deviceName,
+            pauseSource: s.syncConfig.handoffPauseSource,
+          });
+          set({ handoffBusyDeviceId: null });
+
+          if (!res.playback?.track) {
+            get().showToast(
+              `${res.deviceName || dev.deviceName} no tiene música reproduciéndose ahora.`,
+              "info",
+            );
+            return false;
+          }
+
+          const ok = get().applyPlaybackHandoff(
+            res.playback,
+            true,
+            res.deviceName || dev.deviceName,
+          );
+          setTimeout(() => void get().scanLanPeers(true), 700);
+          return ok;
+        } catch (error) {
+          set({ handoffBusyDeviceId: null });
+          get().showToast(
+            formatErrorMessage(
+              error,
+              `No se pudo continuar la música desde ${dev.deviceName}.`,
+            ),
+            "error",
+          );
+          return false;
+        }
+      },
+
+      controlRemoteDevice: async (deviceId, action, value) => {
+        const dev = get().pairedDevices.find((d) => d.deviceId === deviceId);
+        if (!dev) return false;
+        try {
+          const cfg = get().syncConfig;
+          await sendPeerRemoteCommand({
+            host: dev.lastIp,
+            port: dev.port,
+            token: dev.token,
+            localDeviceId: cfg.deviceId,
+            localDeviceName: cfg.deviceName,
+            action,
+            value: value ?? null,
+          });
+          setTimeout(() => void get().scanLanPeers(true), 350);
+          return true;
+        } catch (error) {
+          get().showToast(
+            formatErrorMessage(
+              error,
+              `No se pudo controlar ${dev.deviceName}.`,
+            ),
+            "error",
+          );
+          return false;
         }
       },
 
@@ -718,6 +1549,7 @@ export const usePlayerStore = create<PlayerState>()(
       ) => {
         set({ isSyncBusy: true });
         try {
+          const cfg = get().syncConfig;
           const localPayload =
             mode === "pull" ? null : get().exportSyncBackup(includeSettings);
           const res = await connectAndSync({
@@ -726,6 +1558,8 @@ export const usePlayerStore = create<PlayerState>()(
             pin,
             mode,
             localPayload,
+            localDeviceId: cfg.deviceId,
+            localDeviceName: cfg.deviceName,
           });
           const peerLabel = res.deviceName || res.os || host;
 
@@ -761,17 +1595,21 @@ export const usePlayerStore = create<PlayerState>()(
         }
       },
 
-      loadLyricsForCurrent: async () => {
+      loadLyricsForCurrent: async (forceRefresh = false) => {
         const track = get().currentTrack;
         if (!track) {
           set({ lyrics: null, lyricsKey: null, isLoadingLyrics: false });
           return;
         }
-        const key = `${track.id}|${track.customLrcPath ?? ""}`;
-        if (get().lyricsKey === key) return;
+        const pinnedId = get().pinnedLyrics[track.id] ?? null;
+        const key = `${track.id}|${track.customLrcPath ?? ""}|${pinnedId ?? ""}`;
+        if (!forceRefresh && get().lyricsKey === key) return;
         set({ lyricsKey: key, lyrics: null, isLoadingLyrics: true });
         try {
-          const result = await getTrackLyrics(track);
+          const result = await getTrackLyrics(track, {
+            pinnedLrclibId: pinnedId,
+            forceRefresh,
+          });
           if (get().lyricsKey === key) {
             set({ lyrics: result, isLoadingLyrics: false });
           }
@@ -782,20 +1620,74 @@ export const usePlayerStore = create<PlayerState>()(
         }
       },
 
+      pinTrackLyrics: async (trackId, lrclibId) => {
+        set((s) => ({
+          pinnedLyrics: { ...s.pinnedLyrics, [trackId]: lrclibId },
+          lyricsKey: null,
+        }));
+        if (get().currentTrack?.id === trackId) {
+          await get().loadLyricsForCurrent(true);
+        }
+        get().showToast("Letra guardada para esta canción", "success");
+      },
+
+      clearPinnedTrackLyrics: async (trackId) => {
+        set((s) => {
+          const next = { ...s.pinnedLyrics };
+          delete next[trackId];
+          return { pinnedLyrics: next, lyricsKey: null };
+        });
+        if (get().currentTrack?.id === trackId) {
+          await get().loadLyricsForCurrent(true);
+        }
+      },
+
+      setTrackLyricOffset: (trackId, offsetMs) => {
+        const clamped = Math.max(-15000, Math.min(15000, Math.round(offsetMs)));
+        set((s) => {
+          const next = { ...s.lyricOffsets };
+          if (clamped === 0) {
+            delete next[trackId];
+          } else {
+            next[trackId] = clamped;
+          }
+          return { lyricOffsets: next };
+        });
+      },
+
       attachCustomLrc: async () => {
         const track = get().currentTrack;
         if (!track) return;
         let path: string | null = null;
         try {
           path = await pickLrcFile();
-        } catch {
+        } catch (err) {
+          get().showToast(
+            formatErrorMessage(err, "No se pudo abrir el selector de archivos .lrc."),
+            "error",
+          );
           return;
         }
         if (!path) return;
         applyCustomLrc(set, track.id, path);
         set({ lyricsKey: null });
-        await get().loadLyricsForCurrent();
-        get().showToast("Letra cargada", "success");
+        await get().loadLyricsForCurrent(true);
+        const loaded = get().lyrics;
+        if (loaded && loaded.source === "custom") {
+          get().showToast(
+            loaded.wordSynced
+              ? "Letra palabra por palabra cargada"
+              : loaded.synced
+                ? "Letra sincronizada cargada"
+                : "Letra cargada (sin tiempos)",
+            "success",
+          );
+        } else {
+          get().showToast(
+            "El archivo .lrc está vacío o no pudo leerse.",
+            "error",
+          );
+        }
       },
 
       clearCustomLrc: async () => {
@@ -803,7 +1695,7 @@ export const usePlayerStore = create<PlayerState>()(
         if (!track) return;
         applyCustomLrc(set, track.id, null);
         set({ lyricsKey: null });
-        await get().loadLyricsForCurrent();
+        await get().loadLyricsForCurrent(true);
       },
 
       toggleLyricsPanel: () => {
@@ -918,21 +1810,248 @@ export const usePlayerStore = create<PlayerState>()(
             const stats = get().applyIncomingSyncPayload(
               ev.payload,
               incomingMode,
-              true,
+              undefined,
               ev.fromDevice || ev.fromOs || "otro dispositivo",
             );
+            if (ev.fromDeviceId) {
+              set((state) => ({
+                pairedDevices: state.pairedDevices.map((d) =>
+                  d.deviceId === ev.fromDeviceId
+                    ? { ...d, lastSyncAt: Date.now() }
+                    : d,
+                ),
+              }));
+            }
             get().showToast(
               `Recibido de ${ev.fromDevice || "otro dispositivo"}: ${stats.playlists} playlists · ${stats.likes} Me gusta`,
               "success",
             );
+          });
+          await listen<PeerPairedEvent>("bodo-peer-paired", (event) => {
+            const ev = event.payload;
+            if (!ev?.deviceId || !ev?.token) return;
+            const paired: PairedDevice = {
+              deviceId: ev.deviceId,
+              deviceName: ev.deviceName || ev.os || ev.ip,
+              os: ev.os || "Bodo",
+              lastIp: ev.ip,
+              port: ev.port || 47821,
+              token: ev.token,
+              pairedAt: Date.now(),
+              lastSyncAt: null,
+            };
+            const nextPaired = [
+              paired,
+              ...get().pairedDevices.filter((d) => d.deviceId !== paired.deviceId),
+            ];
+            set({ pairedDevices: nextPaired });
+            void updateSyncTrustedPeers(nextPaired).catch(() => {});
+            get().showToast(
+              `Dispositivo vinculado: ${paired.deviceName}`,
+              "success",
+            );
+            setTimeout(() => void get().scanLanPeers(true), 400);
+          });
+          await listen<HandoffIncomingEvent>("bodo-handoff-received", (event) => {
+            const ev = event.payload;
+            if (!ev?.playback) return;
+            if (!get().syncConfig.handoffAutoAccept) {
+              get().showToast(
+                `${ev.fromDevice} intentó transferir música (desactivado en Ajustes)`,
+                "info",
+              );
+              return;
+            }
+            get().applyPlaybackHandoff(
+              ev.playback,
+              ev.autoPlay,
+              ev.fromDevice || ev.fromOs || "otro dispositivo",
+            );
+          });
+          await listen<UpdateProgressEvent>("update-progress", (event) => {
+            set({ updateProgress: event.payload });
+          });
+          await listen<RemoteControlEvent>("bodo-remote-control", (event) => {
+            const ev = event.payload;
+            if (!ev?.action) return;
+            const store = get();
+            switch (ev.action) {
+              case "play":
+                if (!store.isPlaying && store.currentTrack) store.togglePlay();
+                break;
+              case "pause":
+                if (store.isPlaying) store.togglePlay();
+                break;
+              case "toggle":
+                store.togglePlay();
+                break;
+              case "next":
+                store.playNext(false);
+                break;
+              case "prev":
+                store.playPrevious();
+                break;
+              case "seek":
+                if (typeof ev.value === "number" && Number.isFinite(ev.value)) {
+                  store.seekTo(ev.value);
+                }
+                break;
+              case "volume":
+                if (typeof ev.value === "number" && Number.isFinite(ev.value)) {
+                  store.setVolume(ev.value);
+                }
+                break;
+              default:
+                break;
+            }
+            // Push updated playback immediately so controller sees new state right away
+            if (get().syncServerInfo?.running) {
+              const s = get();
+              void updateSyncPlayback(
+                buildPlaybackSnapshot({
+                  currentTrack: s.currentTrack,
+                  queue: s.queue,
+                  queueIndex: s.queueIndex,
+                  positionMs:
+                    Math.round(audioEngine.getCurrentTimeSec() * 1000) ||
+                    s.elapsedMs,
+                  durationMs: s.durationMs,
+                  isPlaying: s.isPlaying,
+                  repeatMode: s.repeatMode,
+                  isShuffled: s.isShuffled,
+                  volume: s.volume,
+                }),
+              ).catch(() => {});
+            }
           });
         } catch {
           // Ignore outside Tauri runtime.
         }
 
         void getAppInfo()
-          .then((info) => set({ appInfo: info }))
+          .then((info) => {
+            set({ appInfo: info });
+            // Auto-start Bodo Connect in background if enabled
+            if (get().syncConfig.autoStartConnect) {
+              void get().startLanSyncHost(true);
+            }
+            // Silent update check 2.8s after startup so launch stays instant
+            if (get().settings.autoCheckUpdates) {
+              setTimeout(() => {
+                if (get().settings.autoCheckUpdates) {
+                  void get().checkForAppUpdates(true);
+                }
+              }, 2800);
+            }
+          })
           .catch(() => {});
+
+        if (!connectRuntimeSubscribed) {
+          connectRuntimeSubscribed = true;
+
+          // Keep Rust snapshot + live playback synced and auto-sync paired devices
+          usePlayerStore.subscribe((state, prev) => {
+            const libChanged =
+              state.playlists !== prev.playlists ||
+              state.likedTracks !== prev.likedTracks ||
+              state.history !== prev.history ||
+              state.pinnedYouTubeVersions !== prev.pinnedYouTubeVersions ||
+              state.deletedPlaylists !== prev.deletedPlaylists ||
+              state.deletedLikes !== prev.deletedLikes ||
+              (state.syncConfig.syncAppearance && state.settings !== prev.settings);
+
+            if (libChanged) {
+              if (state.syncServerInfo?.running) {
+                if (snapshotPushTimer) clearTimeout(snapshotPushTimer);
+                snapshotPushTimer = setTimeout(() => {
+                  const s = usePlayerStore.getState();
+                  if (s.syncServerInfo?.running) {
+                    void updateSyncSnapshot(s.exportSyncBackup()).catch(() => {});
+                  }
+                }, 650);
+              }
+
+              if (
+                state.syncConfig.autoSyncLibrary &&
+                state.pairedDevices.length > 0 &&
+                Date.now() > suppressAutoSyncUntil
+              ) {
+                if (autoSyncTimer) clearTimeout(autoSyncTimer);
+                autoSyncTimer = setTimeout(() => {
+                  const s = usePlayerStore.getState();
+                  if (!s.syncConfig.autoSyncLibrary || Date.now() <= suppressAutoSyncUntil) {
+                    return;
+                  }
+                  const onlineTargets = s.pairedDevices.filter(
+                    (d) => s.peerLiveStates[d.deviceId]?.online,
+                  );
+                  for (const dev of onlineTargets) {
+                    void s.syncWithPairedDevice(dev.deviceId, "merge", true);
+                  }
+                }, 2400);
+              }
+            }
+
+            const playbackChanged =
+              state.currentTrack !== prev.currentTrack ||
+              state.isPlaying !== prev.isPlaying ||
+              state.queue !== prev.queue ||
+              state.queueIndex !== prev.queueIndex ||
+              state.repeatMode !== prev.repeatMode ||
+              state.isShuffled !== prev.isShuffled ||
+              state.volume !== prev.volume;
+
+            if (playbackChanged && state.syncServerInfo?.running) {
+              void updateSyncPlayback(
+                buildPlaybackSnapshot({
+                  currentTrack: state.currentTrack,
+                  queue: state.queue,
+                  queueIndex: state.queueIndex,
+                  positionMs:
+                    Math.round(audioEngine.getCurrentTimeSec() * 1000) ||
+                    state.elapsedMs,
+                  durationMs: state.durationMs,
+                  isPlaying: state.isPlaying,
+                  repeatMode: state.repeatMode,
+                  isShuffled: state.isShuffled,
+                  volume: state.volume,
+                }),
+              ).catch(() => {});
+            }
+          });
+
+          // Gentle 6s heartbeat: refreshes playback position in Rust + polls paired peers when visible
+          setInterval(() => {
+            const s = usePlayerStore.getState();
+            if (s.syncServerInfo?.running && s.currentTrack && s.isPlaying) {
+              void updateSyncPlayback(
+                buildPlaybackSnapshot({
+                  currentTrack: s.currentTrack,
+                  queue: s.queue,
+                  queueIndex: s.queueIndex,
+                  positionMs:
+                    Math.round(audioEngine.getCurrentTimeSec() * 1000) ||
+                    s.elapsedMs,
+                  durationMs: s.durationMs,
+                  isPlaying: s.isPlaying,
+                  repeatMode: s.repeatMode,
+                  isShuffled: s.isShuffled,
+                  volume: s.volume,
+                }),
+              ).catch(() => {});
+            }
+            if (
+              typeof document !== "undefined" &&
+              !document.hidden &&
+              s.syncServerInfo?.running &&
+              (s.pairedDevices.length > 0 ||
+                (s.activeView === "settings" && s.settingsTab === "sync") ||
+                s.isConnectModalOpen)
+            ) {
+              void s.scanLanPeers(true);
+            }
+          }, 6000);
+        }
 
         void getSpotifyCredentialsStatus()
           .then((status) => set({ spotifyApiStatus: status }))
@@ -1799,13 +2918,23 @@ export const usePlayerStore = create<PlayerState>()(
       },
 
       deletePlaylist: (playlistId) => {
-        set((state) => ({
-          playlists: state.playlists.filter((p) => p.id !== playlistId),
-          activeView:
-            state.selectedPlaylistId === playlistId ? "library" : state.activeView,
-          selectedPlaylistId:
-            state.selectedPlaylistId === playlistId ? null : state.selectedPlaylistId,
-        }));
+        const target = get().playlists.find((p) => p.id === playlistId);
+        set((state) => {
+          const nextDeleted = { ...state.deletedPlaylists };
+          if (target && !target.isRemotePreview && target.sourcePlatform !== "local") {
+            const now = Date.now();
+            nextDeleted[normalizePlaylistSyncKey(target)] = now;
+            nextDeleted[`id:${target.id}`] = now;
+          }
+          return {
+            playlists: state.playlists.filter((p) => p.id !== playlistId),
+            deletedPlaylists: nextDeleted,
+            activeView:
+              state.selectedPlaylistId === playlistId ? "library" : state.activeView,
+            selectedPlaylistId:
+              state.selectedPlaylistId === playlistId ? null : state.selectedPlaylistId,
+          };
+        });
         get().showToast("Playlist eliminada", "info");
       },
 
@@ -1864,11 +2993,22 @@ export const usePlayerStore = create<PlayerState>()(
 
       toggleLikeTrack: (track) => {
         const exists = get().likedTracks.some((t) => t.id === track.id);
-        set((state) => ({
-          likedTracks: exists
-            ? state.likedTracks.filter((t) => t.id !== track.id)
-            : [track, ...state.likedTracks],
-        }));
+        set((state) => {
+          const nextDeletedLikes = { ...state.deletedLikes };
+          if (!track.isLocal) {
+            if (exists) {
+              nextDeletedLikes[track.id] = Date.now();
+            } else {
+              delete nextDeletedLikes[track.id];
+            }
+          }
+          return {
+            likedTracks: exists
+              ? state.likedTracks.filter((t) => t.id !== track.id)
+              : [track, ...state.likedTracks],
+            deletedLikes: nextDeletedLikes,
+          };
+        });
         get().showToast(
           exists ? "Quitada de Me gusta" : "Añadida a Me gusta",
           "info",
@@ -2083,6 +3223,22 @@ export const usePlayerStore = create<PlayerState>()(
           progress: clamped,
           elapsedMs: state.durationMs * clamped,
         }));
+        const s = get();
+        if (s.syncServerInfo?.running && s.currentTrack) {
+          void updateSyncPlayback(
+            buildPlaybackSnapshot({
+              currentTrack: s.currentTrack,
+              queue: s.queue,
+              queueIndex: s.queueIndex,
+              positionMs: Math.round(s.durationMs * clamped),
+              durationMs: s.durationMs,
+              isPlaying: s.isPlaying,
+              repeatMode: s.repeatMode,
+              isShuffled: s.isShuffled,
+              volume: s.volume,
+            }),
+          ).catch(() => {});
+        }
       },
 
       setVolume: (volume) => {
@@ -2112,6 +3268,13 @@ export const usePlayerStore = create<PlayerState>()(
         settings: state.settings,
         matchEngineVersion: state.matchEngineVersion,
         pinnedYouTubeVersions: state.pinnedYouTubeVersions,
+        pinnedLyrics: state.pinnedLyrics,
+        lyricOffsets: state.lyricOffsets,
+        syncConfig: state.syncConfig,
+        pairedDevices: state.pairedDevices,
+        deletedPlaylists: state.deletedPlaylists,
+        deletedLikes: state.deletedLikes,
+        dismissedUpdateVersion: state.dismissedUpdateVersion,
       }),
       merge: (persistedState, currentState) => {
         const persisted = (persistedState ?? {}) as Partial<PlayerState>;
@@ -2155,6 +3318,33 @@ export const usePlayerStore = create<PlayerState>()(
         return {
           ...currentState,
           ...persisted,
+          syncConfig: {
+            ...createDefaultSyncConfig(),
+            ...(persisted.syncConfig ?? {}),
+          },
+          pairedDevices: Array.isArray(persisted.pairedDevices)
+            ? persisted.pairedDevices
+            : [],
+          deletedPlaylists:
+            persisted.deletedPlaylists && typeof persisted.deletedPlaylists === "object"
+              ? persisted.deletedPlaylists
+              : {},
+          deletedLikes:
+            persisted.deletedLikes && typeof persisted.deletedLikes === "object"
+              ? persisted.deletedLikes
+              : {},
+          pinnedLyrics:
+            persisted.pinnedLyrics && typeof persisted.pinnedLyrics === "object"
+              ? persisted.pinnedLyrics
+              : {},
+          lyricOffsets:
+            persisted.lyricOffsets && typeof persisted.lyricOffsets === "object"
+              ? persisted.lyricOffsets
+              : {},
+          dismissedUpdateVersion:
+            typeof persisted.dismissedUpdateVersion === "string"
+              ? persisted.dismissedUpdateVersion
+              : null,
           pinnedYouTubeVersions: pinnedMap,
           playlists: (persisted.playlists ?? currentState.playlists).map((p) => ({
             ...p,

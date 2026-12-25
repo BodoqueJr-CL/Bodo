@@ -378,30 +378,31 @@ html[data-theme="greenify"] .bodo-playlist-card:hover {
   box-shadow: inset 0 0 0 1px rgba(var(--sc-accent-rgb), 0.22);
 }
 
-/* Letras sincronizadas estilo karaoke */
-@property --lp {
-  syntax: "<percentage>";
-  inherits: false;
-  initial-value: 0%;
-}
-
+/* Letras sincronizadas estilo karaoke (60fps rAF) */
 .lyric-line {
   display: block;
   width: 100%;
   cursor: pointer;
   transform-origin: left center;
-  transform: scale(var(--ls, 0.9));
+  transform: scale(var(--ls, 0.92));
   opacity: var(--lo, 0.5);
   filter: var(--lb, none);
   transition:
-    transform 500ms var(--sc-ease-out),
-    opacity 500ms ease,
-    filter 500ms ease;
+    transform 420ms var(--sc-ease-out),
+    opacity 380ms ease,
+    filter 380ms ease;
+}
+
+@media (max-width: 767px) {
+  /* Evita blur por línea en GPU móviles para fluidez constante */
+  .lyric-line:not([data-active="true"]) {
+    filter: none !important;
+  }
 }
 
 .lyric-line:not([data-active="true"]):hover {
   filter: blur(0);
-  opacity: 0.85;
+  opacity: 0.88;
 }
 
 @property --wp {
@@ -411,23 +412,22 @@ html[data-theme="greenify"] .bodo-playlist-card:hover {
 }
 
 .lyric-active {
-  filter: drop-shadow(0 0 10px rgba(255, 255, 255, 0.22))
-    drop-shadow(0 0 26px rgba(var(--sc-accent-rgb), 0.45));
+  filter: drop-shadow(0 0 12px rgba(255, 255, 255, 0.24))
+    drop-shadow(0 0 28px rgba(var(--sc-accent-rgb), 0.42));
 }
 
-/* Cada palabra se rellena de forma independiente */
+/* Cada palabra se rellena a 60fps con borde suave difuminado (sin transition lag) */
 .lyric-word {
   display: inline-block;
   white-space: pre;
   background-image: linear-gradient(
     90deg,
-    #ffffff var(--wp),
-    rgba(255, 255, 255, 0.32) var(--wp)
+    #ffffff calc(var(--wp) - 12%),
+    rgba(255, 255, 255, 0.3) var(--wp)
   );
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  transition: --wp 260ms linear;
 }
 
 .lyric-dots {

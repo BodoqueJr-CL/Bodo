@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { useEffect } from "react";
 import { AudioSourcePickerModal } from "./components/AudioSourcePickerModal";
+import { ConnectDeviceModal } from "./components/ConnectDeviceModal";
 import { CreatePlaylistModal } from "./components/CreatePlaylistModal";
 import { ExpandedPlayerOverlay } from "./components/ExpandedPlayerOverlay";
 import { LiquidGlassBackdrop } from "./components/LiquidGlassBackdrop";
@@ -9,6 +10,7 @@ import { PlayerBar } from "./components/PlayerBar";
 import { QueuePanel } from "./components/QueuePanel";
 import { MobileBottomNav, Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
+import { UpdateModal } from "./components/UpdateModal";
 import { YouTubePlayerDock } from "./components/YouTubePlayerDock";
 import { extractDominantArtworkColor } from "./services/colorExtractor";
 import { applyVisualTheme } from "./services/colorUtils";
@@ -76,6 +78,14 @@ export default function App() {
     const win = window as unknown as { __bodoHandleBack?: () => boolean };
     win.__bodoHandleBack = () => {
       const store = usePlayerStore.getState();
+      if (store.isUpdateModalOpen && !store.isInstallingUpdate) {
+        store.closeUpdateModal();
+        return true;
+      }
+      if (store.isConnectModalOpen) {
+        store.setConnectModalOpen(false);
+        return true;
+      }
       if (store.sourcePickerTrack) {
         store.closeSourcePicker();
         return true;
@@ -221,8 +231,10 @@ export default function App() {
 
       {/* Modales, reproductor YouTube y vista expandida */}
       <YouTubePlayerDock />
+      <ConnectDeviceModal />
       <AudioSourcePickerModal />
       <CreatePlaylistModal />
+      <UpdateModal />
       {isExpandedPlayerOpen && <ExpandedPlayerOverlay />}
 
       {/* Notificación toast animada */}

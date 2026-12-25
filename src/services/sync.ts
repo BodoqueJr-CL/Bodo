@@ -1,8 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AppSettings,
+  DiscoveredPeer,
+  HandoffPullResponse,
+  PairedDevice,
+  PairResponse,
+  PeerStatusResponse,
   PinnedYouTubeVersion,
+  PlaybackSnapshot,
   Playlist,
+  RemoteControlAction,
+  RepeatMode,
+  SyncConfig,
   SyncExchangeResponse,
   SyncMode,
   SyncPayload,
@@ -11,13 +20,24 @@ import type {
 } from "../types/music";
 import { APP_THEME_PRESETS } from "./colorUtils";
 
-const SYNC_SCHEMA_VERSION = 1;
+const SYNC_SCHEMA_VERSION = 2;
+const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+export interface SyncScopeOptions {
+  syncPlaylists?: boolean;
+  syncLikes?: boolean;
+  syncHistory?: boolean;
+  syncPinnedVersions?: boolean;
+  syncAppearance?: boolean;
+}
 
 export interface LocalSyncSource {
   playlists: Playlist[];
   likedTracks: Track[];
   history: Track[];
   pinnedYouTubeVersions: Record<string, PinnedYouTubeVersion>;
+  deletedPlaylists?: Record<string, number>;
+  deletedLikes?: Record<string, number>;
   settings: AppSettings;
   os?: string;
 }
@@ -27,6 +47,8 @@ export interface SyncMergeResult {
   likedTracks: Track[];
   history: Track[];
   pinnedYouTubeVersions: Record<string, PinnedYouTubeVersion>;
+  deletedPlaylists: Record<string, number>;
+  deletedLikes: Record<string, number>;
   settings: AppSettings;
   stats: {
     playlistsCount: number;
@@ -35,13 +57,53 @@ export interface SyncMergeResult {
   };
 }
 
-export async function startSyncServer(
-  snapshot: SyncPayload,
-  deviceName?: string,
-): Promise<SyncServerInfo> {
+export function generateDeviceId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const rand = () => Math.random().toString(36).slice(2, 10);
+  return `bodo-${Date.now().toString(36)}-${rand()}-${rand()}`;
+}
+
+export function createDefaultSyncConfig(os?: string): SyncConfig {
+  const isAndroid =
+    os?.toLowerCase() === "android" ||
+    (typeof navigator !== "undefined" && /android/i.test(navigator.userAgent));
+  return {
+    deviceId: generateDeviceId(),
+    deviceName: isAndroid ? "Mi Android" : "Mi PC",
+    autoStartConnect: true,
+    autoSyncLibrary: true,
+    syncPlaylists: true,
+    syncLikes: true,
+    syncHistory: true,
+    syncPinnedVersions: true,
+    syncAppearance: false,
+    handoffPauseSource: true,
+    handoffAutoAccept: true,
+  };
+}
+
+export async function startSyncServer(params: {
+  snapshot: SyncPayload;
+  playback?: PlaybackSnapshot | null;
+  deviceId: string;
+  deviceName?: string;
+  trustedPeers: PairedDevice[];
+}): Promise<SyncServerInfo> {
   return invoke<SyncServerInfo>("start_sync_server", {
-    snapshot,
-    deviceName: deviceName?.trim() || null,
+    snapshot: params.snapshot,
+    playback: params.playback ?? null,
+    deviceId: params.deviceId,
+    deviceName: params.deviceName?.trim() || null,
+    trustedPeers: params.trustedPeers.map((p) => ({
+      deviceId: p.deviceId,
+      deviceName: p.deviceName,
+      os: p.os,
+      token: p.token,
+      lastIp: p.lastIp,
+      port: p.port,
+    })),
   });
 }
 
@@ -57,21 +119,148 @@ export async function updateSyncSnapshot(snapshot: SyncPayload): Promise<void> {
   return invoke<void>("update_sync_snapshot", { snapshot });
 }
 
-export async function connectAndSync(params: {
+export async function updateSyncPlayback(
+  playback: PlaybackSnapshot,
+): Promise<void> {
+  return invoke<void>("update_sync_playback", { playback });
+}
+
+export async function updateSyncTrustedPeers(
+  peers: PairedDevice[],
+): Promise<void> {
+  return invoke<void>("update_sync_trusted_peers", {
+    peers: peers.map((p) => ({
+      deviceId: p.deviceId,
+      deviceName: p.deviceName,
+      os: p.os,
+      token: p.token,
+      lastIp: p.lastIp,
+      port: p.port,
+    })),
+  });
+}
+
+export async function updateSyncDeviceName(
+  deviceName: string,
+): Promise<SyncServerInfo | null> {
+  return invoke<SyncServerInfo | null>("update_sync_device_name", {
+    deviceName,
+  });
+}
+
+export async function discoverLanPeers(): Promise<DiscoveredPeer[]> {
+  return invoke<DiscoveredPeer[]>("discover_lan_peers");
+}
+
+export async function pairWithPeer(params: {
   host: string;
   port: number;
   pin: string;
+  localDeviceId: string;
+  localDeviceName: string;
+  localPort: number;
+}): Promise<PairResponse> {
+  return invoke<PairResponse>("pair_with_peer", {
+    host: params.host,
+    port: params.port,
+    pin: params.pin,
+    localDeviceId: params.localDeviceId,
+    localDeviceName: params.localDeviceName,
+    localPort: params.localPort,
+  });
+}
+
+export async function fetchPeerStatus(params: {
+  host: string;
+  port: number;
+  token?: string | null;
+  pin?: string | null;
+}): Promise<PeerStatusResponse> {
+  return invoke<PeerStatusResponse>("fetch_peer_status", {
+    host: params.host,
+    port: params.port,
+    token: params.token ?? null,
+    pin: params.pin ?? null,
+  });
+}
+
+export async function connectAndSync(params: {
+  host: string;
+  port: number;
+  pin?: string | null;
+  token?: string | null;
   mode: SyncMode;
   localPayload: SyncPayload | null;
+  localDeviceId?: string;
   localDeviceName?: string;
 }): Promise<SyncExchangeResponse> {
   return invoke<SyncExchangeResponse>("connect_and_sync", {
     host: params.host,
     port: params.port,
-    pin: params.pin,
+    pin: params.pin?.trim() || null,
+    token: params.token?.trim() || null,
     mode: params.mode,
     localPayload: params.localPayload,
+    localDeviceId: params.localDeviceId?.trim() || null,
     localDeviceName: params.localDeviceName?.trim() || null,
+  });
+}
+
+export async function sendPeerHandoff(params: {
+  host: string;
+  port: number;
+  token: string;
+  playback: PlaybackSnapshot;
+  localDeviceId: string;
+  localDeviceName: string;
+  autoPlay?: boolean;
+}): Promise<void> {
+  return invoke<void>("send_peer_handoff", {
+    host: params.host,
+    port: params.port,
+    token: params.token,
+    playback: params.playback,
+    localDeviceId: params.localDeviceId,
+    localDeviceName: params.localDeviceName,
+    autoPlay: params.autoPlay ?? true,
+  });
+}
+
+export async function pullPeerHandoff(params: {
+  host: string;
+  port: number;
+  token: string;
+  localDeviceId: string;
+  localDeviceName: string;
+  pauseSource?: boolean;
+}): Promise<HandoffPullResponse> {
+  return invoke<HandoffPullResponse>("pull_peer_handoff", {
+    host: params.host,
+    port: params.port,
+    token: params.token,
+    localDeviceId: params.localDeviceId,
+    localDeviceName: params.localDeviceName,
+    pauseSource: params.pauseSource ?? true,
+  });
+}
+
+export async function sendPeerRemoteCommand(params: {
+  host: string;
+  port: number;
+  token: string;
+  localDeviceId: string;
+  localDeviceName: string;
+  action: RemoteControlAction;
+  value?: number | null;
+}): Promise<void> {
+  return invoke<void>("send_peer_remote_command", {
+    host: params.host,
+    port: params.port,
+    token: params.token,
+    localDeviceId: params.localDeviceId,
+    localDeviceName: params.localDeviceName,
+    action: params.action,
+    value: params.value ?? null,
   });
 }
 
@@ -135,22 +324,115 @@ function pickPortableSettings(settings: AppSettings): Partial<AppSettings> {
   };
 }
 
+function pruneTombstones(
+  map?: Record<string, number>,
+): Record<string, number> {
+  if (!map || typeof map !== "object") return {};
+  const cutoff = Date.now() - TOMBSTONE_TTL_MS;
+  const out: Record<string, number> = {};
+  for (const [k, ts] of Object.entries(map)) {
+    if (typeof ts === "number" && Number.isFinite(ts) && ts >= cutoff) {
+      out[k] = ts;
+    }
+  }
+  return out;
+}
+
+export function buildPlaybackSnapshot(params: {
+  currentTrack: Track | null;
+  queue: Track[];
+  queueIndex: number;
+  positionMs: number;
+  durationMs: number;
+  isPlaying: boolean;
+  repeatMode: RepeatMode;
+  isShuffled: boolean;
+  volume: number;
+}): PlaybackSnapshot {
+  const portableCurrent = isPortableTrack(params.currentTrack)
+    ? sanitizePortableTrack(params.currentTrack)
+    : null;
+
+  // Keep up to 150 portable tracks centered around active track for fast handoff
+  const indexedPortable = params.queue
+    .map((track, idx) => ({ track, idx }))
+    .filter((entry): entry is { track: Track; idx: number } =>
+      isPortableTrack(entry.track),
+    );
+
+  let start = 0;
+  if (indexedPortable.length > 150 && params.queueIndex >= 0) {
+    const pos = indexedPortable.findIndex((e) => e.idx === params.queueIndex);
+    if (pos >= 0) {
+      start = Math.max(0, Math.min(pos - 20, indexedPortable.length - 150));
+    }
+  }
+  const sliced = indexedPortable
+    .slice(start, start + 150)
+    .map((e) => sanitizePortableTrack(e.track));
+
+  let mappedIndex = portableCurrent
+    ? sliced.findIndex((t) => t.id === portableCurrent.id)
+    : -1;
+  if (portableCurrent && mappedIndex < 0) {
+    sliced.unshift(portableCurrent);
+    mappedIndex = 0;
+  }
+
+  return {
+    track: portableCurrent,
+    queue: sliced,
+    queueIndex: mappedIndex,
+    positionMs: Math.max(0, Math.round(params.positionMs || 0)),
+    durationMs: Math.max(
+      0,
+      Math.round(params.durationMs || portableCurrent?.durationMs || 0),
+    ),
+    isPlaying: Boolean(params.isPlaying && portableCurrent),
+    repeatMode: params.repeatMode,
+    isShuffled: params.isShuffled,
+    volume: Math.max(0, Math.min(1, params.volume)),
+    updatedAt: Date.now(),
+  };
+}
+
 export function buildSyncPayload(
   source: LocalSyncSource,
-  includeSettings = true,
+  options: boolean | SyncScopeOptions = true,
 ): SyncPayload {
-  const portablePlaylists = source.playlists
-    .map(sanitizePortablePlaylist)
-    .filter((p): p is Playlist => p !== null);
+  const scope: Required<SyncScopeOptions> =
+    typeof options === "boolean"
+      ? {
+          syncPlaylists: true,
+          syncLikes: true,
+          syncHistory: true,
+          syncPinnedVersions: true,
+          syncAppearance: options,
+        }
+      : {
+          syncPlaylists: options.syncPlaylists ?? true,
+          syncLikes: options.syncLikes ?? true,
+          syncHistory: options.syncHistory ?? true,
+          syncPinnedVersions: options.syncPinnedVersions ?? true,
+          syncAppearance: options.syncAppearance ?? false,
+        };
 
-  const portableLikes = source.likedTracks
-    .filter(isPortableTrack)
-    .map(sanitizePortableTrack);
+  const portablePlaylists = scope.syncPlaylists
+    ? source.playlists
+        .map(sanitizePortablePlaylist)
+        .filter((p): p is Playlist => p !== null)
+    : [];
 
-  const portableHistory = source.history
-    .filter(isPortableTrack)
-    .slice(0, 50)
-    .map(sanitizePortableTrack);
+  const portableLikes = scope.syncLikes
+    ? source.likedTracks.filter(isPortableTrack).map(sanitizePortableTrack)
+    : [];
+
+  const portableHistory = scope.syncHistory
+    ? source.history
+        .filter(isPortableTrack)
+        .slice(0, 50)
+        .map(sanitizePortableTrack)
+    : [];
 
   return {
     schemaVersion: SYNC_SCHEMA_VERSION,
@@ -159,12 +441,22 @@ export function buildSyncPayload(
     playlists: portablePlaylists,
     likedTracks: portableLikes,
     history: portableHistory,
-    pinnedYouTubeVersions: { ...source.pinnedYouTubeVersions },
-    settings: includeSettings ? pickPortableSettings(source.settings) : undefined,
+    pinnedYouTubeVersions: scope.syncPinnedVersions
+      ? { ...source.pinnedYouTubeVersions }
+      : {},
+    deletedPlaylists: scope.syncPlaylists
+      ? pruneTombstones(source.deletedPlaylists)
+      : undefined,
+    deletedLikes: scope.syncLikes
+      ? pruneTombstones(source.deletedLikes)
+      : undefined,
+    settings: scope.syncAppearance
+      ? pickPortableSettings(source.settings)
+      : undefined,
   };
 }
 
-function normalizePlaylistKey(pl: Playlist): string {
+export function normalizePlaylistSyncKey(pl: Playlist): string {
   if (pl.sourceUrl && pl.sourceUrl.trim()) {
     return `url:${pl.sourceUrl.trim().toLowerCase().replace(/\/+$/, "")}`;
   }
@@ -223,6 +515,21 @@ function mergeSinglePlaylist(local: Playlist, incoming: Playlist): Playlist {
     trackCount: mergedTracks.length,
     updatedAt: Math.max(localTs, incomingTs, Date.now()),
   };
+}
+
+function mergeTombstoneMaps(
+  local?: Record<string, number>,
+  incoming?: Record<string, number>,
+): Record<string, number> {
+  const a = pruneTombstones(local);
+  const b = pruneTombstones(incoming);
+  const out: Record<string, number> = { ...a };
+  for (const [k, ts] of Object.entries(b)) {
+    if (!out[k] || ts > out[k]) {
+      out[k] = ts;
+    }
+  }
+  return out;
 }
 
 function mergeSettingsSafely(
@@ -307,8 +614,25 @@ export function mergeSyncPayloads(
   local: LocalSyncSource,
   incoming: SyncPayload,
   mode: SyncMode,
-  includeSettings = true,
+  options: boolean | SyncScopeOptions = true,
 ): SyncMergeResult {
+  const scope: Required<SyncScopeOptions> =
+    typeof options === "boolean"
+      ? {
+          syncPlaylists: true,
+          syncLikes: true,
+          syncHistory: true,
+          syncPinnedVersions: true,
+          syncAppearance: options,
+        }
+      : {
+          syncPlaylists: options.syncPlaylists ?? true,
+          syncLikes: options.syncLikes ?? true,
+          syncHistory: options.syncHistory ?? true,
+          syncPinnedVersions: options.syncPinnedVersions ?? true,
+          syncAppearance: options.syncAppearance ?? false,
+        };
+
   const incomingPlaylists = Array.isArray(incoming.playlists)
     ? incoming.playlists
     : [];
@@ -324,77 +648,118 @@ export function mergeSyncPayloads(
       ? incoming.pinnedYouTubeVersions
       : {};
 
-  // Merge pinned YouTube versions (incoming overrides on conflict in pull/merge)
+  const mergedDeletedPlaylists = scope.syncPlaylists
+    ? mergeTombstoneMaps(local.deletedPlaylists, incoming.deletedPlaylists)
+    : pruneTombstones(local.deletedPlaylists);
+  const mergedDeletedLikes = scope.syncLikes
+    ? mergeTombstoneMaps(local.deletedLikes, incoming.deletedLikes)
+    : pruneTombstones(local.deletedLikes);
+
   const mergedPinned: Record<string, PinnedYouTubeVersion> =
-    mode === "pull"
+    scope.syncPinnedVersions
       ? { ...local.pinnedYouTubeVersions, ...incomingPinned }
-      : { ...local.pinnedYouTubeVersions, ...incomingPinned };
+      : { ...local.pinnedYouTubeVersions };
 
-  // Merge playlists while preserving device's local-only folders
-  const byKey = new Map<string, Playlist>();
-  const order: string[] = [];
+  // Merge playlists while preserving device's local-only folders & respecting tombstones
+  let mergedPlaylists = local.playlists;
+  if (scope.syncPlaylists) {
+    const byKey = new Map<string, Playlist>();
+    const order: string[] = [];
 
-  if (mode === "pull") {
-    // Keep local-only playlists, replace/update portable playlists with incoming
-    for (const pl of local.playlists) {
+    const isDeleted = (pl: Playlist) => {
       if (pl.sourcePlatform === "local" || pl.tracks.some((t) => t.isLocal)) {
-        const key = normalizePlaylistKey(pl);
-        byKey.set(key, pl);
-        order.push(key);
+        return false;
       }
-    }
-    for (const pl of incomingPlaylists) {
-      const key = normalizePlaylistKey(pl);
-      const existing = byKey.get(key);
-      if (existing) {
-        byKey.set(key, mergeSinglePlaylist(existing, pl));
-      } else {
-        byKey.set(key, pl);
-        order.push(key);
-      }
-    }
-  } else {
-    // Bidirectional smart merge
-    for (const pl of local.playlists) {
-      const key = normalizePlaylistKey(pl);
-      byKey.set(key, pl);
-      order.push(key);
-    }
-    for (const pl of incomingPlaylists) {
-      const key = normalizePlaylistKey(pl);
-      const existing = byKey.get(key);
-      if (existing) {
-        byKey.set(key, mergeSinglePlaylist(existing, pl));
-      } else {
-        byKey.set(key, pl);
-        order.unshift(key);
-      }
-    }
-  }
+      const key = normalizePlaylistSyncKey(pl);
+      const delTs = mergedDeletedPlaylists[key] ?? mergedDeletedPlaylists[`id:${pl.id}`];
+      if (!delTs) return false;
+      const plTs = pl.updatedAt ?? 0;
+      return delTs > plTs;
+    };
 
-  const mergedPlaylists = order
-    .map((k) => byKey.get(k))
-    .filter((p): p is Playlist => Boolean(p))
-    .map((pl) => ({
+    if (mode === "pull") {
+      for (const pl of local.playlists) {
+        if (pl.sourcePlatform === "local" || pl.tracks.some((t) => t.isLocal)) {
+          const key = normalizePlaylistSyncKey(pl);
+          byKey.set(key, pl);
+          order.push(key);
+        }
+      }
+      for (const pl of incomingPlaylists) {
+        const key = normalizePlaylistSyncKey(pl);
+        const existing = byKey.get(key);
+        if (existing) {
+          byKey.set(key, mergeSinglePlaylist(existing, pl));
+        } else {
+          byKey.set(key, pl);
+          order.push(key);
+        }
+      }
+    } else {
+      for (const pl of local.playlists) {
+        if (isDeleted(pl)) continue;
+        const key = normalizePlaylistSyncKey(pl);
+        byKey.set(key, pl);
+        order.push(key);
+      }
+      for (const pl of incomingPlaylists) {
+        if (isDeleted(pl)) continue;
+        const key = normalizePlaylistSyncKey(pl);
+        const existing = byKey.get(key);
+        if (existing) {
+          byKey.set(key, mergeSinglePlaylist(existing, pl));
+        } else {
+          byKey.set(key, pl);
+          order.unshift(key);
+        }
+      }
+    }
+
+    mergedPlaylists = order
+      .map((k) => byKey.get(k))
+      .filter((p): p is Playlist => Boolean(p))
+      .map((pl) => ({
+        ...pl,
+        tracks: pl.tracks.map((t) => applyPinnedMap(t, mergedPinned)),
+      }));
+  } else if (scope.syncPinnedVersions) {
+    mergedPlaylists = local.playlists.map((pl) => ({
       ...pl,
       tracks: pl.tracks.map((t) => applyPinnedMap(t, mergedPinned)),
     }));
+  }
 
-  const localOnlyLikes = local.likedTracks.filter((t) => t.isLocal);
-  const mergedLikes =
-    mode === "pull"
-      ? dedupeTracks([incomingLikes, localOnlyLikes]).map((t) =>
-          applyPinnedMap(t, mergedPinned),
-        )
-      : dedupeTracks([local.likedTracks, incomingLikes]).map((t) =>
-          applyPinnedMap(t, mergedPinned),
-        );
+  let mergedLikes = local.likedTracks;
+  if (scope.syncLikes) {
+    const localOnlyLikes = local.likedTracks.filter((t) => t.isLocal);
+    if (mode === "pull") {
+      mergedLikes = dedupeTracks([incomingLikes, localOnlyLikes]).map((t) =>
+        applyPinnedMap(t, mergedPinned),
+      );
+    } else {
+      const remoteDeletedSet = new Set(Object.keys(incoming.deletedLikes ?? {}));
+      const localDeletedSet = new Set(Object.keys(local.deletedLikes ?? {}));
+      const keptLocal = local.likedTracks.filter(
+        (t) => t.isLocal || !remoteDeletedSet.has(t.id),
+      );
+      const keptIncoming = incomingLikes.filter(
+        (t) => !localDeletedSet.has(t.id),
+      );
+      mergedLikes = dedupeTracks([keptLocal, keptIncoming]).map((t) =>
+        applyPinnedMap(t, mergedPinned),
+      );
+    }
+  } else if (scope.syncPinnedVersions) {
+    mergedLikes = local.likedTracks.map((t) => applyPinnedMap(t, mergedPinned));
+  }
 
-  const mergedHistory = dedupeTracks([incomingHistory, local.history])
-    .slice(0, 50)
-    .map((t) => applyPinnedMap(t, mergedPinned));
+  const mergedHistory = scope.syncHistory
+    ? dedupeTracks([incomingHistory, local.history])
+        .slice(0, 50)
+        .map((t) => applyPinnedMap(t, mergedPinned))
+    : local.history;
 
-  const mergedSettings = includeSettings
+  const mergedSettings = scope.syncAppearance
     ? mergeSettingsSafely(local.settings, incoming.settings)
     : local.settings;
 
@@ -403,6 +768,8 @@ export function mergeSyncPayloads(
     likedTracks: mergedLikes,
     history: mergedHistory,
     pinnedYouTubeVersions: mergedPinned,
+    deletedPlaylists: mergedDeletedPlaylists,
+    deletedLikes: mergedDeletedLikes,
     settings: mergedSettings,
     stats: {
       playlistsCount: mergedPlaylists.length,
@@ -480,6 +847,14 @@ export function parseBackupJson(rawText: string): SyncPayload {
       obj.pinnedYouTubeVersions && typeof obj.pinnedYouTubeVersions === "object"
         ? obj.pinnedYouTubeVersions
         : {},
+    deletedPlaylists:
+      obj.deletedPlaylists && typeof obj.deletedPlaylists === "object"
+        ? obj.deletedPlaylists
+        : undefined,
+    deletedLikes:
+      obj.deletedLikes && typeof obj.deletedLikes === "object"
+        ? obj.deletedLikes
+        : undefined,
     settings: obj.settings,
   };
 }

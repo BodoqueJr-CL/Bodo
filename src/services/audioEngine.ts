@@ -87,6 +87,8 @@ class AudioEngine {
   private skipSegments: SkipSegment[] = [];
   private skippedSegmentKeys = new Set<string>();
   private manualSeekUntil = 0;
+  private pendingSeekSec: number | null = null;
+  private pendingAutoPlay = true;
 
   constructor() {
     this.audio = new Audio();
@@ -271,6 +273,16 @@ class AudioEngine {
   }
 
   private bindAudioEvents() {
+    this.audio.addEventListener("loadedmetadata", () => {
+      if (this.activeBackend !== "html") return;
+      this.applyPendingSeekIfReady();
+    });
+
+    this.audio.addEventListener("canplay", () => {
+      if (this.activeBackend !== "html") return;
+      this.applyPendingSeekIfReady();
+    });
+
     this.audio.addEventListener("timeupdate", () => {
       if (this.activeBackend !== "html" || !this.callbacks) return;
       this.checkSkipSegments();
@@ -369,6 +381,27 @@ class AudioEngine {
     }
   }
 
+  private applyPendingSeekIfReady() {
+    if (this.pendingSeekSec === null) return;
+    const dur = this.audio.duration;
+    if (!Number.isFinite(dur) || dur <= 0) return;
+    const target = Math.max(0, Math.min(dur - 0.35, this.pendingSeekSec));
+    this.pendingSeekSec = null;
+    this.manualSeekUntil = Date.now() + 2500;
+    try {
+      this.audio.currentTime = target;
+    } catch {
+      // Ignore if media element isn't seekable yet.
+    }
+  }
+
+  public getCurrentTimeSec(): number {
+    if (this.activeBackend === "html") {
+      return Number.isFinite(this.audio.currentTime) ? this.audio.currentTime : 0;
+    }
+    return 0;
+  }
+
   private destroyHls() {
     if (this.hls) {
       this.hls.destroy();
@@ -461,10 +494,15 @@ class AudioEngine {
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         if (token !== this.loadToken) return;
         this.audio.playbackRate = this.currentPlaybackRate;
+        this.applyPendingSeekIfReady();
         this.resumeContextIfNeeded();
-        void this.audio.play().catch(() => {
+        if (this.pendingAutoPlay) {
+          void this.audio.play().catch(() => {
+            this.callbacks?.onPause();
+          });
+        } else {
           this.callbacks?.onPause();
-        });
+        }
       });
 
       hls.loadSource(url);
@@ -473,12 +511,17 @@ class AudioEngine {
       this.audio.src = url;
       this.audio.load();
       this.audio.playbackRate = this.currentPlaybackRate;
+      this.applyPendingSeekIfReady();
       this.resumeContextIfNeeded();
-      await this.audio.play();
+      if (this.pendingAutoPlay) {
+        await this.audio.play();
+      } else {
+        this.callbacks?.onPause();
+      }
     }
   }
 
-  public async loadAndPlay(track: Track) {
+  public async loadAndPlay(track: Track, startAtSec = 0, autoPlay = true) {
     const token = ++this.loadToken;
     this.currentTrackId = track.id;
     this.currentTrack = track;
@@ -486,7 +529,9 @@ class AudioEngine {
     this.ytDlpRetryAttempted = false;
     this.skipSegments = [];
     this.skippedSegmentKeys.clear();
-    this.manualSeekUntil = 0;
+    this.manualSeekUntil = startAtSec > 0 ? Date.now() + 3500 : 0;
+    this.pendingSeekSec = startAtSec > 0.25 ? startAtSec : null;
+    this.pendingAutoPlay = autoPlay;
     this.callbacks?.onBuffering();
     this.updateMediaMetadata(track);
 
@@ -561,8 +606,13 @@ class AudioEngine {
         this.audio.src = localUrl;
         this.audio.load();
         this.audio.playbackRate = this.currentPlaybackRate;
+        this.applyPendingSeekIfReady();
         this.resumeContextIfNeeded();
-        await this.audio.play();
+        if (this.pendingAutoPlay) {
+          await this.audio.play();
+        } else {
+          this.callbacks?.onPause();
+        }
       } catch (error) {
         if (token !== this.loadToken) return;
         const message =

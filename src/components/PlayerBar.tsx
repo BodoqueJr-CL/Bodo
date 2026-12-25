@@ -6,6 +6,7 @@ import {
   Loader2,
   Maximize2,
   MicVocal,
+  MonitorSmartphone,
   Pause,
   Play,
   Repeat,
@@ -63,7 +64,13 @@ export function PlayerBar() {
   const setExpandedPlayerOpen = usePlayerStore(
     (state) => state.setExpandedPlayerOpen,
   );
+  const setConnectModalOpen = usePlayerStore(
+    (state) => state.setConnectModalOpen,
+  );
+  const peerLiveStates = usePlayerStore((state) => state.peerLiveStates);
   const toggleLikeTrack = usePlayerStore((state) => state.toggleLikeTrack);
+
+  const hasOnlinePeer = Object.values(peerLiveStates).some((p) => p.online);
 
   const isLiked = currentTrack
     ? likedTracks.some((t) => t.id === currentTrack.id)
@@ -337,6 +344,23 @@ export function PlayerBar() {
             )}
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => setConnectModalOpen(true)}
+          title="Bodo Connect · Dispositivos"
+          aria-label="Dispositivos Bodo Connect"
+          className={`relative rounded-md p-1.5 transition ${
+            hasOnlinePeer
+              ? "text-emerald-400 hover:bg-white/[0.06]"
+              : "text-zinc-400 hover:bg-white/[0.06] hover:text-white"
+          }`}
+        >
+          <MonitorSmartphone className="h-[18px] w-[18px]" />
+          {hasOnlinePeer && (
+            <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-emerald-400" />
+          )}
+        </button>
 
         <button
           type="button"
