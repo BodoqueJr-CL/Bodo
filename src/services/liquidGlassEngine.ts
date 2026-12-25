@@ -263,19 +263,24 @@ vec2 getNormal(vec2 fragPosPx) {
   return grad / len;
 }
 
-vec4 sampleDispersed(sampler2D tex, vec2 uv, vec2 offset, float dispersion) {
-  const float N_R = 0.98;
-  const float N_G = 1.0;
-  const float N_B = 1.02;
+vec3 sampleSpectral(sampler2D tex, vec2 uv, vec2 baseOffset, vec2 dispVec) {
+  vec2 centerUv = clamp(uv + baseOffset, 0.001, 0.999);
+  if (dot(dispVec, dispVec) < 1e-10) {
+    return texture(tex, centerUv).rgb;
+  }
 
-  vec2 uvR = clamp(uv + offset * (1.0 - (N_R - 1.0) * dispersion), 0.001, 0.999);
-  vec2 uvG = clamp(uv + offset * (1.0 - (N_G - 1.0) * dispersion), 0.001, 0.999);
-  vec2 uvB = clamp(uv + offset * (1.0 - (N_B - 1.0) * dispersion), 0.001, 0.999);
+  // 5-tap spectral dispersion across red -> yellow -> green -> cyan -> blue
+  vec3 r = texture(tex, clamp(uv + baseOffset + dispVec, 0.001, 0.999)).rgb;
+  vec3 y = texture(tex, clamp(uv + baseOffset + dispVec * 0.5, 0.001, 0.999)).rgb;
+  vec3 g = texture(tex, centerUv).rgb;
+  vec3 c = texture(tex, clamp(uv + baseOffset - dispVec * 0.5, 0.001, 0.999)).rgb;
+  vec3 b = texture(tex, clamp(uv + baseOffset - dispVec, 0.001, 0.999)).rgb;
 
-  float r = texture(tex, uvR).r;
-  float g = texture(tex, uvG).g;
-  float b = texture(tex, uvB).b;
-  return vec4(r, g, b, 1.0);
+  return vec3(
+    r.r * 0.65 + y.r * 0.35,
+    y.g * 0.25 + g.g * 0.50 + c.g * 0.25,
+    c.b * 0.35 + b.b * 0.65
+  );
 }
 
 void main() {
@@ -288,7 +293,7 @@ void main() {
 
   float merged = mainSDF(gl_FragCoord.xy);
   float distPx = merged * u_resolution.y;
-  float insideMask = smoothstep(0.85, -0.85, distPx);
+  float insideMask = 1.0 - smoothstep(-0.85, 0.85, distPx);
 
   if (insideMask <= 0.001) {
     fragColor = bgPixel;
@@ -307,19 +312,33 @@ void main() {
   vec2 aspect = vec2(u_resolution.y / max(u_resolution.x, 1.0), 1.0);
   vec2 refOffset = -normal * edgeFactor * u_refStrength * aspect;
 
-  // RGB chromatic dispersion across blurred interior and sharper curved bevel
-  vec4 blurredDisp = sampleDispersed(u_blurredBg, v_uv, refOffset, u_refDispersion);
-  vec4 sharpDisp = sampleDispersed(u_bg, v_uv, refOffset, u_refDispersion);
-  float sharpBevel = clamp(abs(edgeFactor) * 0.45, 0.0, 0.42);
-  vec4 glassColor = mix(blurredDisp, sharpDisp, sharpBevel);
+  // Dedicated bevel curve for crisp spectral chromatic dispersion (works even at low refraction)
+  float dispNorm = clamp(u_refDispersion, 0.0, 1.0);
+  float bevelW = max(u_refThickness, 20.0);
+  float bevelT = clamp(1.0 - nmerged / bevelW, 0.0, 1.0);
+  float bevelCurve = bevelT > 0.0001 ? pow(bevelT, 1.65) : 0.0;
+  vec2 pxToUv = vec2(1.0 / max(u_resolution1x.x, 1.0), 1.0 / max(u_resolution1x.y, 1.0));
+  float dispSpreadPx = dispNorm * (6.0 + 26.0 * bevelCurve) * (0.45 + 0.55 * clamp(abs(edgeFactor) * 1.4 + bevelCurve * 0.6, 0.0, 1.5));
+  vec2 dispVec = -normal * dispSpreadPx * pxToUv;
 
-  // Subtle dark smoked tint so foreground text remains razor sharp
-  vec4 outColor = mix(glassColor, vec4(u_tint.rgb, 1.0), u_tint.a);
+  // Spectral dispersion across blurred interior and sharper curved bevel
+  vec3 blurredDisp = sampleSpectral(u_blurredBg, v_uv, refOffset, dispVec);
+  vec3 sharpDisp = sampleSpectral(u_bg, v_uv, refOffset, dispVec);
+  float sharpBevel = clamp(max(abs(edgeFactor) * 0.9, bevelCurve * 0.85 * step(0.001, dispNorm)), 0.0, 0.88);
+  vec3 glassColor = mix(blurredDisp, sharpDisp, sharpBevel);
+
+  // Keep interior smoked tint strong for text readability while letting bevel crystal refract clearly
+  float rimClear = clamp(dispNorm * 0.8 + clamp(abs(edgeFactor), 0.0, 1.0) * 0.5, 0.0, 1.0);
+  float tintAlpha = mix(mix(u_tint.a, u_tint.a * 0.42, rimClear), u_tint.a, smoothstep(0.0, bevelW * 0.85, nmerged));
+  vec4 outColor = vec4(mix(glassColor, u_tint.rgb, tintAlpha), 1.0);
 
   // Fresnel reflection in CIELCH color space
   float fresnelRange = max(u_fresnelRange, 1.0);
-  float fresnelBase = 1.0 + merged * u_resolution1x.y / 1500.0 * pow(500.0 / fresnelRange, 2.0) + u_fresnelHardness;
-  float fresnelFactor = clamp(pow(max(fresnelBase, 0.0), 5.0), 0.0, 1.0);
+  float fresnelScale = 500.0 / fresnelRange;
+  float fresnelBase = 1.0 + merged * u_resolution1x.y / 1500.0 * (fresnelScale * fresnelScale) + u_fresnelHardness;
+  float f1 = max(fresnelBase, 0.0);
+  float f2 = f1 * f1;
+  float fresnelFactor = clamp(f2 * f2 * f1, 0.0, 1.0);
   if (fresnelFactor > 0.001 && u_fresnelFactor > 0.001) {
     vec3 lch = SRGB_TO_LCH(outColor.rgb);
     lch.x += 22.0 * fresnelFactor * u_fresnelFactor;
@@ -328,15 +347,21 @@ void main() {
 
   // Directional specular glare in CIELCH color space (with subtle mouse parallax)
   float glareRange = max(u_glareRange, 1.0);
-  float glareGeoBase = 1.0 + merged * u_resolution1x.y / 1500.0 * pow(500.0 / glareRange, 2.0) + u_glareHardness;
-  float glareGeoFactor = clamp(pow(max(glareGeoBase, 0.0), 5.0), 0.0, 1.0);
+  float glareScale = 500.0 / glareRange;
+  float glareGeoBase = 1.0 + merged * u_resolution1x.y / 1500.0 * (glareScale * glareScale) + u_glareHardness;
+  float g1 = max(glareGeoBase, 0.0);
+  float g2 = g1 * g1;
+  float glareGeoFactor = clamp(g2 * g2 * g1, 0.0, 1.0);
   if (glareGeoFactor > 0.001 && u_glareFactor > 0.001) {
     float glareAngle = (vec2ToAngle(normal) - PI / 4.0 + u_glareAngle) * 2.0;
     float glareFarside = float((glareAngle > PI * 0.5 && glareAngle < PI * 1.5) || glareAngle < -PI * 0.5);
     float glareAngleFactor = (0.5 + sin(glareAngle) * 0.5)
       * (glareFarside > 0.5 ? 1.15 * u_glareOppositeFactor : 1.0)
       * u_glareFactor;
-    glareAngleFactor = clamp(pow(max(glareAngleFactor, 0.0), 0.1 + u_glareConvergence * 2.0), 0.0, 1.0);
+    float glarePowBase = max(glareAngleFactor, 0.0);
+    glareAngleFactor = glarePowBase > 0.0001
+      ? clamp(pow(glarePowBase, 0.1 + u_glareConvergence * 2.0), 0.0, 1.0)
+      : 0.0;
 
     vec3 lch = SRGB_TO_LCH(outColor.rgb);
     lch.x += 120.0 * glareAngleFactor * glareGeoFactor * 0.34;
@@ -344,15 +369,36 @@ void main() {
     outColor.rgb = LCH_TO_SRGB(lch);
   }
 
-  // Crisp inner specular hairline rim, delicate 3D inner bevel glow & subtle dark edge contrast
-  float rim = smoothstep(1.6, 0.0, nmerged);
-  float innerBevelGlow = smoothstep(11.0, 0.0, nmerged) * (0.03 + 0.045 * u_glareFactor);
-  float topLight = clamp(dot(normal, normalize(vec2(-0.45, 0.90))), -1.0, 1.0);
-  float specularRim = rim * smoothstep(-0.25, 0.95, topLight) * (0.20 + 0.24 * u_glareFactor);
-  float oppositeRim = rim * smoothstep(-0.15, 0.95, -topLight) * (0.06 + 0.08 * u_fresnelFactor);
-  outColor.rgb = mix(outColor.rgb, vec3(1.0), clamp(specularRim + oppositeRim + innerBevelGlow, 0.0, 0.52));
+  // Prismatic optical rim sheen on the curved bevel so dispersion reads clearly even over dark scenes
+  if (dispNorm > 0.001) {
+    float prismRim = (1.0 - smoothstep(1.5, bevelW * 0.68, nmerged)) * smoothstep(0.0, 1.2, nmerged);
+    float prismPhase = sin(vec2ToAngle(normal) * 2.0 + u_glareAngle * 1.4 - 0.6);
+    vec3 warmSpec = vec3(1.00, 0.42, 0.36);
+    vec3 coolSpec = vec3(0.32, 0.78, 1.00);
+    float bandOuter = (1.0 - smoothstep(2.0, 11.0, nmerged)) * smoothstep(0.0, 1.1, nmerged);
+    float bandInner = (1.0 - smoothstep(5.5, 16.0, nmerged)) * smoothstep(1.5, 4.8, nmerged);
+    float lumaBoost = 0.60 + 0.65 * clamp(dot(glassColor, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+    vec3 edgeSpectrum =
+      mix(warmSpec, coolSpec, smoothstep(-0.85, 0.85, prismPhase)) * bandOuter * 0.28 +
+      mix(coolSpec, warmSpec, smoothstep(-0.85, 0.85, prismPhase)) * bandInner * 0.18;
+    vec3 neutralLuma = vec3(dot(sharpDisp, vec3(0.299, 0.587, 0.114)));
+    vec3 chromaBoost = (sharpDisp - neutralLuma) * bevelCurve * 0.30 * prismRim;
+    outColor.rgb = clamp(
+      outColor.rgb + (edgeSpectrum * lumaBoost * (0.55 + 0.45 * u_glareFactor) + chromaBoost) * dispNorm,
+      0.0,
+      1.0
+    );
+  }
 
-  float darkEdge = smoothstep(2.4, 0.3, nmerged) * smoothstep(0.15, 1.0, -topLight) * 0.16;
+  // Crisp inner specular hairline rim, delicate 3D inner bevel glow & subtle dark edge contrast
+  float rim = 1.0 - smoothstep(0.0, 1.4, nmerged);
+  float innerBevelGlow = (1.0 - smoothstep(0.0, 10.0, nmerged)) * (0.025 + 0.035 * u_glareFactor) * (1.0 - 0.35 * dispNorm);
+  float topLight = clamp(dot(normal, normalize(vec2(-0.45, 0.90))), -1.0, 1.0);
+  float specularRim = rim * smoothstep(-0.25, 0.95, topLight) * (0.20 + 0.22 * u_glareFactor);
+  float oppositeRim = rim * smoothstep(-0.15, 0.95, -topLight) * (0.06 + 0.08 * u_fresnelFactor);
+  outColor.rgb = mix(outColor.rgb, vec3(1.0), clamp(specularRim + oppositeRim + innerBevelGlow, 0.0, 0.48));
+
+  float darkEdge = (1.0 - smoothstep(0.3, 2.4, nmerged)) * smoothstep(0.15, 1.0, -topLight) * 0.16;
   outColor.rgb = mix(outColor.rgb, vec3(0.0), darkEdge);
 
   fragColor = vec4(mix(bgPixel.rgb, outColor.rgb, insideMask), 1.0);
@@ -1167,7 +1213,7 @@ export class LiquidGlassEngine {
     gl.uniform1f(this.mainUniforms["u_refThickness"], 8.0 + refT * 26.0);
     gl.uniform1f(this.mainUniforms["u_refStrength"], refT * 0.075);
     gl.uniform1f(this.mainUniforms["u_refFactor"], 1.05 + refT * 0.6);
-    gl.uniform1f(this.mainUniforms["u_refDispersion"], dispT * 18.0);
+    gl.uniform1f(this.mainUniforms["u_refDispersion"], dispT);
 
     gl.uniform1f(this.mainUniforms["u_fresnelFactor"], 0.22 + 0.14 * glareT);
     gl.uniform1f(this.mainUniforms["u_fresnelRange"], 32.0);

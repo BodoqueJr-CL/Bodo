@@ -2,6 +2,7 @@ import {
   AudioLines,
   BookmarkPlus,
   Check,
+  CheckCircle2,
   Clock3,
   Disc3,
   Download,
@@ -12,6 +13,7 @@ import {
   Link2,
   ListMusic,
   ListPlus,
+  ListStart,
   Loader2,
   MoreVertical,
   Music2,
@@ -48,6 +50,7 @@ import { AddToPlaylistMenu } from "./AddToPlaylistMenu";
 import { EqualizerBars, VerifiedBadge } from "./BrandLogo";
 import { HeroBanner } from "./HeroBanner";
 import { PlaylistCard } from "./PlaylistCard";
+import { filterAndSortTracks, type PlaylistSortMode } from "./playlistUtils";
 import { SettingsView } from "./SettingsView";
 
 interface TrackTableProps {
@@ -73,6 +76,8 @@ function TrackTable({
   const density = usePlayerStore((state) => state.settings.density);
   const toggleLikeTrack = usePlayerStore((state) => state.toggleLikeTrack);
   const addToQueue = usePlayerStore((state) => state.addToQueue);
+  const playNextInQueue = usePlayerStore((state) => state.playNextInQueue);
+  const downloadedTracks = usePlayerStore((state) => state.downloadedTracks);
   const addTrackToPlaylist = usePlayerStore((state) => state.addTrackToPlaylist);
   const removeTrackFromPlaylist = usePlayerStore(
     (state) => state.removeTrackFromPlaylist,
@@ -222,8 +227,8 @@ function TrackTable({
         {onReorder && <span className="w-4 shrink-0" />}
         <span className="w-6 text-center">#</span>
         <span className="flex-1">{t("main.colTitle")}</span>
-        <span className="hidden md:inline w-32 shrink-0 text-right">{metricHeaderLabel}</span>
-        <span className="hidden sm:inline w-[184px] shrink-0" />
+        <span className="hidden md:inline w-28 shrink-0 text-right">{metricHeaderLabel}</span>
+        <span className="hidden sm:inline w-[216px] shrink-0" />
         <span className="flex w-11 justify-end">
           <Clock3 className="h-3.5 w-3.5" />
         </span>
@@ -242,6 +247,7 @@ function TrackTable({
           const idx = startIdx + offset;
           const isCurrent = currentTrack?.id === track.id;
           const isLiked = likedTracks.some((t) => t.id === track.id);
+          const isDownloaded = Boolean(!track.isLocal && downloadedTracks[track.id]);
           const thumbArt = resolveThumbnailSrc(track.artworkUrl);
           const fullArt = resolveMediaSrc(track.artworkUrl);
           const canRemove = Boolean(removablePlaylistId || onRemoveTrack);
@@ -349,6 +355,15 @@ function TrackTable({
                       YT
                     </span>
                   )}
+                  {isDownloaded && (
+                    <span
+                      title={t("main.downloadedOffline")}
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wide text-emerald-300"
+                    >
+                      <CheckCircle2 className="h-2.5 w-2.5" />
+                      <span className="hidden sm:inline">{t("main.downloadedBadge")}</span>
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-1.5">
                   <p className="truncate text-[12px] text-zinc-400">{track.artist}</p>
@@ -358,7 +373,7 @@ function TrackTable({
 
               <span
                 title={track.isLocal ? formatLocalAudioTooltip(track) : undefined}
-                className="hidden md:inline w-32 shrink-0 truncate text-right text-[11.5px] tabular-nums text-zinc-400"
+                className="hidden md:inline w-28 shrink-0 truncate text-right text-[11.5px] tabular-nums text-zinc-400"
               >
                 {track.isLocal
                   ? formatLocalAudioQuality(track) || "Original"
@@ -368,7 +383,7 @@ function TrackTable({
               </span>
 
               {/* Acciones desktop (hover) */}
-              <div className="hidden sm:flex shrink-0 sm:w-[184px] items-center justify-end gap-0.5">
+              <div className="hidden sm:flex shrink-0 sm:w-[216px] items-center justify-end gap-0.5">
                 {usesYouTubePlayback(track) && (
                   <button
                     type="button"
@@ -417,13 +432,34 @@ function TrackTable({
                       e.stopPropagation();
                       void downloadTrack(track);
                     }}
-                    title={t("main.download")}
-                    aria-label={t("main.download")}
-                    className="rounded-full p-1.5 text-zinc-500 opacity-0 transition hover:text-white group-hover:opacity-100"
+                    title={isDownloaded ? t("main.downloadedOffline") : t("main.download")}
+                    aria-label={isDownloaded ? t("main.downloadedOffline") : t("main.download")}
+                    className={`rounded-full p-1.5 transition hover:text-white ${
+                      isDownloaded
+                        ? "text-emerald-400"
+                        : "text-zinc-500 opacity-0 group-hover:opacity-100"
+                    }`}
                   >
-                    <Download className="h-4 w-4" />
+                    {isDownloaded ? (
+                      <CheckCircle2 className="h-4 w-4" />
+                    ) : (
+                      <Download className="h-4 w-4" />
+                    )}
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    playNextInQueue(track);
+                  }}
+                  title={t("main.playNext")}
+                  aria-label={t("main.playNext")}
+                  className="rounded-full p-1.5 text-zinc-500 opacity-0 transition hover:text-white group-hover:opacity-100"
+                >
+                  <ListStart className="h-4 w-4" />
+                </button>
 
                 <button
                   type="button"
@@ -635,6 +671,18 @@ function TrackTable({
                   <button
                     type="button"
                     onClick={() => {
+                      playNextInQueue(sheetTrack);
+                      closeSheet();
+                    }}
+                    className="flex w-full items-center gap-3.5 rounded-xl px-3 py-3 text-left text-[14px] font-medium text-zinc-100 active:bg-white/10"
+                  >
+                    <ListStart className="h-4.5 w-4.5 text-zinc-400" />
+                    <span>{t("main.playNext")}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
                       addToQueue(sheetTrack);
                       closeSheet();
                     }}
@@ -718,6 +766,9 @@ function HomeSkeletonSection({ title }: { title: string }) {
 function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
   const { t } = useI18n();
   const [filterText, setFilterText] = useState("");
+  const [sortMode, setSortMode] = useState<PlaylistSortMode>("original");
+  const [onlyDownloaded, setOnlyDownloaded] = useState(false);
+  const downloadedTracks = usePlayerStore((state) => state.downloadedTracks);
   const isSyncingPlaylistId = usePlayerStore((state) => state.isSyncingPlaylistId);
   const downloadPlaylist = usePlayerStore((state) => state.downloadPlaylist);
   const downloadProgress = usePlayerStore((state) => state.downloadProgress);
@@ -742,17 +793,20 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
 
   const isSyncing = isSyncingPlaylistId === playlist.id;
   const totalMs = playlist.tracks.reduce((sum, t) => sum + (t.durationMs || 0), 0);
-  const isFiltered = filterText.trim().length > 0;
+  const isFiltered =
+    filterText.trim().length > 0 || sortMode !== "original" || onlyDownloaded;
+  const downloadedCount = playlist.tracks.filter(
+    (tr) => !tr.isLocal && Boolean(downloadedTracks[tr.id]),
+  ).length;
   const coverArt = resolveMediaSrc(playlist.artworkUrl);
   const coverGlowArt = resolveThumbnailSrc(playlist.artworkUrl) ?? coverArt;
 
-  const filteredTracks = isFiltered
-    ? playlist.tracks.filter(
-        (t) =>
-          t.title.toLowerCase().includes(filterText.toLowerCase()) ||
-          t.artist.toLowerCase().includes(filterText.toLowerCase()),
-      )
-    : playlist.tracks;
+  const filteredTracks = filterAndSortTracks(playlist.tracks, {
+    query: filterText,
+    sortMode,
+    onlyDownloaded,
+    downloadedIds: downloadedTracks,
+  });
 
   const handleAddLocalToPlaylist = async () => {
     const paths = await pickLocalAudioFiles();
@@ -965,21 +1019,74 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
         </div>
       )}
 
-      {/* Filtro rápido y pista sobre reordenar */}
+      {/* Filtro, ordenamiento y pista sobre reordenar */}
       {playlist.tracks.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative w-full max-w-xs">
-            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
-            <input
-              type="text"
-              value={filterText}
-              onChange={(e) => setFilterText(e.target.value)}
-              placeholder={t("main.filterPlaylist")}
-              className="bodo-input h-9 w-full rounded-full pr-3 pl-9 text-[12.5px] text-zinc-100 placeholder-zinc-500 ring-1 ring-white/[0.06] outline-none transition focus:ring-[var(--sc-accent)]/50"
-            />
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+              <input
+                type="text"
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+                placeholder={t("main.filterPlaylist")}
+                className="bodo-input h-9 w-full rounded-full pr-8 pl-9 text-[12.5px] text-zinc-100 placeholder-zinc-500 ring-1 ring-white/[0.06] outline-none transition focus:ring-[var(--sc-accent)]/50"
+              />
+              {filterText && (
+                <button
+                  type="button"
+                  onClick={() => setFilterText("")}
+                  aria-label={t("main.filterClear")}
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-full p-0.5 text-zinc-400 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <select
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as PlaylistSortMode)}
+              aria-label={t("main.sortLabel")}
+              className="bodo-input h-9 rounded-full px-3 text-[12px] font-medium text-zinc-200 ring-1 ring-white/[0.06] outline-none transition focus:ring-[var(--sc-accent)]/50"
+            >
+              <option value="original" className="bg-zinc-900 text-zinc-100">
+                {t("main.sortOriginal")}
+              </option>
+              <option value="title" className="bg-zinc-900 text-zinc-100">
+                {t("main.sortTitle")}
+              </option>
+              <option value="artist" className="bg-zinc-900 text-zinc-100">
+                {t("main.sortArtist")}
+              </option>
+              <option value="duration" className="bg-zinc-900 text-zinc-100">
+                {t("main.sortDuration")}
+              </option>
+              <option value="plays" className="bg-zinc-900 text-zinc-100">
+                {t("main.sortPlays")}
+              </option>
+            </select>
+
+            {downloadedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setOnlyDownloaded((v) => !v)}
+                className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold ring-1 transition ${
+                  onlyDownloaded
+                    ? "bg-emerald-500/20 text-emerald-200 ring-emerald-500/40"
+                    : "bg-white/[0.05] text-zinc-300 ring-white/[0.06] hover:bg-white/[0.1]"
+                }`}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>
+                  {t("main.onlyDownloaded")} ({downloadedCount})
+                </span>
+              </button>
+            )}
           </div>
+
           {!playlist.isRemotePreview && !isFiltered && playlist.tracks.length > 1 && (
-            <span className="hidden sm:inline text-[11.5px] text-zinc-500">
+            <span className="hidden lg:inline text-[11.5px] text-zinc-500">
               {t("main.dragHint")}
             </span>
           )}

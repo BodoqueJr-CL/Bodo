@@ -162,7 +162,7 @@ export function LiquidGlassBackdrop() {
       surface: activeSurface,
       accent: activeAccent,
     });
-  }, [activeBg, activeSurface, activeAccent]);
+  }, [activeBg, activeSurface, activeAccent, contextEpoch]);
 
   // Keep Liquid Glass optical tuning parameters synchronized
   useEffect(() => {
@@ -177,12 +177,13 @@ export function LiquidGlassBackdrop() {
     settings.glassRefraction,
     settings.glassDispersion,
     settings.glassGlare,
+    contextEpoch,
   ]);
 
   // Keep reduced motion synced
   useEffect(() => {
     engineRef.current?.setReducedMotion(settings.motion === "reduced");
-  }, [settings.motion]);
+  }, [settings.motion, contextEpoch]);
 
   // Sample panel geometry across layout transitions (~380ms)
   useEffect(() => {
@@ -244,7 +245,7 @@ export function LiquidGlassBackdrop() {
     return () => {
       cancelled = true;
     };
-  }, [currentTrack?.artworkUrl]);
+  }, [currentTrack?.artworkUrl, contextEpoch]);
 
   const fallbackArt = webglFailed ? resolveThumbnailSrc(currentTrack?.artworkUrl) : undefined;
 

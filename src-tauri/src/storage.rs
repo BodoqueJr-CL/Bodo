@@ -135,6 +135,34 @@ pub fn app_storage_dir(app: &AppHandle) -> Result<PathBuf, String> {
     resolve_with_flag(app).map(|(p, _)| p)
 }
 
+pub fn load_library_state(app: &AppHandle) -> Result<Option<String>, String> {
+    let path = app_storage_dir(app)?.join("library-state.json");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let content = std::fs::read_to_string(&path)
+        .map_err(|e| format!("No se pudo leer library-state.json: {e}"))?;
+    if content.trim().is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(content))
+}
+
+pub fn save_library_state(app: &AppHandle, content: &str) -> Result<(), String> {
+    let dir = app_storage_dir(app)?;
+    let _ = std::fs::create_dir_all(&dir);
+    let target = dir.join("library-state.json");
+    let tmp = dir.join("library-state.json.tmp");
+    std::fs::write(&tmp, content.as_bytes())
+        .map_err(|e| format!("No se pudo guardar library-state.json temporal: {e}"))?;
+    if target.exists() {
+        let _ = std::fs::remove_file(&target);
+    }
+    std::fs::rename(&tmp, &target)
+        .map_err(|e| format!("No se pudo actualizar library-state.json: {e}"))?;
+    Ok(())
+}
+
 pub fn get_storage_info(app: &AppHandle) -> Result<StorageInfo, String> {
     let (path, is_install_dir) = resolve_with_flag(app)?;
     let clean = crate::local_music::strip_windows_verbatim_prefix(&path.to_string_lossy());

@@ -1,9 +1,12 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex as StdMutex;
 #[cfg(not(target_os = "android"))]
 use std::sync::OnceLock;
 #[cfg(not(target_os = "android"))]
 use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use lofty::config::WriteOptions;
 use lofty::file::TaggedFileExt;
@@ -54,6 +57,85 @@ pub struct DownloadResult {
     pub bitrate_kbps: u32,
     pub skipped: bool,
     pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadedTrackEntry {
+    pub file_path: String,
+    pub format: String,
+    pub bitrate_kbps: u32,
+    pub size_bytes: u64,
+    pub downloaded_at: u64,
+}
+
+static DOWNLOAD_INDEX_LOCK: std::sync::OnceLock<StdMutex<()>> = std::sync::OnceLock::new();
+
+fn downloads_index_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = crate::storage::app_storage_dir(app)?;
+    let _ = fs::create_dir_all(&dir);
+    Ok(dir.join("downloads-index.json"))
+}
+
+fn read_index_raw(path: &Path) -> HashMap<String, DownloadedTrackEntry> {
+    if !path.is_file() {
+        return HashMap::new();
+    }
+    let Ok(raw) = fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    serde_json::from_str::<HashMap<String, DownloadedTrackEntry>>(&raw).unwrap_or_default()
+}
+
+fn write_index_raw(path: &Path, map: &HashMap<String, DownloadedTrackEntry>) {
+    let Ok(json) = serde_json::to_string(map) else {
+        return;
+    };
+    let tmp = path.with_extension("json.tmp");
+    if fs::write(&tmp, json.as_bytes()).is_ok() {
+        if path.exists() {
+            let _ = fs::remove_file(path);
+        }
+        let _ = fs::rename(&tmp, path);
+    }
+}
+
+pub fn record_downloaded_track(app: &AppHandle, track_id: &str, entry: DownloadedTrackEntry) {
+    let lock = DOWNLOAD_INDEX_LOCK.get_or_init(|| StdMutex::new(()));
+    let Ok(_guard) = lock.lock() else {
+        return;
+    };
+    let Ok(path) = downloads_index_path(app) else {
+        return;
+    };
+    let mut map = read_index_raw(&path);
+    map.insert(track_id.to_string(), entry);
+    write_index_raw(&path, &map);
+}
+
+pub fn list_downloaded_tracks(app: &AppHandle) -> Result<HashMap<String, DownloadedTrackEntry>, String> {
+    let lock = DOWNLOAD_INDEX_LOCK.get_or_init(|| StdMutex::new(()));
+    let _guard = lock
+        .lock()
+        .map_err(|_| "No se pudo bloquear el índice de descargas.".to_string())?;
+    let path = downloads_index_path(app)?;
+    let mut map = read_index_raw(&path);
+    let before = map.len();
+    map.retain(|_, entry| {
+        let p = Path::new(&entry.file_path);
+        p.is_file() && fs::metadata(p).map(|m| m.len() > 10_240).unwrap_or(false)
+    });
+    if map.len() != before {
+        write_index_raw(&path, &map);
+    }
+    Ok(map)
+}
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 pub fn normalize_mp3_bitrate(raw: Option<u32>) -> u32 {
@@ -324,10 +406,22 @@ pub async fn download_track(
             .and_then(|n| n.to_str())
             .unwrap_or("audio.mp3")
             .to_string();
+        let file_path = crate::local_music::strip_windows_verbatim_prefix(
+            &existing.to_string_lossy(),
+        );
+        record_downloaded_track(
+            app,
+            &req.id,
+            DownloadedTrackEntry {
+                file_path: file_path.clone(),
+                format: ext.clone(),
+                bitrate_kbps: target_bitrate,
+                size_bytes: size,
+                downloaded_at: now_unix_ms(),
+            },
+        );
         return Ok(DownloadResult {
-            file_path: crate::local_music::strip_windows_verbatim_prefix(
-                &existing.to_string_lossy(),
-            ),
+            file_path,
             file_name,
             mime_type: crate::ytdlp::mime_from_ext(&ext).to_string(),
             format: ext,
@@ -437,10 +531,22 @@ pub async fn download_track(
 
         try_write_tags(&dst_mp3, &req.title, &req.artist, req.album.as_deref());
         let size = fs::metadata(&dst_mp3).map(|m| m.len()).unwrap_or(0);
+        let file_path = crate::local_music::strip_windows_verbatim_prefix(
+            &dst_mp3.to_string_lossy(),
+        );
+        record_downloaded_track(
+            app,
+            &req.id,
+            DownloadedTrackEntry {
+                file_path: file_path.clone(),
+                format: "mp3".to_string(),
+                bitrate_kbps: target_bitrate,
+                size_bytes: size,
+                downloaded_at: now_unix_ms(),
+            },
+        );
         return Ok(DownloadResult {
-            file_path: crate::local_music::strip_windows_verbatim_prefix(
-                &dst_mp3.to_string_lossy(),
-            ),
+            file_path,
             file_name,
             mime_type: "audio/mpeg".to_string(),
             format: "mp3".to_string(),
@@ -462,10 +568,22 @@ pub async fn download_track(
         }
         try_write_tags(&dst_path, &req.title, &req.artist, req.album.as_deref());
         let size = fs::metadata(&dst_path).map(|m| m.len()).unwrap_or(0);
+        let file_path = crate::local_music::strip_windows_verbatim_prefix(
+            &dst_path.to_string_lossy(),
+        );
+        record_downloaded_track(
+            app,
+            &req.id,
+            DownloadedTrackEntry {
+                file_path: file_path.clone(),
+                format: src_ext.clone(),
+                bitrate_kbps: 160,
+                size_bytes: size,
+                downloaded_at: now_unix_ms(),
+            },
+        );
         Ok(DownloadResult {
-            file_path: crate::local_music::strip_windows_verbatim_prefix(
-                &dst_path.to_string_lossy(),
-            ),
+            file_path,
             file_name,
             mime_type: crate::ytdlp::mime_from_ext(&src_ext).to_string(),
             format: src_ext,

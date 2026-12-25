@@ -30,6 +30,7 @@ import {
   resolveMediaSrc,
 } from "../services/soundcloud";
 import { usePlayerStore } from "../stores/usePlayerStore";
+import { SleepTimerMenu } from "./SleepTimerMenu";
 import { SmoothSlider } from "./SmoothSlider";
 
 export function PlayerBar() {
@@ -347,6 +348,8 @@ export function PlayerBar() {
             )}
           </button>
         )}
+
+        <SleepTimerMenu placement="top" />
 
         <button
           type="button"

@@ -644,6 +644,23 @@ fn open_download_folder(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn list_downloaded_tracks(
+    app: tauri::AppHandle,
+) -> Result<std::collections::HashMap<String, downloads::DownloadedTrackEntry>, String> {
+    downloads::list_downloaded_tracks(&app)
+}
+
+#[tauri::command]
+fn load_library_state(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    storage::load_library_state(&app)
+}
+
+#[tauri::command]
+fn save_library_state(app: tauri::AppHandle, content: String) -> Result<(), String> {
+    storage::save_library_state(&app, &content)
+}
+
+#[tauri::command]
 fn get_storage_info(app: tauri::AppHandle) -> Result<storage::StorageInfo, String> {
     storage::get_storage_info(&app)
 }
@@ -998,7 +1015,10 @@ pub fn run() {
             update_discord_presence,
             get_default_download_dir,
             download_track,
-            open_download_folder
+            open_download_folder,
+            list_downloaded_tracks,
+            load_library_state,
+            save_library_state
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

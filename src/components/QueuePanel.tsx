@@ -1,4 +1,4 @@
-import { Disc3, GripVertical, History, ListMusic, X } from "lucide-react";
+import { Disc3, GripVertical, History, ListMusic, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/useI18n";
 import {
@@ -16,6 +16,8 @@ export function QueuePanel() {
   const queueTab = usePlayerStore((state) => state.queueTab);
   const queue = usePlayerStore((state) => state.queue);
   const queueIndex = usePlayerStore((state) => state.queueIndex);
+  const manualQueueCount = usePlayerStore((state) => state.manualQueueCount);
+  const repeatMode = usePlayerStore((state) => state.repeatMode);
   const history = usePlayerStore((state) => state.history);
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
@@ -23,6 +25,7 @@ export function QueuePanel() {
   const setQueueTab = usePlayerStore((state) => state.setQueueTab);
   const jumpToQueueIndex = usePlayerStore((state) => state.jumpToQueueIndex);
   const removeFromQueue = usePlayerStore((state) => state.removeFromQueue);
+  const clearQueue = usePlayerStore((state) => state.clearQueue);
   const reorderQueue = usePlayerStore((state) => state.reorderQueue);
   const playTrack = usePlayerStore((state) => state.playTrack);
 
@@ -31,7 +34,7 @@ export function QueuePanel() {
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const dragFromRef = useRef<number | null>(null);
   const dragOverRef = useRef<number | null>(null);
-  const listRef = useRef<HTMLUListElement>(null);
+  const listRef = useRef<HTMLElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -87,9 +90,31 @@ export function QueuePanel() {
         : -1;
 
   const activeTrack = activeIdx >= 0 ? queue[activeIdx] : currentTrack;
-  const upcomingEntries = queue
-    .map((track, originalIndex) => ({ track, originalIndex }))
-    .filter((entry) => entry.originalIndex !== activeIdx);
+  const upcomingEntries =
+    activeIdx >= 0
+      ? [
+          ...queue
+            .slice(activeIdx + 1)
+            .map((track, offset) => ({
+              track,
+              originalIndex: activeIdx + 1 + offset,
+            })),
+          ...(repeatMode === "all"
+            ? queue
+                .slice(0, activeIdx)
+                .map((track, idx) => ({ track, originalIndex: idx }))
+            : []),
+        ]
+      : queue.map((track, originalIndex) => ({ track, originalIndex }));
+
+  const manualStart = activeIdx >= 0 ? activeIdx + 1 : 0;
+  const manualEnd = manualStart + manualQueueCount;
+  const manualEntries = upcomingEntries.filter(
+    (entry) => entry.originalIndex >= manualStart && entry.originalIndex < manualEnd,
+  );
+  const contextEntries = upcomingEntries.filter(
+    (entry) => !(entry.originalIndex >= manualStart && entry.originalIndex < manualEnd),
+  );
 
   const activeArt = resolveThumbnailSrc(activeTrack?.artworkUrl);
   const activeFullArt = resolveMediaSrc(activeTrack?.artworkUrl);
@@ -303,124 +328,255 @@ export function QueuePanel() {
                 )}
 
                 {upcomingEntries.length > 0 && (
-                  <section>
-                    <p className="mb-1.5 px-2 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
-                      {t("player.upNext", { count: upcomingEntries.length })}
-                    </p>
-                    <ul
-                      ref={listRef}
-                      className="flex flex-col gap-0.5"
-                      style={
-                        shouldVirtualizeQueue
-                          ? { paddingTop: qPadTop, paddingBottom: qPadBottom }
-                          : undefined
-                      }
-                    >
-                      {visibleUpcoming.map(({ track, originalIndex }) => {
-                        const art = resolveThumbnailSrc(track.artworkUrl);
-                        const fullArt = resolveMediaSrc(track.artworkUrl);
-                        const isDraggingThis = dragFromIdx === originalIndex;
-                        const isDropTarget =
-                          dragOverIdx === originalIndex &&
-                          dragFromIdx !== null &&
-                          dragFromIdx !== originalIndex;
-                        const insertAfter =
-                          isDropTarget && dragFromIdx < originalIndex;
-
-                        return (
-                          <li
-                            key={`${track.id}-${originalIndex}`}
-                            data-queue-idx={originalIndex}
-                            style={
-                              shouldVirtualizeQueue
-                                ? { height: qRowHeight }
-                                : undefined
-                            }
-                            className={`group relative rounded-xl transition-opacity ${
-                              isDraggingThis ? "opacity-40 scale-[0.98]" : "opacity-100"
-                            }`}
+                  <section ref={listRef} className="flex flex-col gap-3">
+                    {manualEntries.length > 0 && (
+                      <div>
+                        <div className="mb-1.5 flex items-center justify-between px-2">
+                          <p className="text-accent-soft text-[11px] font-semibold tracking-wider uppercase">
+                            {t("queue.inYourQueue", { count: manualEntries.length })}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={clearQueue}
+                            title={t("queue.clearQueue")}
+                            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium text-zinc-400 transition hover:bg-white/[0.08] hover:text-white"
                           >
-                            {isDropTarget && !insertAfter && (
-                              <span className="bg-accent pointer-events-none absolute top-0 right-2 left-2 z-10 h-[2px] rounded-full shadow-[0_0_8px_var(--sc-accent)]" />
-                            )}
-
-                            <div className="flex h-full w-full items-center gap-1 rounded-xl px-1 py-1.5 transition-colors hover:bg-white/[0.055]">
-                              <button
-                                type="button"
-                                onPointerDown={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  dragFromRef.current = originalIndex;
-                                  dragOverRef.current = originalIndex;
-                                  setDragFromIdx(originalIndex);
-                                  setDragOverIdx(originalIndex);
-                                }}
-                                title={t("queue.dragReorder")}
-                                className="flex h-7 w-4 shrink-0 cursor-grab items-center justify-center text-zinc-600 opacity-0 transition hover:text-zinc-300 group-hover:opacity-100 active:cursor-grabbing"
+                            <Trash2 className="h-3 w-3" />
+                            <span>{t("queue.clearQueue")}</span>
+                          </button>
+                        </div>
+                        <ul className="flex flex-col gap-0.5">
+                          {manualEntries.map(({ track, originalIndex }) => {
+                            const art = resolveThumbnailSrc(track.artworkUrl);
+                            const fullArt = resolveMediaSrc(track.artworkUrl);
+                            const isDraggingThis = dragFromIdx === originalIndex;
+                            const isDropTarget =
+                              dragOverIdx === originalIndex &&
+                              dragFromIdx !== null &&
+                              dragFromIdx !== originalIndex;
+                            const insertAfter =
+                              isDropTarget && dragFromIdx < originalIndex;
+                            return (
+                              <li
+                                key={`m-${track.id}-${originalIndex}`}
+                                data-queue-idx={originalIndex}
+                                className={`group relative rounded-xl transition-opacity ${
+                                  isDraggingThis ? "opacity-40 scale-[0.98]" : "opacity-100"
+                                }`}
                               >
-                                <GripVertical className="h-3.5 w-3.5" />
-                              </button>
+                                {isDropTarget && !insertAfter && (
+                                  <span className="bg-accent pointer-events-none absolute top-0 right-2 left-2 z-10 h-[2px] rounded-full shadow-[0_0_8px_var(--sc-accent)]" />
+                                )}
+                                <div className="flex h-full w-full items-center gap-1 rounded-xl bg-white/[0.03] px-1 py-1.5 transition-colors hover:bg-white/[0.07]">
+                                  <button
+                                    type="button"
+                                    onPointerDown={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      dragFromRef.current = originalIndex;
+                                      dragOverRef.current = originalIndex;
+                                      setDragFromIdx(originalIndex);
+                                      setDragOverIdx(originalIndex);
+                                    }}
+                                    title={t("queue.dragReorder")}
+                                    className="flex h-7 w-4 shrink-0 cursor-grab items-center justify-center text-zinc-600 opacity-0 transition hover:text-zinc-300 group-hover:opacity-100 active:cursor-grabbing"
+                                  >
+                                    <GripVertical className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => jumpToQueueIndex(originalIndex)}
+                                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                                  >
+                                    <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/[0.07]">
+                                      {art ? (
+                                        <img
+                                          src={art}
+                                          alt={track.title}
+                                          width={40}
+                                          height={40}
+                                          loading="lazy"
+                                          decoding="async"
+                                          onError={(e) => {
+                                            if (fullArt && e.currentTarget.src !== fullArt) {
+                                              e.currentTarget.src = fullArt;
+                                            }
+                                          }}
+                                          className="h-full w-full object-cover"
+                                        />
+                                      ) : (
+                                        <Disc3 className="h-4 w-4 text-zinc-500" />
+                                      )}
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <p className="truncate text-[13px] font-medium text-white">
+                                        {track.title}
+                                      </p>
+                                      <p className="truncate text-[11.5px] text-zinc-400">
+                                        {track.artist}
+                                      </p>
+                                    </div>
+                                    <span className="shrink-0 pr-1.5 text-[11.5px] tabular-nums text-zinc-500 group-hover:hidden">
+                                      {formatDuration(track.durationMs)}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      removeFromQueue(originalIndex);
+                                    }}
+                                    title={t("player.removeFromQueue")}
+                                    className="mr-1 hidden shrink-0 rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white group-hover:inline-flex"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                                {isDropTarget && insertAfter && (
+                                  <span className="bg-accent pointer-events-none absolute right-2 bottom-0 left-2 z-10 h-[2px] rounded-full shadow-[0_0_8px_var(--sc-accent)]" />
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
 
-                              <button
-                                type="button"
-                                onClick={() => jumpToQueueIndex(originalIndex)}
-                                className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                    {contextEntries.length > 0 && (
+                      <div>
+                        <div className="mb-1.5 flex items-center justify-between px-2">
+                          <p className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+                            {manualEntries.length > 0
+                              ? t("queue.nextFromPlaylist", { count: contextEntries.length })
+                              : t("player.upNext", { count: contextEntries.length })}
+                          </p>
+                          {manualEntries.length === 0 && (
+                            <button
+                              type="button"
+                              onClick={clearQueue}
+                              title={t("queue.clearQueue")}
+                              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium text-zinc-400 transition hover:bg-white/[0.08] hover:text-white"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>{t("queue.clearQueue")}</span>
+                            </button>
+                          )}
+                        </div>
+                        <ul
+                          className="flex flex-col gap-0.5"
+                          style={
+                            shouldVirtualizeQueue && manualEntries.length === 0
+                              ? { paddingTop: qPadTop, paddingBottom: qPadBottom }
+                              : undefined
+                          }
+                        >
+                          {(manualEntries.length === 0 ? visibleUpcoming : contextEntries.slice(0, 120)).map(({ track, originalIndex }) => {
+                            const art = resolveThumbnailSrc(track.artworkUrl);
+                            const fullArt = resolveMediaSrc(track.artworkUrl);
+                            const isDraggingThis = dragFromIdx === originalIndex;
+                            const isDropTarget =
+                              dragOverIdx === originalIndex &&
+                              dragFromIdx !== null &&
+                              dragFromIdx !== originalIndex;
+                            const insertAfter =
+                              isDropTarget && dragFromIdx < originalIndex;
+
+                            return (
+                              <li
+                                key={`${track.id}-${originalIndex}`}
+                                data-queue-idx={originalIndex}
+                                style={
+                                  shouldVirtualizeQueue && manualEntries.length === 0
+                                    ? { height: qRowHeight }
+                                    : undefined
+                                }
+                                className={`group relative rounded-xl transition-opacity ${
+                                  isDraggingThis ? "opacity-40 scale-[0.98]" : "opacity-100"
+                                }`}
                               >
-                                <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/[0.07]">
-                                  {art ? (
-                                    <img
-                                      src={art}
-                                      alt={track.title}
-                                      width={40}
-                                      height={40}
-                                      loading="lazy"
-                                      decoding="async"
-                                      onError={(e) => {
-                                        if (fullArt && e.currentTarget.src !== fullArt) {
-                                          e.currentTarget.src = fullArt;
-                                        }
-                                      }}
-                                      className="h-full w-full object-cover"
-                                    />
-                                  ) : (
-                                    <Disc3 className="h-4 w-4 text-zinc-500" />
-                                  )}
+                                {isDropTarget && !insertAfter && (
+                                  <span className="bg-accent pointer-events-none absolute top-0 right-2 left-2 z-10 h-[2px] rounded-full shadow-[0_0_8px_var(--sc-accent)]" />
+                                )}
+
+                                <div className="flex h-full w-full items-center gap-1 rounded-xl px-1 py-1.5 transition-colors hover:bg-white/[0.055]">
+                                  <button
+                                    type="button"
+                                    onPointerDown={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      dragFromRef.current = originalIndex;
+                                      dragOverRef.current = originalIndex;
+                                      setDragFromIdx(originalIndex);
+                                      setDragOverIdx(originalIndex);
+                                    }}
+                                    title={t("queue.dragReorder")}
+                                    className="flex h-7 w-4 shrink-0 cursor-grab items-center justify-center text-zinc-600 opacity-0 transition hover:text-zinc-300 group-hover:opacity-100 active:cursor-grabbing"
+                                  >
+                                    <GripVertical className="h-3.5 w-3.5" />
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => jumpToQueueIndex(originalIndex)}
+                                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                                  >
+                                    <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/[0.07]">
+                                      {art ? (
+                                        <img
+                                          src={art}
+                                          alt={track.title}
+                                          width={40}
+                                          height={40}
+                                          loading="lazy"
+                                          decoding="async"
+                                          onError={(e) => {
+                                            if (fullArt && e.currentTarget.src !== fullArt) {
+                                              e.currentTarget.src = fullArt;
+                                            }
+                                          }}
+                                          className="h-full w-full object-cover"
+                                        />
+                                      ) : (
+                                        <Disc3 className="h-4 w-4 text-zinc-500" />
+                                      )}
+                                    </div>
+
+                                    <div className="min-w-0 flex-1">
+                                      <p className="truncate text-[13px] font-medium text-zinc-200 group-hover:text-white">
+                                        {track.title}
+                                      </p>
+                                      <p className="truncate text-[11.5px] text-zinc-400">
+                                        {track.artist}
+                                      </p>
+                                    </div>
+
+                                    <span className="shrink-0 pr-1.5 text-[11.5px] tabular-nums text-zinc-500 group-hover:hidden">
+                                      {formatDuration(track.durationMs)}
+                                    </span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      removeFromQueue(originalIndex);
+                                    }}
+                                    title={t("player.removeFromQueue")}
+                                    className="mr-1 hidden shrink-0 rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white group-hover:inline-flex"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
                                 </div>
 
-                                <div className="min-w-0 flex-1">
-                                  <p className="truncate text-[13px] font-medium text-zinc-200 group-hover:text-white">
-                                    {track.title}
-                                  </p>
-                                  <p className="truncate text-[11.5px] text-zinc-400">
-                                    {track.artist}
-                                  </p>
-                                </div>
-
-                                <span className="shrink-0 pr-1.5 text-[11.5px] tabular-nums text-zinc-500 group-hover:hidden">
-                                  {formatDuration(track.durationMs)}
-                                </span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  removeFromQueue(originalIndex);
-                                }}
-                                title={t("player.removeFromQueue")}
-                                className="mr-1 hidden shrink-0 rounded-full p-1 text-zinc-400 hover:bg-white/10 hover:text-white group-hover:inline-flex"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-
-                            {isDropTarget && insertAfter && (
-                              <span className="bg-accent pointer-events-none absolute right-2 bottom-0 left-2 z-10 h-[2px] rounded-full shadow-[0_0_8px_var(--sc-accent)]" />
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
+                                {isDropTarget && insertAfter && (
+                                  <span className="bg-accent pointer-events-none absolute right-2 bottom-0 left-2 z-10 h-[2px] rounded-full shadow-[0_0_8px_var(--sc-accent)]" />
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
                   </section>
                 )}
               </div>

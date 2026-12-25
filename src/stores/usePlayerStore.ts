@@ -38,7 +38,23 @@ import {
   stopMcpServer,
   updateMcpSnapshot,
 } from "../services/mcp";
-import { LOCALE_TAGS, resolveLanguage, translate } from "../i18n";
+import {
+  ensureLanguageLoaded,
+  LOCALE_TAGS,
+  resolveLanguage,
+  translate,
+} from "../i18n";
+import {
+  applyPinnedToTrack,
+  formatErrorMessage,
+  isTauriRuntime,
+  moveItem,
+  pushBackStack,
+  pushHistory,
+  shuffleArray,
+  type BackStackEntry,
+  type SleepTimerState,
+} from "./storeHelpers";
 import {
   buildPlaybackSnapshot,
   buildSyncPayload,
@@ -63,9 +79,13 @@ import {
 import {
   downloadSingleTrack,
   getDefaultDownloadDir,
+  listDownloadedTracks,
+  loadLibraryStateFile,
   openDownloadFolder,
   pickDownloadDestination,
+  saveLibraryStateFile,
   updateDiscordPresence,
+  type DownloadedTrackEntry,
 } from "../services/integrations";
 import {
   checkForUpdates,
@@ -171,6 +191,10 @@ interface PlayerState {
   currentTrack: Track | null;
   queue: Track[];
   queueIndex: number;
+  manualQueueCount: number;
+  currentTrackIsManual: boolean;
+  unshuffledQueue: Track[] | null;
+  playbackBackStack: BackStackEntry[];
   history: Track[];
   isPlaying: boolean;
   audioStatus: AudioStatus;
@@ -355,14 +379,28 @@ interface PlayerState {
   ) => void;
   toggleLikeTrack: (track: Track) => void;
 
+  // Downloads offline registry & Sleep Timer
+  downloadedTracks: Record<string, DownloadedTrackEntry>;
+  refreshDownloadedTracks: () => Promise<void>;
+  sleepTimer: SleepTimerState;
+  setSleepTimerMinutes: (minutes: number) => void;
+  setSleepTimerEndOfTrack: () => void;
+  clearSleepTimer: () => void;
+
   // Player actions
-  playTrack: (track: Track, queue?: Track[]) => void;
+  playTrack: (
+    track: Track,
+    queue?: Track[],
+    options?: { preserveOrder?: boolean },
+  ) => void;
   playPlaylist: (playlist: Playlist, startIndex?: number, shuffle?: boolean) => void;
   togglePlay: () => void;
   playNext: (autoEnded?: boolean, crossfadeSec?: number) => void;
   playPrevious: () => void;
   jumpToQueueIndex: (index: number) => void;
   addToQueue: (track: Track) => void;
+  playNextInQueue: (track: Track) => void;
+  clearQueue: () => void;
   removeFromQueue: (index: number) => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
   seekTo: (ratio: number) => void;
@@ -386,6 +424,7 @@ const REPEAT_CYCLE: Record<RepeatMode, RepeatMode> = {
 
 let toastSeq = 0;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let sleepTimerInterval: ReturnType<typeof setInterval> | null = null;
 let audioInitialized = false;
 let appDataInitialized = false;
 let connectRuntimeSubscribed = false;
@@ -451,7 +490,12 @@ function createSmartPersistStorage(): PersistStorage<PersistedPlayerState> {
     const item = pending;
     pending = null;
     try {
-      window.localStorage.setItem(item.name, JSON.stringify(item.value));
+      const serialized = JSON.stringify(item.value);
+      if (isTauriRuntime()) {
+        void saveLibraryStateFile(serialized).catch(() => {});
+      } else {
+        window.localStorage.setItem(item.name, serialized);
+      }
     } catch {
       // Ignore storage quota or private-mode errors.
     }
@@ -468,10 +512,28 @@ function createSmartPersistStorage(): PersistStorage<PersistedPlayerState> {
   };
 
   return {
-    getItem: (name) => {
+    getItem: async (name) => {
       if (typeof window === "undefined") return null;
       try {
-        const raw = window.localStorage.getItem(name);
+        let raw: string | null = null;
+        if (isTauriRuntime()) {
+          raw = await loadLibraryStateFile().catch(() => null);
+          if (!raw) {
+            // One-time transparent migration from legacy WebView2 localStorage
+            const legacy = window.localStorage.getItem(name);
+            if (legacy) {
+              raw = legacy;
+              await saveLibraryStateFile(legacy).catch(() => {});
+              try {
+                window.localStorage.removeItem(name);
+              } catch {
+                // Ignore cleanup failure.
+              }
+            }
+          }
+        } else {
+          raw = window.localStorage.getItem(name);
+        }
         if (!raw) return null;
         const parsed = JSON.parse(raw) as StorageValue<PersistedPlayerState>;
         if (parsed && parsed.state && typeof parsed.state === "object") {
@@ -552,33 +614,6 @@ function prefetchUpcomingTrack(
     });
 }
 
-function formatErrorMessage(error: unknown, fallback: string): string {
-  if (typeof error === "string" && error.trim()) return error;
-  if (error instanceof Error && error.message.trim()) return error.message;
-  return fallback;
-}
-
-function pushHistory(history: Track[], track: Track): Track[] {
-  const deduped = history.filter((t) => t.id !== track.id);
-  return [track, ...deduped].slice(0, 50);
-}
-
-function applyPinnedToTrack(
-  track: Track,
-  pinnedMap: Record<string, PinnedYouTubeVersion>,
-): Track {
-  const pinned = pinnedMap[track.id];
-  if (!pinned?.videoId) return track;
-  if (track.youtubeVideoId === pinned.videoId && track.youtubeVideoPinned) {
-    return track;
-  }
-  return {
-    ...track,
-    youtubeVideoId: pinned.videoId,
-    youtubeVideoPinned: true,
-  };
-}
-
 function preserveCachedYouTubeIds(
   incoming: Track[],
   existing?: Track[],
@@ -614,31 +649,6 @@ function preserveCachedYouTubeIds(
         }
       : t;
   });
-}
-
-function shuffleArray<T>(items: T[]): T[] {
-  const copy = [...items];
-  for (let i = copy.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
-
-function moveItem<T>(list: T[], fromIndex: number, toIndex: number): T[] {
-  if (
-    fromIndex === toIndex ||
-    fromIndex < 0 ||
-    toIndex < 0 ||
-    fromIndex >= list.length ||
-    toIndex >= list.length
-  ) {
-    return list;
-  }
-  const copy = [...list];
-  const [moved] = copy.splice(fromIndex, 1);
-  copy.splice(toIndex, 0, moved);
-  return copy;
 }
 
 function applyCustomLrc(
@@ -713,6 +723,10 @@ export const usePlayerStore = create<PlayerState>()(
       currentTrack: null,
       queue: [],
       queueIndex: -1,
+      manualQueueCount: 0,
+      currentTrackIsManual: false,
+      unshuffledQueue: null,
+      playbackBackStack: [],
       history: [],
       isPlaying: false,
       audioStatus: "idle",
@@ -727,6 +741,8 @@ export const usePlayerStore = create<PlayerState>()(
       playlists: [],
       localTracks: [],
       likedTracks: [],
+      downloadedTracks: {},
+      sleepTimer: { mode: "off", endsAtMs: null, remainingSec: 0 },
 
       lyrics: null,
       lyricsKey: null,
@@ -1525,6 +1541,17 @@ export const usePlayerStore = create<PlayerState>()(
           currentTrack: resolvedTrack,
           queue: finalQueue,
           queueIndex: foundIndex,
+          manualQueueCount: 0,
+          currentTrackIsManual: false,
+          unshuffledQueue: null,
+          playbackBackStack:
+            state.currentTrack && state.currentTrack.id !== resolvedTrack.id
+              ? pushBackStack(state.playbackBackStack, {
+                  track: state.currentTrack,
+                  queueIndex: state.queueIndex,
+                  wasManual: state.currentTrackIsManual,
+                })
+              : state.playbackBackStack,
           history: pushHistory(state.history, resolvedTrack),
           repeatMode: playback.repeatMode ?? state.repeatMode,
           isShuffled: playback.isShuffled ?? state.isShuffled,
@@ -1908,10 +1935,15 @@ export const usePlayerStore = create<PlayerState>()(
               }
             },
             onCrossfadeNext: (crossfadeSec) => {
-              const { queue, queueIndex, repeatMode, isShuffled } = get();
-              if (queue.length === 0 || repeatMode === "one") return false;
+              const { queue, queueIndex, repeatMode, sleepTimer } = get();
+              if (
+                queue.length === 0 ||
+                repeatMode === "one" ||
+                sleepTimer.mode === "end_of_track"
+              ) {
+                return false;
+              }
               const hasNext =
-                (isShuffled && queue.length > 1) ||
                 queueIndex + 1 < queue.length ||
                 repeatMode === "all";
               if (!hasNext) return false;
@@ -1933,6 +1965,8 @@ export const usePlayerStore = create<PlayerState>()(
                     : "Sección sin música saltada";
               get().showToast(text, "info");
             },
+            getDownloadedFilePath: (trackId) =>
+              get().downloadedTracks[trackId]?.filePath ?? null,
           },
           get().volume,
         );
@@ -1946,11 +1980,13 @@ export const usePlayerStore = create<PlayerState>()(
         setCloseToTray(settings.closeToTray);
         setWindowDecorations(!settings.customTitleBar);
         const resolvedLang = resolveLanguage(settings.language);
+        await ensureLanguageLoaded(resolvedLang);
         document.documentElement.lang = LOCALE_TAGS[resolvedLang];
         setTrayLabels(
           translate(resolvedLang, "app.trayShow"),
           translate(resolvedLang, "app.trayQuit"),
         );
+        void get().refreshDownloadedTracks();
         if (!settings.openQueueOnStart) {
           set({ isQueueOpen: false });
         }
@@ -2290,10 +2326,12 @@ export const usePlayerStore = create<PlayerState>()(
         if (partial.language !== undefined) {
           const resolvedLang = resolveLanguage(next.language);
           document.documentElement.lang = LOCALE_TAGS[resolvedLang];
-          setTrayLabels(
-            translate(resolvedLang, "app.trayShow"),
-            translate(resolvedLang, "app.trayQuit"),
-          );
+          void ensureLanguageLoaded(resolvedLang).then(() => {
+            setTrayLabels(
+              translate(resolvedLang, "app.trayShow"),
+              translate(resolvedLang, "app.trayQuit"),
+            );
+          });
         }
       },
 
@@ -2355,7 +2393,7 @@ export const usePlayerStore = create<PlayerState>()(
 
       clearHistory: () => {
         const lang = resolveLanguage(get().settings.language);
-        set({ history: [] });
+        set({ history: [], playbackBackStack: [] });
         get().showToast(translate(lang, "toast.historyCleared"), "info");
       },
 
@@ -2420,9 +2458,10 @@ export const usePlayerStore = create<PlayerState>()(
           return;
         }
         const state = get();
+        const lang = resolveLanguage(state.settings.language);
         const isAndroid = state.appInfo?.os?.toLowerCase() === "android";
         if (state.downloadProgress?.active) {
-          state.showToast("Ya hay una descarga en progreso.", "info");
+          state.showToast(translate(lang, "toast.downloadBusy"), "info");
           return;
         }
         downloadCancelRequested = false;
@@ -2447,29 +2486,48 @@ export const usePlayerStore = create<PlayerState>()(
             state.settings.downloadMp3Bitrate ?? 320,
             isAndroid,
           );
-          set({ downloadProgress: null });
+          set((s) => ({
+            downloadProgress: null,
+            downloadedTracks: {
+              ...s.downloadedTracks,
+              [track.id]: {
+                filePath: res.filePath,
+                format: res.format,
+                bitrateKbps: res.bitrateKbps,
+                sizeBytes: res.sizeBytes,
+                downloadedAt: Date.now(),
+              },
+            },
+          }));
           const fmtLabel = `${res.format.toUpperCase()} ${res.bitrateKbps} kbps`;
           get().showToast(
             res.skipped
-              ? `Ya descargada: ${res.fileName}`
-              : `Descargada (${fmtLabel}): ${res.fileName}`,
+              ? translate(lang, "toast.downloadExists", { name: res.fileName })
+              : translate(lang, "toast.downloadComplete", {
+                  format: fmtLabel,
+                  name: res.fileName,
+                }),
             res.skipped ? "info" : "success",
           );
         } catch (err) {
           set({ downloadProgress: null });
-          get().showToast(formatErrorMessage(err, "No se pudo descargar la canción."), "error");
+          get().showToast(
+            formatErrorMessage(err, translate(lang, "toast.downloadFailed")),
+            "error",
+          );
         }
       },
 
       downloadPlaylist: async (playlist, promptFolder = false) => {
+        const lang = resolveLanguage(get().settings.language);
         const downloadable = playlist.tracks.filter((t) => !t.isLocal);
         if (downloadable.length === 0) {
-          get().showToast("No hay canciones descargables en esta playlist.", "info");
+          get().showToast(translate(lang, "toast.downloadNoTracks"), "info");
           return;
         }
         const state = get();
         if (state.downloadProgress?.active) {
-          state.showToast("Ya hay una descarga en progreso.", "info");
+          state.showToast(translate(lang, "toast.downloadBusy"), "info");
           return;
         }
         const isAndroid = state.appInfo?.os?.toLowerCase() === "android";
@@ -2532,6 +2590,18 @@ export const usePlayerStore = create<PlayerState>()(
                 mp3Bitrate,
                 isAndroid,
               );
+              set((s) => ({
+                downloadedTracks: {
+                  ...s.downloadedTracks,
+                  [tr.id]: {
+                    filePath: res.filePath,
+                    format: res.format,
+                    bitrateKbps: res.bitrateKbps,
+                    sizeBytes: res.sizeBytes,
+                    downloadedAt: Date.now(),
+                  },
+                },
+              }));
               if (res.skipped) skipped += 1;
               else completed += 1;
             } catch {
@@ -2564,11 +2634,110 @@ export const usePlayerStore = create<PlayerState>()(
             "info",
           );
         } else {
+          const failedSuffix =
+            failed > 0
+              ? translate(lang, "toast.downloadFailedSuffix", { count: failed })
+              : "";
           get().showToast(
-            `Playlist lista: ${completed} descargadas, ${skipped} ya existían${failed > 0 ? `, ${failed} fallaron` : ""}.`,
+            translate(lang, "toast.downloadPlaylistDone", {
+              completed,
+              skipped,
+              failed: failedSuffix,
+            }),
             failed > 0 && completed === 0 ? "error" : "success",
           );
         }
+      },
+
+      refreshDownloadedTracks: async () => {
+        if (!isTauriRuntime()) return;
+        try {
+          const map = await listDownloadedTracks();
+          set({ downloadedTracks: map ?? {} });
+        } catch {
+          // Ignore on unsupported runtime.
+        }
+      },
+
+      setSleepTimerMinutes: (minutes) => {
+        if (sleepTimerInterval !== null) {
+          clearInterval(sleepTimerInterval);
+          sleepTimerInterval = null;
+        }
+        const clamped = Math.max(1, Math.round(minutes));
+        const endsAtMs = Date.now() + clamped * 60_000;
+        const lang = resolveLanguage(get().settings.language);
+        set({
+          sleepTimer: {
+            mode: "duration",
+            endsAtMs,
+            remainingSec: clamped * 60,
+          },
+        });
+        sleepTimerInterval = setInterval(() => {
+          const timerState = get().sleepTimer;
+          if (timerState.mode !== "duration" || !timerState.endsAtMs) {
+            if (sleepTimerInterval !== null) {
+              clearInterval(sleepTimerInterval);
+              sleepTimerInterval = null;
+            }
+            return;
+          }
+          const remainingMs = timerState.endsAtMs - Date.now();
+          if (remainingMs <= 0) {
+            if (sleepTimerInterval !== null) {
+              clearInterval(sleepTimerInterval);
+              sleepTimerInterval = null;
+            }
+            audioEngine.pause();
+            const curLang = resolveLanguage(get().settings.language);
+            set({
+              isPlaying: false,
+              audioStatus: "paused",
+              sleepTimer: { mode: "off", endsAtMs: null, remainingSec: 0 },
+            });
+            get().showToast(translate(curLang, "toast.sleepTimerDone"), "info");
+            return;
+          }
+          set({
+            sleepTimer: {
+              ...timerState,
+              remainingSec: Math.ceil(remainingMs / 1000),
+            },
+          });
+        }, 1000);
+        get().showToast(
+          translate(lang, "toast.sleepTimerSet", { minutes: clamped }),
+          "info",
+        );
+      },
+
+      setSleepTimerEndOfTrack: () => {
+        if (sleepTimerInterval !== null) {
+          clearInterval(sleepTimerInterval);
+          sleepTimerInterval = null;
+        }
+        const lang = resolveLanguage(get().settings.language);
+        set({
+          sleepTimer: {
+            mode: "end_of_track",
+            endsAtMs: null,
+            remainingSec: 0,
+          },
+        });
+        get().showToast(translate(lang, "toast.sleepTimerTrackEnd"), "info");
+      },
+
+      clearSleepTimer: () => {
+        if (sleepTimerInterval !== null) {
+          clearInterval(sleepTimerInterval);
+          sleepTimerInterval = null;
+        }
+        const lang = resolveLanguage(get().settings.language);
+        set({
+          sleepTimer: { mode: "off", endsAtMs: null, remainingSec: 0 },
+        });
+        get().showToast(translate(lang, "toast.sleepTimerOff"), "info");
       },
 
       playFromAndroidAutoId: (mediaId) => {
@@ -2623,11 +2792,12 @@ export const usePlayerStore = create<PlayerState>()(
 
       clearAudioCache: async () => {
         if (get().isClearingCache) return;
+        const lang = resolveLanguage(get().settings.language);
         set({ isClearingCache: true });
         try {
           const info = await invokeClearAudioCache();
           set({ audioCacheInfo: info, isClearingCache: false });
-          get().showToast("Caché de audio liberada", "success");
+          get().showToast(translate(lang, "toast.cacheCleared"), "success");
         } catch (error) {
           set({ isClearingCache: false });
           get().showToast(
@@ -2779,7 +2949,11 @@ export const usePlayerStore = create<PlayerState>()(
         } else {
           get().playTrack(updatedTrack);
         }
-        get().showToast(`Versión guardada para "${track.title}"`, "success");
+        const lang = resolveLanguage(get().settings.language);
+        get().showToast(
+          translate(lang, "toast.versionSaved", { title: track.title }),
+          "success",
+        );
       },
       resetTrackYouTubeVersion: (trackId) => {
         const unpatch = (t: Track): Track => {
@@ -3460,27 +3634,86 @@ export const usePlayerStore = create<PlayerState>()(
             deletedLikes: nextDeletedLikes,
           };
         });
+        const lang = resolveLanguage(get().settings.language);
         get().showToast(
-          exists ? "Quitada de Me gusta" : "Añadida a Me gusta",
+          translate(lang, exists ? "toast.likedRemoved" : "toast.likedAdded"),
           "info",
         );
       },
 
-      playTrack: (track, queue) => {
+      playTrack: (track, queue, options) => {
         get().initAudioEngine();
-        const pinnedMap = get().pinnedYouTubeVersions;
+        const stateSnapshot = get();
+        const pinnedMap = stateSnapshot.pinnedYouTubeVersions;
         const resolvedTrack = applyPinnedToTrack(track, pinnedMap);
-        const nextQueueRaw = queue && queue.length > 0 ? queue : get().queue;
+        const suppliedQueue = Boolean(queue && queue.length > 0);
+        const nextQueueRaw = suppliedQueue ? queue! : stateSnapshot.queue;
         const nextQueue = nextQueueRaw.map((t) => applyPinnedToTrack(t, pinnedMap));
         const foundIndex = nextQueue.findIndex((t) => t.id === resolvedTrack.id);
-        const finalQueue =
-          foundIndex >= 0 ? nextQueue : [resolvedTrack, ...nextQueue];
-        const finalIndex = foundIndex >= 0 ? foundIndex : 0;
+
+        let finalQueue: Track[];
+        let finalIndex: number;
+        let nextManualCount = stateSnapshot.manualQueueCount;
+        let nextCurrentIsManual = stateSnapshot.currentTrackIsManual;
+        let nextUnshuffledQueue = stateSnapshot.unshuffledQueue;
+
+        if (suppliedQueue && !options?.preserveOrder && stateSnapshot.isShuffled) {
+          const rest =
+            foundIndex >= 0
+              ? nextQueue.filter((_, idx) => idx !== foundIndex)
+              : nextQueue;
+          finalQueue = [resolvedTrack, ...shuffleArray(rest)];
+          finalIndex = 0;
+          nextManualCount = 0;
+          nextCurrentIsManual = false;
+          nextUnshuffledQueue =
+            foundIndex >= 0 ? nextQueue : [resolvedTrack, ...nextQueue];
+        } else {
+          finalQueue =
+            foundIndex >= 0 ? nextQueue : [resolvedTrack, ...nextQueue];
+          finalIndex = foundIndex >= 0 ? foundIndex : 0;
+
+          if (suppliedQueue) {
+            if (!options?.preserveOrder) {
+              nextManualCount = 0;
+              nextCurrentIsManual = false;
+              nextUnshuffledQueue = null;
+            }
+          } else if (foundIndex < 0) {
+            // Single track outside current queue inserted at index 0
+            if (stateSnapshot.queueIndex >= 0) {
+              nextManualCount = 0;
+              nextCurrentIsManual = false;
+            }
+          } else {
+            const manualStart =
+              stateSnapshot.queueIndex >= 0 ? stateSnapshot.queueIndex + 1 : 0;
+            const manualEnd = manualStart + stateSnapshot.manualQueueCount;
+            if (foundIndex >= manualStart && foundIndex < manualEnd) {
+              nextManualCount = manualEnd - foundIndex - 1;
+              nextCurrentIsManual = true;
+            } else if (foundIndex !== stateSnapshot.queueIndex) {
+              nextManualCount = 0;
+              nextCurrentIsManual = false;
+            }
+          }
+        }
 
         set((state) => ({
           currentTrack: resolvedTrack,
           queue: finalQueue,
           queueIndex: finalIndex,
+          manualQueueCount: nextManualCount,
+          currentTrackIsManual: nextCurrentIsManual,
+          unshuffledQueue: nextUnshuffledQueue,
+          playbackBackStack:
+            state.currentTrack && state.currentTrack.id !== resolvedTrack.id
+              ? pushBackStack(state.playbackBackStack, {
+                  track: state.currentTrack,
+                  queueIndex: state.queueIndex,
+                  wasManual: state.currentTrackIsManual,
+                })
+              : state.playbackBackStack,
           history: pushHistory(state.history, resolvedTrack),
           isPlaying: true,
           audioStatus: "loading",
@@ -3502,30 +3735,39 @@ export const usePlayerStore = create<PlayerState>()(
 
       playPlaylist: (playlist, startIndex, shuffle = false) => {
         if (playlist.tracks.length === 0) return;
+        const pinnedMap = get().pinnedYouTubeVersions;
+        const originalTracks = playlist.tracks.map((t) =>
+          applyPinnedToTrack(t, pinnedMap),
+        );
         let nextQueue: Track[];
         let chosen: Track;
 
         if (shuffle && (startIndex === undefined || startIndex < 0)) {
           // Aleatoriza toda la playlist incluyendo la primera canción
-          nextQueue = shuffleArray(playlist.tracks);
+          nextQueue = shuffleArray(originalTracks);
           chosen = nextQueue[0];
         } else {
           const clampedStart = Math.max(
             0,
-            Math.min(playlist.tracks.length - 1, startIndex ?? 0),
+            Math.min(originalTracks.length - 1, startIndex ?? 0),
           );
-          chosen = playlist.tracks[clampedStart];
+          chosen = originalTracks[clampedStart];
           nextQueue = shuffle
             ? [
                 chosen,
                 ...shuffleArray(
-                  playlist.tracks.filter((_, idx) => idx !== clampedStart),
+                  originalTracks.filter((_, idx) => idx !== clampedStart),
                 ),
               ]
-            : playlist.tracks;
+            : originalTracks;
         }
-        set({ isShuffled: shuffle });
-        get().playTrack(chosen, nextQueue);
+        set({
+          isShuffled: shuffle,
+          manualQueueCount: 0,
+          currentTrackIsManual: false,
+          unshuffledQueue: shuffle ? originalTracks : null,
+        });
+        get().playTrack(chosen, nextQueue, { preserveOrder: true });
       },
 
       togglePlay: () => {
@@ -3544,8 +3786,28 @@ export const usePlayerStore = create<PlayerState>()(
       },
 
       playNext: (autoEnded = false, crossfadeSec) => {
-        const { queue, queueIndex, repeatMode, isShuffled, currentTrack } = get();
+        const {
+          queue,
+          queueIndex,
+          repeatMode,
+          isShuffled,
+          currentTrack,
+          manualQueueCount,
+          currentTrackIsManual,
+          pinnedYouTubeVersions,
+        } = get();
         if (queue.length === 0) return;
+
+        if (autoEnded && get().sleepTimer.mode === "end_of_track") {
+          const lang = resolveLanguage(get().settings.language);
+          set({
+            isPlaying: false,
+            audioStatus: "paused",
+            sleepTimer: { mode: "off", endsAtMs: null, remainingSec: 0 },
+          });
+          get().showToast(translate(lang, "toast.sleepTimerDone"), "info");
+          return;
+        }
 
         if (autoEnded && repeatMode === "one" && currentTrack) {
           get().seekTo(0);
@@ -3553,27 +3815,55 @@ export const usePlayerStore = create<PlayerState>()(
           return;
         }
 
+        let nextQueue = queue;
         let nextIndex = queueIndex + 1;
-        if (isShuffled && queue.length > 1) {
-          do {
-            nextIndex = Math.floor(Math.random() * queue.length);
-          } while (nextIndex === queueIndex);
-        } else if (nextIndex >= queue.length) {
+        let nextManualCount = manualQueueCount;
+        let nextCurrentIsManual = false;
+        let wrappedShuffled = false;
+
+        if (nextIndex >= queue.length) {
           if (repeatMode === "all" || !autoEnded) {
+            if (isShuffled && queue.length > 1) {
+              const reshuffled = shuffleArray(queue);
+              if (currentTrack && reshuffled[0]?.id === currentTrack.id) {
+                const swapIdx =
+                  1 + Math.floor(Math.random() * (reshuffled.length - 1));
+                [reshuffled[0], reshuffled[swapIdx]] = [
+                  reshuffled[swapIdx],
+                  reshuffled[0],
+                ];
+              }
+              nextQueue = reshuffled;
+              wrappedShuffled = true;
+            }
             nextIndex = 0;
+            nextManualCount = 0;
           } else {
             set({ isPlaying: false, audioStatus: "paused", progress: 0, elapsedMs: 0 });
             return;
           }
+        } else if (nextManualCount > 0) {
+          nextManualCount -= 1;
+          nextCurrentIsManual = true;
         }
 
         const nextTrack = applyPinnedToTrack(
-          queue[nextIndex],
-          get().pinnedYouTubeVersions,
+          nextQueue[nextIndex],
+          pinnedYouTubeVersions,
         );
         set((state) => ({
           currentTrack: nextTrack,
+          queue: wrappedShuffled ? nextQueue : state.queue,
           queueIndex: nextIndex,
+          manualQueueCount: nextManualCount,
+          currentTrackIsManual: nextCurrentIsManual,
+          playbackBackStack: currentTrack
+            ? pushBackStack(state.playbackBackStack, {
+                track: currentTrack,
+                queueIndex,
+                wasManual: currentTrackIsManual,
+              })
+            : state.playbackBackStack,
           history: pushHistory(state.history, nextTrack),
           isPlaying: true,
           audioStatus: "loading",
@@ -3588,7 +3878,7 @@ export const usePlayerStore = create<PlayerState>()(
         }
 
         prefetchUpcomingTrack(
-          queue,
+          nextQueue,
           nextIndex,
           get().settings.audioQuality,
           (id, videoId) => get().cacheTrackYouTubeId(id, videoId),
@@ -3596,22 +3886,82 @@ export const usePlayerStore = create<PlayerState>()(
       },
 
       playPrevious: () => {
-        const { queue, queueIndex, elapsedMs } = get();
-        if (queue.length === 0) return;
+        const {
+          queue,
+          queueIndex,
+          elapsedMs,
+          playbackBackStack,
+          manualQueueCount,
+          currentTrackIsManual,
+          pinnedYouTubeVersions,
+        } = get();
+        if (queue.length === 0 && playbackBackStack.length === 0) return;
 
         if (elapsedMs > 4000) {
           get().seekTo(0);
           return;
         }
 
+        if (playbackBackStack.length > 0) {
+          const prevEntry = playbackBackStack[playbackBackStack.length - 1];
+          const nextBackStack = playbackBackStack.slice(0, -1);
+          const prevTrack = applyPinnedToTrack(
+            prevEntry.track,
+            pinnedYouTubeVersions,
+          );
+          let prevIndex = queueIndex;
+          if (
+            prevEntry.queueIndex >= 0 &&
+            prevEntry.queueIndex < queue.length &&
+            queue[prevEntry.queueIndex]?.id === prevTrack.id
+          ) {
+            prevIndex = prevEntry.queueIndex;
+          } else {
+            const foundIdx = queue.findIndex((t) => t.id === prevTrack.id);
+            if (foundIdx >= 0) prevIndex = foundIdx;
+          }
+          const nextManualCount =
+            currentTrackIsManual && prevIndex === queueIndex - 1
+              ? Math.min(
+                  Math.max(0, queue.length - (prevIndex + 1)),
+                  manualQueueCount + 1,
+                )
+              : manualQueueCount;
+
+          set((state) => ({
+            currentTrack: prevTrack,
+            queueIndex: prevIndex,
+            manualQueueCount: nextManualCount,
+            currentTrackIsManual: Boolean(prevEntry.wasManual),
+            playbackBackStack: nextBackStack,
+            history: pushHistory(state.history, prevTrack),
+            isPlaying: true,
+            audioStatus: "loading",
+            progress: 0,
+            elapsedMs: 0,
+            durationMs: prevTrack.durationMs,
+          }));
+          void audioEngine.loadAndPlay(prevTrack);
+          prefetchUpcomingTrack(
+            queue,
+            prevIndex,
+            get().settings.audioQuality,
+            (id, videoId) => get().cacheTrackYouTubeId(id, videoId),
+          );
+          return;
+        }
+
+        if (queue.length === 0) return;
+        // Respaldo determinista cuando aún no hay historial de navegación (nunca aleatorio)
         const prevIndex = queueIndex <= 0 ? queue.length - 1 : queueIndex - 1;
         const prevTrack = applyPinnedToTrack(
           queue[prevIndex],
-          get().pinnedYouTubeVersions,
+          pinnedYouTubeVersions,
         );
         set((state) => ({
           currentTrack: prevTrack,
           queueIndex: prevIndex,
+          currentTrackIsManual: false,
           history: pushHistory(state.history, prevTrack),
           isPlaying: true,
           audioStatus: "loading",
@@ -3623,14 +3973,43 @@ export const usePlayerStore = create<PlayerState>()(
       },
 
       jumpToQueueIndex: (index) => {
-        const { queue, pinnedYouTubeVersions } = get();
+        const {
+          queue,
+          queueIndex,
+          currentTrack,
+          manualQueueCount,
+          currentTrackIsManual,
+          pinnedYouTubeVersions,
+        } = get();
         const rawTrack = queue[index];
         if (!rawTrack) return;
         const track = applyPinnedToTrack(rawTrack, pinnedYouTubeVersions);
+        const manualStart = queueIndex >= 0 ? queueIndex + 1 : 0;
+        const manualEnd = manualStart + manualQueueCount;
+        let nextManualCount = manualQueueCount;
+        let nextCurrentIsManual = currentTrackIsManual;
+        if (index >= manualStart && index < manualEnd) {
+          nextManualCount = manualEnd - index - 1;
+          nextCurrentIsManual = true;
+        } else if (index !== queueIndex) {
+          nextManualCount = 0;
+          nextCurrentIsManual = false;
+        }
+
         get().initAudioEngine();
         set((state) => ({
           currentTrack: track,
           queueIndex: index,
+          manualQueueCount: nextManualCount,
+          currentTrackIsManual: nextCurrentIsManual,
+          playbackBackStack:
+            currentTrack && index !== queueIndex
+              ? pushBackStack(state.playbackBackStack, {
+                  track: currentTrack,
+                  queueIndex,
+                  wasManual: currentTrackIsManual,
+                })
+              : state.playbackBackStack,
           history: pushHistory(state.history, track),
           isPlaying: true,
           audioStatus: "loading",
@@ -3650,12 +4029,116 @@ export const usePlayerStore = create<PlayerState>()(
       },
 
       addToQueue: (track) => {
-        set((state) => ({ queue: [...state.queue, track] }));
-        get().showToast(`Añadida a la cola: "${track.title}"`, "info");
+        const pinnedTrack = applyPinnedToTrack(
+          track,
+          get().pinnedYouTubeVersions,
+        );
+        let shouldPrefetch = false;
+        set((state) => {
+          const manualStart =
+            state.queueIndex >= 0 ? state.queueIndex + 1 : 0;
+          const insertAt = Math.max(
+            0,
+            Math.min(state.queue.length, manualStart + state.manualQueueCount),
+          );
+          if (state.manualQueueCount === 0) {
+            shouldPrefetch = true;
+          }
+          const nextQueue = [
+            ...state.queue.slice(0, insertAt),
+            pinnedTrack,
+            ...state.queue.slice(insertAt),
+          ];
+          return {
+            queue: nextQueue,
+            manualQueueCount: state.manualQueueCount + 1,
+          };
+        });
+        if (shouldPrefetch) {
+          const s = get();
+          prefetchUpcomingTrack(
+            s.queue,
+            s.queueIndex,
+            s.settings.audioQuality,
+            (id, videoId) => get().cacheTrackYouTubeId(id, videoId),
+          );
+        }
+        const lang = resolveLanguage(get().settings.language);
+        get().showToast(
+          translate(lang, "toast.addedToQueue", { title: track.title }),
+          "info",
+        );
+      },
+
+      playNextInQueue: (track) => {
+        const pinnedTrack = applyPinnedToTrack(
+          track,
+          get().pinnedYouTubeVersions,
+        );
+        set((state) => {
+          const insertAt = Math.max(
+            0,
+            Math.min(
+              state.queue.length,
+              state.queueIndex >= 0 ? state.queueIndex + 1 : 0,
+            ),
+          );
+          const nextQueue = [
+            ...state.queue.slice(0, insertAt),
+            pinnedTrack,
+            ...state.queue.slice(insertAt),
+          ];
+          return {
+            queue: nextQueue,
+            manualQueueCount: state.manualQueueCount + 1,
+          };
+        });
+        const s = get();
+        prefetchUpcomingTrack(
+          s.queue,
+          s.queueIndex,
+          s.settings.audioQuality,
+          (id, videoId) => get().cacheTrackYouTubeId(id, videoId),
+        );
+        const lang = resolveLanguage(s.settings.language);
+        get().showToast(
+          translate(lang, "toast.playingNext", { title: track.title }),
+          "info",
+        );
+      },
+
+      clearQueue: () => {
+        const lang = resolveLanguage(get().settings.language);
+        set((state) => {
+          if (state.currentTrack) {
+            return {
+              queue: [state.currentTrack],
+              queueIndex: 0,
+              manualQueueCount: 0,
+              currentTrackIsManual: false,
+              unshuffledQueue: null,
+            };
+          }
+          return {
+            queue: [],
+            queueIndex: -1,
+            manualQueueCount: 0,
+            currentTrackIsManual: false,
+            unshuffledQueue: null,
+          };
+        });
+        get().showToast(translate(lang, "toast.queueCleared"), "info");
       },
 
       removeFromQueue: (index) => {
         set((state) => {
+          const removed = state.queue[index];
+          if (!removed) return state;
+          const manualStart =
+            state.queueIndex >= 0 ? state.queueIndex + 1 : 0;
+          const manualEnd = manualStart + state.manualQueueCount;
+          const isManual = index >= manualStart && index < manualEnd;
+
           const nextQueue = state.queue.filter((_, i) => i !== index);
           let nextIndex = state.queueIndex;
           if (index < state.queueIndex) {
@@ -3663,7 +4146,34 @@ export const usePlayerStore = create<PlayerState>()(
           } else if (index === state.queueIndex) {
             nextIndex = Math.min(nextIndex, nextQueue.length - 1);
           }
-          return { queue: nextQueue, queueIndex: nextIndex };
+
+          const nextManualStart = nextIndex >= 0 ? nextIndex + 1 : 0;
+          const maxManual = Math.max(0, nextQueue.length - nextManualStart);
+          const nextManualCount = Math.min(
+            maxManual,
+            isManual
+              ? Math.max(0, state.manualQueueCount - 1)
+              : state.manualQueueCount,
+          );
+
+          let nextUnshuffledQueue = state.unshuffledQueue;
+          if (!isManual && state.unshuffledQueue) {
+            const ri = state.unshuffledQueue.findIndex(
+              (t) => t.id === removed.id,
+            );
+            if (ri >= 0) {
+              nextUnshuffledQueue = state.unshuffledQueue.filter(
+                (_, i) => i !== ri,
+              );
+            }
+          }
+
+          return {
+            queue: nextQueue,
+            queueIndex: nextIndex,
+            manualQueueCount: nextManualCount,
+            unshuffledQueue: nextUnshuffledQueue,
+          };
         });
       },
 
@@ -3671,6 +4181,13 @@ export const usePlayerStore = create<PlayerState>()(
         set((state) => {
           const nextQueue = moveItem(state.queue, fromIndex, toIndex);
           if (nextQueue === state.queue) return state;
+
+          const manualStart =
+            state.queueIndex >= 0 ? state.queueIndex + 1 : 0;
+          const manualEnd = manualStart + state.manualQueueCount;
+          const fromInManual =
+            fromIndex >= manualStart && fromIndex < manualEnd;
+          const toInManual = toIndex >= manualStart && toIndex < manualEnd;
 
           let nextQueueIndex = state.queueIndex;
           if (state.queueIndex === fromIndex) {
@@ -3681,7 +4198,21 @@ export const usePlayerStore = create<PlayerState>()(
             nextQueueIndex += 1;
           }
 
-          return { queue: nextQueue, queueIndex: nextQueueIndex };
+          let nextManualCount = state.manualQueueCount;
+          if (fromInManual && !toInManual) {
+            nextManualCount = Math.max(0, nextManualCount - 1);
+          } else if (!fromInManual && toInManual) {
+            nextManualCount += 1;
+          }
+          const nextManualStart = nextQueueIndex >= 0 ? nextQueueIndex + 1 : 0;
+          const maxManual = Math.max(0, nextQueue.length - nextManualStart);
+          nextManualCount = Math.min(maxManual, nextManualCount);
+
+          return {
+            queue: nextQueue,
+            queueIndex: nextQueueIndex,
+            manualQueueCount: nextManualCount,
+          };
         });
       },
 
@@ -3735,8 +4266,98 @@ export const usePlayerStore = create<PlayerState>()(
       cycleRepeat: () =>
         set((state) => ({ repeatMode: REPEAT_CYCLE[state.repeatMode] })),
 
-      toggleShuffle: () =>
-        set((state) => ({ isShuffled: !state.isShuffled })),
+      toggleShuffle: () => {
+        let shouldPrefetch = false;
+        set((state) => {
+          if (!state.isShuffled) {
+            // Activar aleatorio: preserva intacta la cola manual y mezcla solo lo que sigue
+            if (state.queue.length <= 1) {
+              return { isShuffled: true };
+            }
+            const activeIdx = state.queueIndex;
+            const manualStart = activeIdx >= 0 ? activeIdx + 1 : 0;
+            const manualEnd = Math.min(
+              state.queue.length,
+              manualStart + state.manualQueueCount,
+            );
+            const prefix = activeIdx >= 0 ? state.queue.slice(0, activeIdx + 1) : [];
+            const manualSlice = state.queue.slice(manualStart, manualEnd);
+            const tail = state.queue.slice(manualEnd);
+            if (manualSlice.length === 0 && tail.length > 0) {
+              shouldPrefetch = true;
+            }
+            return {
+              isShuffled: true,
+              queue: [...prefix, ...manualSlice, ...shuffleArray(tail)],
+              unshuffledQueue: [...prefix, ...tail],
+            };
+          }
+
+          // Desactivar aleatorio: restaura el orden original conservando la cola manual
+          if (!state.unshuffledQueue || state.unshuffledQueue.length === 0) {
+            return { isShuffled: false, unshuffledQueue: null };
+          }
+          const manualStart = state.queueIndex >= 0 ? state.queueIndex + 1 : 0;
+          const manualEnd = Math.min(
+            state.queue.length,
+            manualStart + state.manualQueueCount,
+          );
+          const manualSlice = state.queue.slice(manualStart, manualEnd);
+          let nextQueue: Track[];
+          let nextIndex = state.queueIndex;
+
+          if (state.currentTrack && !state.currentTrackIsManual) {
+            const origIdx = state.unshuffledQueue.findIndex(
+              (t) => t.id === state.currentTrack!.id,
+            );
+            if (origIdx >= 0) {
+              nextQueue = [
+                ...state.unshuffledQueue.slice(0, origIdx + 1),
+                ...manualSlice,
+                ...state.unshuffledQueue.slice(origIdx + 1),
+              ];
+              nextIndex = origIdx;
+            } else {
+              nextQueue = [
+                state.currentTrack,
+                ...manualSlice,
+                ...state.unshuffledQueue,
+              ];
+              nextIndex = 0;
+            }
+          } else if (state.currentTrack) {
+            nextQueue = [
+              state.currentTrack,
+              ...manualSlice,
+              ...state.unshuffledQueue,
+            ];
+            nextIndex = 0;
+          } else {
+            nextQueue = [...manualSlice, ...state.unshuffledQueue];
+            nextIndex = -1;
+          }
+
+          if (manualSlice.length === 0) {
+            shouldPrefetch = true;
+          }
+          return {
+            isShuffled: false,
+            queue: nextQueue,
+            queueIndex: nextIndex,
+            manualQueueCount: manualSlice.length,
+            unshuffledQueue: null,
+          };
+        });
+        if (shouldPrefetch) {
+          const s = get();
+          prefetchUpcomingTrack(
+            s.queue,
+            s.queueIndex,
+            s.settings.audioQuality,
+            (id, videoId) => get().cacheTrackYouTubeId(id, videoId),
+          );
+        }
+      },
     }),
     {
       name: "bodo-storage-v1",

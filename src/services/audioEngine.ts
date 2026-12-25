@@ -1,6 +1,14 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
-import Hls from "hls.js";
+import type Hls from "hls.js";
 import type { AppSettings, AudioQuality, SkipSegment, Track } from "../types/music";
+
+let hlsCtorPromise: Promise<typeof Hls> | null = null;
+function loadHlsConstructor(): Promise<typeof Hls> {
+  if (!hlsCtorPromise) {
+    hlsCtorPromise = import("hls.js").then((mod) => mod.default);
+  }
+  return hlsCtorPromise;
+}
 import {
   getYouTubeSkipSegments,
   resolveMediaSrc,
@@ -24,6 +32,7 @@ export interface AudioCallbacks {
   onResolvedYouTubeId?: (trackId: string, videoId: string) => void;
   onBackendChange?: (backend: "html" | "youtube") => void;
   onSegmentSkipped?: (kind: "intro" | "outro" | "segment") => void;
+  getDownloadedFilePath?: (trackId: string) => string | null;
 }
 
 type AudioSettingsSlice = Pick<
@@ -841,90 +850,94 @@ class AudioEngine {
       this.applyDeckOutputGain(deck);
     }
 
-    if (isHls && Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        maxBufferLength: this.lowRamBuffer ? 10 : 20,
-        maxMaxBufferLength: this.lowRamBuffer ? 20 : 40,
-        backBufferLength: this.lowRamBuffer ? 4 : 8,
-      });
-      deck.hls = hls;
+    if (isHls) {
+      const HlsCtor = await loadHlsConstructor();
+      if (token !== this.loadToken || deck !== this.activeDeck) return false;
+      if (HlsCtor.isSupported()) {
+        const hls = new HlsCtor({
+          enableWorker: true,
+          lowLatencyMode: false,
+          maxBufferLength: this.lowRamBuffer ? 10 : 20,
+          maxMaxBufferLength: this.lowRamBuffer ? 20 : 40,
+          backBufferLength: this.lowRamBuffer ? 4 : 8,
+        });
+        deck.hls = hls;
 
-      return await new Promise<boolean>((resolve) => {
-        let settled = false;
-        const finish = (ok: boolean) => {
-          if (!settled) {
-            settled = true;
-            resolve(ok);
-          }
-        };
+        return await new Promise<boolean>((resolve) => {
+          let settled = false;
+          const finish = (ok: boolean) => {
+            if (!settled) {
+              settled = true;
+              resolve(ok);
+            }
+          };
 
-        hls.on(Hls.Events.ERROR, (_event, data) => {
-          if (token !== this.loadToken || deck !== this.activeDeck) {
-            finish(false);
-            return;
-          }
-          if (data.fatal) {
-            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-              hls.startLoad();
-            } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-              hls.recoverMediaError();
-            } else {
-              this.destroyDeckHls(deck);
-              if (deck.viaYtDlp && !deck.retryAttempted && deck.track) {
-                deck.retryAttempted = true;
-                void this.retryYtDlpFresh(deck, deck.track, token);
+          hls.on(HlsCtor.Events.ERROR, (_event, data) => {
+            if (token !== this.loadToken || deck !== this.activeDeck) {
+              finish(false);
+              return;
+            }
+            if (data.fatal) {
+              if (data.type === HlsCtor.ErrorTypes.NETWORK_ERROR) {
+                hls.startLoad();
+              } else if (data.type === HlsCtor.ErrorTypes.MEDIA_ERROR) {
+                hls.recoverMediaError();
+              } else {
+                this.destroyDeckHls(deck);
+                if (deck.viaYtDlp && !deck.retryAttempted && deck.track) {
+                  deck.retryAttempted = true;
+                  void this.retryYtDlpFresh(deck, deck.track, token);
+                  finish(false);
+                  return;
+                }
+                this.callbacks?.onError(
+                  "No se pudo decodificar este stream de audio.",
+                );
                 finish(false);
-                return;
               }
-              this.callbacks?.onError(
-                "No se pudo decodificar este stream de audio.",
-              );
+            }
+          });
+
+          hls.on(HlsCtor.Events.MANIFEST_PARSED, () => {
+            if (token !== this.loadToken || deck !== this.activeDeck) {
+              finish(false);
+              return;
+            }
+            deck.audio.playbackRate = this.currentPlaybackRate;
+            this.applyPendingSeekIfReady(deck);
+            this.resumeContextIfNeeded();
+            if (deck.pendingAutoPlay) {
+              void deck.audio
+                .play()
+                .then(() => finish(true))
+                .catch(() => {
+                  this.callbacks?.onPause();
+                  finish(false);
+                });
+            } else {
+              this.callbacks?.onPause();
               finish(false);
             }
-          }
-        });
+          });
 
-        hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          if (token !== this.loadToken || deck !== this.activeDeck) {
-            finish(false);
-            return;
-          }
-          deck.audio.playbackRate = this.currentPlaybackRate;
-          this.applyPendingSeekIfReady(deck);
-          this.resumeContextIfNeeded();
-          if (deck.pendingAutoPlay) {
-            void deck.audio
-              .play()
-              .then(() => finish(true))
-              .catch(() => {
-                this.callbacks?.onPause();
-                finish(false);
-              });
-          } else {
-            this.callbacks?.onPause();
-            finish(false);
-          }
+          hls.loadSource(url);
+          hls.attachMedia(deck.audio);
         });
-
-        hls.loadSource(url);
-        hls.attachMedia(deck.audio);
-      });
-    } else {
-      deck.audio.preload = "auto";
-      deck.audio.src = url;
-      deck.audio.load();
-      deck.audio.playbackRate = this.currentPlaybackRate;
-      this.applyPendingSeekIfReady(deck);
-      this.resumeContextIfNeeded();
-      if (deck.pendingAutoPlay) {
-        await deck.audio.play();
-        return true;
-      } else {
-        this.callbacks?.onPause();
-        return false;
       }
+    }
+
+    deck.audio.preload = "auto";
+    deck.audio.src = url;
+    deck.audio.load();
+    deck.audio.playbackRate = this.currentPlaybackRate;
+    this.applyPendingSeekIfReady(deck);
+    this.resumeContextIfNeeded();
+    if (deck.pendingAutoPlay) {
+      await deck.audio.play();
+      return true;
+    } else {
+      this.callbacks?.onPause();
+      return false;
     }
   }
 
@@ -934,6 +947,23 @@ class AudioEngine {
     token: number,
     isCrossfadeIncoming: boolean,
   ): Promise<boolean> {
+    if (!track.isLocal) {
+      const downloadedPath = this.callbacks?.getDownloadedFilePath?.(track.id);
+      if (downloadedPath) {
+        const localUrl = convertFileSrc(downloadedPath);
+        if (token !== this.loadToken || deck !== this.activeDeck) return false;
+        deck.viaYtDlp = false;
+        deck.retryAttempted = false;
+        return await this.playHtmlStreamOnDeck(
+          deck,
+          localUrl,
+          false,
+          token,
+          isCrossfadeIncoming,
+        );
+      }
+    }
+
     if (usesYouTubePlayback(track)) {
       const resolved = await resolveYouTubeAudioStream(
         track.title,

@@ -55,6 +55,28 @@ export async function getDefaultDownloadDir(): Promise<string> {
   return invoke<string>("get_default_download_dir");
 }
 
+export interface DownloadedTrackEntry {
+  filePath: string;
+  format: string;
+  bitrateKbps: number;
+  sizeBytes: number;
+  downloadedAt: number;
+}
+
+export async function listDownloadedTracks(): Promise<
+  Record<string, DownloadedTrackEntry>
+> {
+  return invoke<Record<string, DownloadedTrackEntry>>("list_downloaded_tracks");
+}
+
+export async function loadLibraryStateFile(): Promise<string | null> {
+  return invoke<string | null>("load_library_state");
+}
+
+export async function saveLibraryStateFile(content: string): Promise<void> {
+  return invoke("save_library_state", { content });
+}
+
 export async function openDownloadFolder(path: string): Promise<void> {
   return invoke("open_download_folder", { path });
 }

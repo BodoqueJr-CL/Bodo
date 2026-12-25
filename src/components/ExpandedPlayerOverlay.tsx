@@ -31,6 +31,7 @@ import {
 import { usePlayerStore } from "../stores/usePlayerStore";
 import { EqualizerBars } from "./BrandLogo";
 import { LyricsView } from "./LyricsView";
+import { SleepTimerMenu } from "./SleepTimerMenu";
 import { SmoothSlider } from "./SmoothSlider";
 
 type OverlayPanel = "player" | "lyrics" | "queue";
@@ -99,9 +100,22 @@ export function ExpandedPlayerOverlay() {
     queueIndex >= 0 && queueIndex < queue.length
       ? queueIndex
       : queue.findIndex((t) => t.id === currentTrack.id);
-  const upcomingEntries = queue
-    .map((track, originalIndex) => ({ track, originalIndex }))
-    .filter((entry) => entry.originalIndex !== activeIdx);
+  const upcomingEntries =
+    activeIdx >= 0
+      ? [
+          ...queue
+            .slice(activeIdx + 1)
+            .map((track, offset) => ({
+              track,
+              originalIndex: activeIdx + 1 + offset,
+            })),
+          ...(repeatMode === "all"
+            ? queue
+                .slice(0, activeIdx)
+                .map((track, idx) => ({ track, originalIndex: idx }))
+            : []),
+        ]
+      : queue.map((track, originalIndex) => ({ track, originalIndex }));
 
   return (
     <div
@@ -139,6 +153,10 @@ export function ExpandedPlayerOverlay() {
         </span>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="inline-flex h-9 items-center rounded-full bg-white/[0.09] px-1">
+            <SleepTimerMenu placement="bottom" compact />
+          </div>
+
           <button
             type="button"
             onClick={() => setConnectModalOpen(true)}
