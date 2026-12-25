@@ -837,6 +837,12 @@ async fn start_mcp_server(
     require_auth: bool,
     token: Option<String>,
 ) -> Result<mcp::McpServerInfo, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (app, sc_state, mcp_state, port, require_auth, token);
+        return Err("El servidor MCP solo está disponible en escritorio.".to_string());
+    }
+    #[cfg(not(target_os = "android"))]
     mcp_state
         .start_server(app, sc_state.inner().clone(), port, require_auth, token)
         .await

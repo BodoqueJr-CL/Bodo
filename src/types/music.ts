@@ -284,6 +284,7 @@ export interface AppSettings {
   glassRefraction: number;
   glassDispersion: number;
   glassGlare: number;
+  appearanceUpdatedAt?: number;
 }
 
 export const EQ_PRESETS: Record<Exclude<EqPreset, "custom">, [number, number, number, number, number]> = {
@@ -330,6 +331,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   glassRefraction: 100,
   glassDispersion: 50,
   glassGlare: 50,
+  appearanceUpdatedAt: 0,
 };
 
 export type RepeatMode = "off" | "all" | "one";

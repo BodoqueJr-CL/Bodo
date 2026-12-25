@@ -2,6 +2,10 @@ use std::net::IpAddr;
 use std::path::Path;
 
 use reqwest::Url;
+use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use ring::agreement::{self, EphemeralPrivateKey, UnparsedPublicKey, X25519};
+use ring::hkdf::{HKDF_SHA256, Salt};
+use ring::rand::SystemRandom;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -66,11 +70,198 @@ pub fn constant_time_eq(a: &str, b: &str) -> bool {
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(digest.len() * 2);
-    for b in digest {
+    hex_encode(digest.as_slice())
+}
+
+pub fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
         out.push_str(&format!("{b:02x}"));
     }
     out
+}
+
+pub fn hex_decode(raw: &str) -> Result<Vec<u8>, String> {
+    let s = raw.trim();
+    if s.len() % 2 != 0 {
+        return Err("Longitud hexadecimal inválida.".to_string());
+    }
+    let mut out = Vec::with_capacity(s.len() / 2);
+    let bytes = s.as_bytes();
+    let val = |b: u8| -> Result<u8, String> {
+        match b {
+            b'0'..=b'9' => Ok(b - b'0'),
+            b'a'..=b'f' => Ok(b - b'a' + 10),
+            b'A'..=b'F' => Ok(b - b'A' + 10),
+            _ => Err("Carácter hexadecimal inválido.".to_string()),
+        }
+    };
+    let mut i = 0;
+    while i < bytes.len() {
+        let hi = val(bytes[i])?;
+        let lo = val(bytes[i + 1])?;
+        out.push((hi << 4) | lo);
+        i += 2;
+    }
+    Ok(out)
+}
+
+pub fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !matches!(b, b' ' | b'\r' | b'\n' | b'\t'))
+        .collect();
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    if clean.len() % 4 != 0 {
+        return Err("Longitud Base64 inválida.".to_string());
+    }
+    let val = |b: u8| -> Result<u8, String> {
+        match b {
+            b'A'..=b'Z' => Ok(b - b'A'),
+            b'a'..=b'z' => Ok(b - b'a' + 26),
+            b'0'..=b'9' => Ok(b - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err("Carácter Base64 inválido.".to_string()),
+        }
+    };
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    for chunk in clean.chunks(4) {
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        let c = if chunk[2] == b'=' { 0 } else { val(chunk[2])? };
+        let d = if chunk[3] == b'=' { 0 } else { val(chunk[3])? };
+        let triple = ((a as u32) << 18) | ((b as u32) << 12) | ((c as u32) << 6) | (d as u32);
+        out.push(((triple >> 16) & 0xff) as u8);
+        if chunk[2] != b'=' {
+            out.push(((triple >> 8) & 0xff) as u8);
+        }
+        if chunk[3] != b'=' {
+            out.push((triple & 0xff) as u8);
+        }
+    }
+    Ok(out)
+}
+
+struct AesKeyType;
+impl ring::hkdf::KeyType for AesKeyType {
+    fn len(&self) -> usize {
+        32
+    }
+}
+
+pub fn derive_key_hkdf_sha256(ikm: &[u8], salt_bytes: &[u8], info: &[u8]) -> Result<[u8; 32], String> {
+    let salt = Salt::new(HKDF_SHA256, salt_bytes);
+    let prk = salt.extract(ikm);
+    let info_slice = [info];
+    let okm = prk
+        .expand(&info_slice, AesKeyType)
+        .map_err(|_| "No se pudo derivar la clave criptográfica.".to_string())?;
+    let mut key = [0u8; 32];
+    okm.fill(&mut key)
+        .map_err(|_| "No se pudo completar la derivación de clave.".to_string())?;
+    Ok(key)
+}
+
+pub fn derive_sync_key_id(token: &str) -> String {
+    let mut data = Vec::with_capacity(token.len() + 24);
+    data.extend_from_slice(b"bodo-connect-kid-v3:");
+    data.extend_from_slice(token.as_bytes());
+    let full = sha256_hex(&data);
+    full[..16].to_string()
+}
+
+pub fn derive_sync_aead_key(token: &str) -> Result<[u8; 32], String> {
+    derive_key_hkdf_sha256(token.as_bytes(), b"bodo-connect-v3-salt", b"aes-256-gcm-key")
+}
+
+pub fn aead_seal_aes256_gcm(
+    key_bytes: &[u8; 32],
+    nonce_bytes: &[u8; 12],
+    aad_bytes: &[u8],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, String> {
+    let unbound = UnboundKey::new(&AES_256_GCM, key_bytes)
+        .map_err(|_| "Error iniciando cifrado AES-256-GCM.".to_string())?;
+    let key = LessSafeKey::new(unbound);
+    let nonce = Nonce::assume_unique_for_key(*nonce_bytes);
+    let mut buf = plaintext.to_vec();
+    key.seal_in_place_append_tag(nonce, Aad::from(aad_bytes), &mut buf)
+        .map_err(|_| "Error cifrando datos de sincronización.".to_string())?;
+    Ok(buf)
+}
+
+pub fn aead_open_aes256_gcm(
+    key_bytes: &[u8; 32],
+    nonce_bytes: &[u8; 12],
+    aad_bytes: &[u8],
+    ciphertext_and_tag: &[u8],
+) -> Result<Vec<u8>, String> {
+    if ciphertext_and_tag.len() < 16 {
+        return Err("Mensaje cifrado inválido.".to_string());
+    }
+    let unbound = UnboundKey::new(&AES_256_GCM, key_bytes)
+        .map_err(|_| "Error iniciando descifrado AES-256-GCM.".to_string())?;
+    let key = LessSafeKey::new(unbound);
+    let nonce = Nonce::assume_unique_for_key(*nonce_bytes);
+    let mut buf = ciphertext_and_tag.to_vec();
+    let plain = key
+        .open_in_place(nonce, Aad::from(aad_bytes), &mut buf)
+        .map_err(|_| "Falló la autenticación del mensaje cifrado.".to_string())?;
+    Ok(plain.to_vec())
+}
+
+pub fn generate_x25519_keypair() -> Result<(EphemeralPrivateKey, [u8; 32]), String> {
+    let rng = SystemRandom::new();
+    let priv_key = EphemeralPrivateKey::generate(&X25519, &rng)
+        .map_err(|_| "No se pudo generar clave efímera X25519.".to_string())?;
+    let pub_key = priv_key
+        .compute_public_key()
+        .map_err(|_| "No se pudo calcular clave pública X25519.".to_string())?;
+    let mut pub_bytes = [0u8; 32];
+    pub_bytes.copy_from_slice(pub_key.as_ref());
+    Ok((priv_key, pub_bytes))
+}
+
+pub fn derive_x25519_pair_key(
+    priv_key: EphemeralPrivateKey,
+    peer_pub_bytes: &[u8],
+    pin: &str,
+) -> Result<[u8; 32], String> {
+    if peer_pub_bytes.len() != 32 {
+        return Err("Clave pública X25519 inválida.".to_string());
+    }
+    let peer_pub = UnparsedPublicKey::new(&X25519, peer_pub_bytes);
+    agreement::agree_ephemeral(priv_key, &peer_pub, |shared| {
+        derive_key_hkdf_sha256(shared, pin.as_bytes(), b"bodo-pair-v3-aes256gcm")
+    })
+    .map_err(|_| "No se pudo completar el intercambio de claves X25519.".to_string())?
 }
 
 /// Atomically replaces `dst` with `tmp` without removing `dst` first on Windows.

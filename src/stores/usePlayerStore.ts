@@ -2315,7 +2315,28 @@ export const usePlayerStore = createStore<PlayerState>()(
         set({ activeView: "settings", settingsTab: tab }),
 
       updateSettings: (partial) => {
+        const APPEARANCE_KEYS: (keyof AppSettings)[] = [
+          "appTheme",
+          "accentColor",
+          "dynamicAccent",
+          "customBgColor",
+          "customSurfaceColor",
+          "density",
+          "motion",
+          "ambientGlow",
+          "showHeroBanner",
+          "glassBlur",
+          "glassRefraction",
+          "glassDispersion",
+          "glassGlare",
+        ];
+        const touchedAppearance = APPEARANCE_KEYS.some(
+          (k) => partial[k] !== undefined,
+        );
         const next: AppSettings = { ...get().settings, ...partial };
+        if (touchedAppearance && partial.appearanceUpdatedAt === undefined) {
+          next.appearanceUpdatedAt = Date.now();
+        }
         if (partial.autoInstallUpdates === true) {
           next.autoCheckUpdates = true;
         }
@@ -2379,7 +2400,7 @@ export const usePlayerStore = createStore<PlayerState>()(
       },
 
       resetSettings: () => {
-        const defaults = { ...DEFAULT_SETTINGS };
+        const defaults = { ...DEFAULT_SETTINGS, appearanceUpdatedAt: Date.now() };
         const lang = resolveLanguage(defaults.language);
         set({ settings: defaults, dynamicAccentColor: null });
         applyThemeAttributes(defaults, null);
@@ -4421,7 +4442,21 @@ export const usePlayerStore = createStore<PlayerState>()(
               ? (rawTheme as AppThemeId)
               : DEFAULT_SETTINGS.appTheme;
 
+        const persistedAppearanceTs =
+          typeof persisted.settings?.appearanceUpdatedAt === "number" &&
+          Number.isFinite(persisted.settings.appearanceUpdatedAt)
+            ? persisted.settings.appearanceUpdatedAt
+            : 0;
+        const liveAppearanceTs =
+          typeof currentState.settings?.appearanceUpdatedAt === "number" &&
+          Number.isFinite(currentState.settings.appearanceUpdatedAt)
+            ? currentState.settings.appearanceUpdatedAt
+            : 0;
+        const keepLiveAppearance =
+          liveAppearanceTs > 0 && liveAppearanceTs > persistedAppearanceTs;
+
         const isOldGlassDefaults =
+          persistedAppearanceTs === 0 &&
           persisted.settings?.glassBlur === 14 &&
           persisted.settings?.glassRefraction === 55 &&
           persisted.settings?.glassDispersion === 35 &&
@@ -4485,43 +4520,63 @@ export const usePlayerStore = createStore<PlayerState>()(
           history: (persisted.history ?? currentState.history).map(hydrateYt),
           localTracks: persisted.localTracks ?? [],
           matchEngineVersion: 3,
-          settings: {
-            ...DEFAULT_SETTINGS,
-            ...(persisted.settings ?? {}),
-            appTheme: migratedTheme,
-            accentColor:
-              typeof persisted.settings?.accentColor === "string" &&
-              persisted.settings.accentColor.trim()
-                ? persisted.settings.accentColor
-                : DEFAULT_SETTINGS.accentColor,
-            dynamicAccent: persisted.settings?.dynamicAccent ?? false,
-            customBgColor: persisted.settings?.customBgColor ?? null,
-            customSurfaceColor: persisted.settings?.customSurfaceColor ?? null,
-            glassBlur: isOldGlassDefaults
-              ? DEFAULT_SETTINGS.glassBlur
-              : typeof persisted.settings?.glassBlur === "number" &&
-                  Number.isFinite(persisted.settings.glassBlur)
-                ? persisted.settings.glassBlur
-                : DEFAULT_SETTINGS.glassBlur,
-            glassRefraction: isOldGlassDefaults
-              ? DEFAULT_SETTINGS.glassRefraction
-              : typeof persisted.settings?.glassRefraction === "number" &&
-                  Number.isFinite(persisted.settings.glassRefraction)
-                ? persisted.settings.glassRefraction
-                : DEFAULT_SETTINGS.glassRefraction,
-            glassDispersion: isOldGlassDefaults
-              ? DEFAULT_SETTINGS.glassDispersion
-              : typeof persisted.settings?.glassDispersion === "number" &&
-                  Number.isFinite(persisted.settings.glassDispersion)
-                ? persisted.settings.glassDispersion
-                : DEFAULT_SETTINGS.glassDispersion,
-            glassGlare: isOldGlassDefaults
-              ? DEFAULT_SETTINGS.glassGlare
-              : typeof persisted.settings?.glassGlare === "number" &&
-                  Number.isFinite(persisted.settings.glassGlare)
-                ? persisted.settings.glassGlare
-                : DEFAULT_SETTINGS.glassGlare,
-          },
+          settings: keepLiveAppearance
+            ? {
+                ...DEFAULT_SETTINGS,
+                ...(persisted.settings ?? {}),
+                appTheme: currentState.settings.appTheme,
+                accentColor: currentState.settings.accentColor,
+                dynamicAccent: currentState.settings.dynamicAccent,
+                customBgColor: currentState.settings.customBgColor,
+                customSurfaceColor: currentState.settings.customSurfaceColor,
+                density: currentState.settings.density,
+                motion: currentState.settings.motion,
+                ambientGlow: currentState.settings.ambientGlow,
+                showHeroBanner: currentState.settings.showHeroBanner,
+                glassBlur: currentState.settings.glassBlur,
+                glassRefraction: currentState.settings.glassRefraction,
+                glassDispersion: currentState.settings.glassDispersion,
+                glassGlare: currentState.settings.glassGlare,
+                appearanceUpdatedAt: liveAppearanceTs,
+              }
+            : {
+                ...DEFAULT_SETTINGS,
+                ...(persisted.settings ?? {}),
+                appTheme: migratedTheme,
+                accentColor:
+                  typeof persisted.settings?.accentColor === "string" &&
+                  persisted.settings.accentColor.trim()
+                    ? persisted.settings.accentColor
+                    : DEFAULT_SETTINGS.accentColor,
+                dynamicAccent: persisted.settings?.dynamicAccent ?? false,
+                customBgColor: persisted.settings?.customBgColor ?? null,
+                customSurfaceColor: persisted.settings?.customSurfaceColor ?? null,
+                glassBlur: isOldGlassDefaults
+                  ? DEFAULT_SETTINGS.glassBlur
+                  : typeof persisted.settings?.glassBlur === "number" &&
+                      Number.isFinite(persisted.settings.glassBlur)
+                    ? persisted.settings.glassBlur
+                    : DEFAULT_SETTINGS.glassBlur,
+                glassRefraction: isOldGlassDefaults
+                  ? DEFAULT_SETTINGS.glassRefraction
+                  : typeof persisted.settings?.glassRefraction === "number" &&
+                      Number.isFinite(persisted.settings.glassRefraction)
+                    ? persisted.settings.glassRefraction
+                    : DEFAULT_SETTINGS.glassRefraction,
+                glassDispersion: isOldGlassDefaults
+                  ? DEFAULT_SETTINGS.glassDispersion
+                  : typeof persisted.settings?.glassDispersion === "number" &&
+                      Number.isFinite(persisted.settings.glassDispersion)
+                    ? persisted.settings.glassDispersion
+                    : DEFAULT_SETTINGS.glassDispersion,
+                glassGlare: isOldGlassDefaults
+                  ? DEFAULT_SETTINGS.glassGlare
+                  : typeof persisted.settings?.glassGlare === "number" &&
+                      Number.isFinite(persisted.settings.glassGlare)
+                    ? persisted.settings.glassGlare
+                    : DEFAULT_SETTINGS.glassGlare,
+                appearanceUpdatedAt: persistedAppearanceTs,
+              },
         };
       },
     },

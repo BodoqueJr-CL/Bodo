@@ -20,12 +20,16 @@ const DISCOVERY_MAGIC: &str = "BODO_CONNECT_V2";
 const DISCOVERY_PROBE: &str = "BODO_DISCOVER_V2";
 const PEER_TTL: Duration = Duration::from_secs(14);
 const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
-const MAX_HTTP_BODY_BYTES: usize = 24 * 1024 * 1024; // 24 MiB
+const MAX_HTTP_BODY_BYTES: usize = 36 * 1024 * 1024; // 36 MiB (base64 AES-256-GCM envelope)
 const MAX_CONCURRENT_SYNC_CONNS: usize = 16;
 const MAX_PIN_FAILS_PER_IP: u32 = 5;
 const MAX_PIN_FAILS_GLOBAL: u32 = 20;
 const PIN_LOCKOUT_IP: Duration = Duration::from_secs(300);
 const PIN_LOCKOUT_GLOBAL: Duration = Duration::from_secs(120);
+const SYNC_ENC_TOKEN: &str = "v3-aes256gcm";
+const SYNC_ENC_PIN: &str = "v3-pin-aes256gcm";
+const REPLAY_WINDOW_MS: u64 = 5 * 60 * 1000;
+const MAX_REPLAY_ENTRIES: usize = 512;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -174,6 +178,15 @@ struct PairRequestBody {
     ip: String,
     #[serde(default)]
     port: u16,
+    client_pub: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PairEncryptedResponse {
+    server_pub: String,
+    nonce: String,
+    data: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -294,6 +307,104 @@ impl PinRateLimiter {
     }
 }
 
+#[derive(Default)]
+struct ReplayCache {
+    seen: HashMap<String, u64>,
+}
+
+impl ReplayCache {
+    fn check_and_insert(&mut self, key_id: &str, nonce_hex: &str, ts_ms: u64) -> bool {
+        let now = now_unix_ms();
+        if ts_ms.abs_diff(now) > REPLAY_WINDOW_MS {
+            return false;
+        }
+        if self.seen.len() >= MAX_REPLAY_ENTRIES {
+            self.seen
+                .retain(|_, seen_ts| seen_ts.abs_diff(now) <= REPLAY_WINDOW_MS);
+            if self.seen.len() >= MAX_REPLAY_ENTRIES {
+                self.seen.clear();
+            }
+        }
+        let k = format!("{key_id}:{nonce_hex}");
+        if self.seen.contains_key(&k) {
+            return false;
+        }
+        self.seen.insert(k, ts_ms);
+        true
+    }
+}
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn derive_pin_aead_key(pin: &str) -> Result<[u8; 32], String> {
+    security::derive_key_hkdf_sha256(
+        pin.trim().as_bytes(),
+        b"bodo-connect-pin-v3-salt",
+        b"aes-256-gcm-pin-key",
+    )
+}
+
+fn build_sync_aad(kind: &str, path: &str, ts: &str, key_id: &str) -> Vec<u8> {
+    format!("bodo-v3|{kind}|{path}|{ts}|{key_id}").into_bytes()
+}
+
+fn build_pair_resp_aad(server_pub_b64: &str, nonce_hex: &str) -> Vec<u8> {
+    format!("bodo-pair-resp-v3|{server_pub_b64}|{nonce_hex}").into_bytes()
+}
+
+fn random_nonce_12() -> Result<[u8; 12], String> {
+    let mut nonce = [0u8; 12];
+    security::csprng_bytes(&mut nonce)?;
+    Ok(nonce)
+}
+
+fn decode_nonce_12(nonce_hex: &str) -> Result<[u8; 12], String> {
+    let bytes = security::hex_decode(nonce_hex)?;
+    if bytes.len() != 12 {
+        return Err("Nonce inválido.".to_string());
+    }
+    let mut out = [0u8; 12];
+    out.copy_from_slice(&bytes);
+    Ok(out)
+}
+
+fn seal_sync_envelope(
+    key: &[u8; 32],
+    kind: &str,
+    path: &str,
+    key_id: &str,
+    plaintext: &[u8],
+) -> Result<(String, String, String), String> {
+    let nonce = random_nonce_12()?;
+    let nonce_hex = security::hex_encode(&nonce);
+    let ts = now_unix_ms().to_string();
+    let aad = build_sync_aad(kind, path, &ts, key_id);
+    let ct = security::aead_seal_aes256_gcm(key, &nonce, &aad, plaintext)?;
+    Ok((nonce_hex, ts, security::base64_encode(&ct)))
+}
+
+fn open_sync_envelope(
+    key: &[u8; 32],
+    kind: &str,
+    path: &str,
+    key_id: &str,
+    nonce_hex: &str,
+    ts: &str,
+    body_bytes: &[u8],
+) -> Result<Vec<u8>, String> {
+    let nonce = decode_nonce_12(nonce_hex)?;
+    let body_str = std::str::from_utf8(body_bytes)
+        .map_err(|_| "Cuerpo cifrado no válido.".to_string())?;
+    let ct = security::base64_decode(body_str)?;
+    let aad = build_sync_aad(kind, path, ts, key_id);
+    security::aead_open_aes256_gcm(key, &nonce, &aad, &ct)
+}
+
 struct SharedServerRuntime {
     device_id: String,
     device_name: RwLock<String>,
@@ -306,6 +417,7 @@ struct SharedServerRuntime {
     trusted_tokens: Arc<RwLock<HashMap<String, TrustedPeerAuth>>>,
     discovered: Arc<RwLock<HashMap<String, DiscoveredEntry>>>,
     pin_limiter: Mutex<PinRateLimiter>,
+    replay_cache: Mutex<ReplayCache>,
 }
 
 impl SharedServerRuntime {
@@ -374,40 +486,100 @@ impl SharedServerRuntime {
         }
     }
 
-    async fn is_authorized(
+    async fn open_authenticated_request(
         &self,
         peer_ip: IpAddr,
-        pin_header: Option<&str>,
-        token_header: Option<&str>,
-    ) -> Result<bool, &'static str> {
-        if let Some(token) = token_header {
-            if !token.is_empty() {
+        hdr: &ParsedHeaders,
+        body_bytes: &[u8],
+    ) -> Result<([u8; 32], String, String, Vec<u8>), (&'static str, &'static str)> {
+        let Some(enc) = hdr.enc_header.as_deref() else {
+            return Err((
+                "426 Upgrade Required",
+                "Se requiere Bodo Connect cifrado (v3-aes256gcm).",
+            ));
+        };
+        let (Some(nonce_hex), Some(ts_str)) =
+            (hdr.nonce_header.as_deref(), hdr.ts_header.as_deref())
+        else {
+            return Err(("400 Bad Request", "Faltan cabeceras de cifrado."));
+        };
+        let Ok(ts_ms) = ts_str.parse::<u64>() else {
+            return Err(("400 Bad Request", "Timestamp inválido."));
+        };
+
+        if enc == SYNC_ENC_TOKEN {
+            let Some(key_id) = hdr.key_id_header.as_deref().filter(|s| s.len() == 16) else {
+                return Err(("401 Unauthorized", "Unauthorized"));
+            };
+            if !self.replay_cache.lock().await.check_and_insert(key_id, nonce_hex, ts_ms) {
+                return Err(("401 Unauthorized", "Replay or expired request"));
+            }
+            let matched_token = {
                 let guard = self.trusted_tokens.read().await;
-                let mut matched = false;
+                let mut found: Option<String> = None;
                 for peer in guard.values() {
-                    if security::constant_time_eq(&peer.token, token) {
-                        matched = true;
+                    let cand_id = security::derive_sync_key_id(&peer.token);
+                    if security::constant_time_eq(&cand_id, key_id) {
+                        found = Some(peer.token.clone());
                     }
                 }
-                if matched {
-                    return Ok(true);
-                }
-            }
+                found
+            };
+            let Some(token) = matched_token else {
+                return Err(("401 Unauthorized", "Unauthorized"));
+            };
+            let key = security::derive_sync_aead_key(&token)
+                .map_err(|_| ("500 Internal Server Error", "Key derivation failed"))?;
+            let plain = open_sync_envelope(
+                &key,
+                &hdr.method,
+                &hdr.path,
+                key_id,
+                nonce_hex,
+                ts_str,
+                body_bytes,
+            )
+            .map_err(|_| ("401 Unauthorized", "Unauthorized"))?;
+            return Ok((key, SYNC_ENC_TOKEN.to_string(), key_id.to_string(), plain));
         }
-        if let Some(pin) = pin_header {
-            if !pin.is_empty() {
-                let mut limiter = self.pin_limiter.lock().await;
-                if limiter.is_locked(peer_ip) {
-                    return Err("locked");
-                }
-                if security::constant_time_eq(pin, &self.pin) {
+
+        if enc == SYNC_ENC_PIN {
+            if !self.replay_cache.lock().await.check_and_insert("pin", nonce_hex, ts_ms) {
+                return Err(("401 Unauthorized", "Replay or expired request"));
+            }
+            let mut limiter = self.pin_limiter.lock().await;
+            if limiter.is_locked(peer_ip) {
+                return Err((
+                    "429 Too Many Requests",
+                    "Demasiados intentos de PIN. Espera unos minutos.",
+                ));
+            }
+            let key = derive_pin_aead_key(&self.pin)
+                .map_err(|_| ("500 Internal Server Error", "Key derivation failed"))?;
+            match open_sync_envelope(
+                &key,
+                &hdr.method,
+                &hdr.path,
+                "pin",
+                nonce_hex,
+                ts_str,
+                body_bytes,
+            ) {
+                Ok(plain) => {
                     limiter.record_success(peer_ip);
-                    return Ok(true);
+                    return Ok((key, SYNC_ENC_PIN.to_string(), "pin".to_string(), plain));
                 }
-                limiter.record_failure(peer_ip);
+                Err(_) => {
+                    limiter.record_failure(peer_ip);
+                    return Err(("401 Unauthorized", "Invalid PIN"));
+                }
             }
         }
-        Ok(false)
+
+        Err((
+            "426 Upgrade Required",
+            "Protocolo de cifrado no compatible.",
+        ))
     }
 }
 
@@ -451,8 +623,11 @@ impl SyncState {
     pub async fn update_trusted_peers(&self, peers: Vec<TrustedPeerAuth>) {
         let mut guard = self.trusted_tokens.write().await;
         guard.clear();
-        for p in peers {
-            if !p.device_id.trim().is_empty() && !p.token.trim().is_empty() {
+        for p in peers.into_iter().take(64) {
+            if !p.device_id.trim().is_empty()
+                && p.device_id.len() <= 128
+                && !p.token.trim().is_empty()
+            {
                 guard.insert(p.device_id.clone(), p);
             }
         }
@@ -571,6 +746,7 @@ impl SyncState {
             trusted_tokens: Arc::clone(&self.trusted_tokens),
             discovered: Arc::clone(&self.discovered),
             pin_limiter: Mutex::new(PinRateLimiter::default()),
+            replay_cache: Mutex::new(ReplayCache::default()),
         });
         *self.runtime.write().await = Some(Arc::clone(&runtime));
 
@@ -653,6 +829,114 @@ impl SyncState {
         peers
     }
 
+    async fn send_encrypted_json(
+        &self,
+        host: &str,
+        port: u16,
+        path: &str,
+        token: Option<&str>,
+        pin: Option<&str>,
+        body: Option<&Value>,
+        timeout_override: Option<Duration>,
+        conn_err: &str,
+    ) -> Result<Value, String> {
+        let clean_host = sanitize_host(host)?;
+        if port == 0 {
+            return Err("Puerto inválido.".to_string());
+        }
+        let (enc_name, key, key_id) = if let Some(t) = token.filter(|s| !s.trim().is_empty()) {
+            let trimmed = t.trim();
+            (
+                SYNC_ENC_TOKEN,
+                security::derive_sync_aead_key(trimmed)?,
+                security::derive_sync_key_id(trimmed),
+            )
+        } else if let Some(p) = pin.filter(|s| !s.trim().is_empty()) {
+            let clean_pin = p.trim();
+            if clean_pin.len() != 6 || !clean_pin.chars().all(|c| c.is_ascii_digit()) {
+                return Err("El PIN debe tener exactamente 6 dígitos.".to_string());
+            }
+            (SYNC_ENC_PIN, derive_pin_aead_key(clean_pin)?, "pin".to_string())
+        } else {
+            return Err("Ingresa el PIN de 6 dígitos o vincula el dispositivo primero.".to_string());
+        };
+
+        let plain_bytes = match body {
+            Some(v) => serde_json::to_vec(v).map_err(|e| e.to_string())?,
+            None => b"{}".to_vec(),
+        };
+        let (nonce_hex, ts, b64_ct) =
+            seal_sync_envelope(&key, "POST", path, &key_id, &plain_bytes)?;
+
+        let url = format!("http://{clean_host}:{port}{path}");
+        let mut req = self
+            .client
+            .post(&url)
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .header("X-Bodo-Enc", enc_name)
+            .header("X-Bodo-KeyId", &key_id)
+            .header("X-Bodo-Nonce", nonce_hex)
+            .header("X-Bodo-Ts", ts)
+            .body(b64_ct);
+        if let Some(to) = timeout_override {
+            req = req.timeout(to);
+        }
+
+        let resp = req.send().await.map_err(|_| conn_err.to_string())?;
+        let status = resp.status();
+        if status.as_u16() == 401 {
+            return Err(
+                "Autenticación rechazada. Verifica el PIN o vuelve a vincular el dispositivo."
+                    .to_string(),
+            );
+        }
+        if status.as_u16() == 426 {
+            return Err(
+                "El otro dispositivo usa una versión antigua de Bodo Connect. Actualiza ambos equipos."
+                    .to_string(),
+            );
+        }
+        if !status.is_success() {
+            return Err(format!("El otro dispositivo rechazó la operación (HTTP {status})."));
+        }
+
+        let resp_enc = resp
+            .headers()
+            .get("x-bodo-enc")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let resp_nonce = resp
+            .headers()
+            .get("x-bodo-nonce")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let resp_ts = resp
+            .headers()
+            .get("x-bodo-ts")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let resp_bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("Respuesta cifrada inválida: {e}"))?;
+
+        if resp_enc.as_deref() != Some(enc_name) {
+            return Err("Respuesta no cifrada rechazada por seguridad.".to_string());
+        }
+        let (Some(rn), Some(rt_str)) = (resp_nonce.as_deref(), resp_ts.as_deref()) else {
+            return Err("Respuesta cifrada incompleta.".to_string());
+        };
+        let Ok(r_ts_ms) = rt_str.parse::<u64>() else {
+            return Err("Timestamp de respuesta inválido.".to_string());
+        };
+        if r_ts_ms.abs_diff(now_unix_ms()) > REPLAY_WINDOW_MS {
+            return Err("Respuesta cifrada caducada.".to_string());
+        }
+        let decrypted = open_sync_envelope(&key, "RESP", path, &key_id, rn, rt_str, &resp_bytes)?;
+        serde_json::from_slice::<Value>(&decrypted)
+            .map_err(|e| format!("JSON descifrado inválido: {e}"))
+    }
+
     pub async fn pair_with_peer(
         &self,
         host: &str,
@@ -671,21 +955,33 @@ impl SyncState {
             return Err("Puerto inválido.".to_string());
         }
 
+        let (client_priv, client_pub) = security::generate_x25519_keypair()?;
+        let pin_key = derive_pin_aead_key(clean_pin)?;
+
         let local_ip = detect_local_ipv4().unwrap_or_default();
-        let url = format!("http://{clean_host}:{port}/bodo-connect/pair");
+        let path = "/bodo-connect/pair";
+        let url = format!("http://{clean_host}:{port}{path}");
         let body = json!({
             "deviceId": local_device_id,
             "deviceName": local_device_name,
             "os": current_os_label(),
             "ip": local_ip,
             "port": local_port,
+            "clientPub": security::base64_encode(&client_pub),
         });
+        let plain_req = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
+        let (nonce_hex, ts, b64_ct) =
+            seal_sync_envelope(&pin_key, "POST", path, "pin", &plain_req)?;
 
         let resp = self
             .client
             .post(&url)
-            .header("X-Bodo-Pin", clean_pin)
-            .json(&body)
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .header("X-Bodo-Enc", SYNC_ENC_PIN)
+            .header("X-Bodo-KeyId", "pin")
+            .header("X-Bodo-Nonce", nonce_hex)
+            .header("X-Bodo-Ts", ts)
+            .body(b64_ct)
             .send()
             .await
             .map_err(|_| {
@@ -697,13 +993,25 @@ impl SyncState {
         if resp.status().as_u16() == 401 {
             return Err("PIN incorrecto. Revisa el código de 6 dígitos en el otro dispositivo.".to_string());
         }
+        if resp.status().as_u16() == 426 {
+            return Err("El otro dispositivo usa una versión antigua de Bodo Connect. Actualiza ambos equipos.".to_string());
+        }
         if !resp.status().is_success() {
             return Err(format!("No se pudo vincular (HTTP {}).", resp.status()));
         }
 
-        let mut paired = resp
-            .json::<PairResponse>()
+        let enc_resp = resp
+            .json::<PairEncryptedResponse>()
             .await
+            .map_err(|e| format!("Respuesta de vinculación inválida: {e}"))?;
+        let server_pub_bytes = security::base64_decode(&enc_resp.server_pub)?;
+        let pair_key = security::derive_x25519_pair_key(client_priv, &server_pub_bytes, clean_pin)?;
+        let resp_nonce = decode_nonce_12(&enc_resp.nonce)?;
+        let ct = security::base64_decode(&enc_resp.data)?;
+        let aad = build_pair_resp_aad(&enc_resp.server_pub, &enc_resp.nonce);
+        let plain = security::aead_open_aes256_gcm(&pair_key, &resp_nonce, &aad, &ct)?;
+
+        let mut paired = serde_json::from_slice::<PairResponse>(&plain)
             .map_err(|e| format!("Respuesta de vinculación inválida: {e}"))?;
         if paired.ip.trim().is_empty() || paired.ip == "127.0.0.1" {
             paired.ip = clean_host;
@@ -735,30 +1043,19 @@ impl SyncState {
         token: Option<&str>,
         pin: Option<&str>,
     ) -> Result<PeerStatusResponse, String> {
-        let clean_host = sanitize_host(host)?;
-        let url = format!("http://{clean_host}:{port}/bodo-connect/status");
-        let mut req = self.client.get(&url).timeout(Duration::from_secs(4));
-        if let Some(t) = token.filter(|s| !s.trim().is_empty()) {
-            req = req.header("X-Bodo-Token", t.trim());
-        }
-        if let Some(p) = pin.filter(|s| !s.trim().is_empty()) {
-            req = req.header("X-Bodo-Pin", p.trim());
-        }
-
-        let resp = req
-            .send()
-            .await
-            .map_err(|_| "Dispositivo sin conexión en esta red Wi-Fi.".to_string())?;
-
-        if resp.status().as_u16() == 401 {
-            return Err("Token o PIN rechazado. Vuelve a vincular el dispositivo.".to_string());
-        }
-        if !resp.status().is_success() {
-            return Err(format!("Error de estado (HTTP {}).", resp.status()));
-        }
-
-        resp.json::<PeerStatusResponse>()
-            .await
+        let val = self
+            .send_encrypted_json(
+                host,
+                port,
+                "/bodo-connect/status",
+                token,
+                pin,
+                None,
+                Some(Duration::from_secs(4)),
+                "Dispositivo sin conexión en esta red Wi-Fi.",
+            )
+            .await?;
+        serde_json::from_value::<PeerStatusResponse>(val)
             .map_err(|e| format!("Estado inválido: {e}"))
     }
 
@@ -774,16 +1071,6 @@ impl SyncState {
         local_device_id: Option<String>,
         local_device_name: Option<String>,
     ) -> Result<SyncExchangeResponse, String> {
-        let clean_host = sanitize_host(host)?;
-        let has_token = token.map(|t| !t.trim().is_empty()).unwrap_or(false);
-        let clean_pin = pin.unwrap_or("").trim();
-        if !has_token && (clean_pin.len() != 6 || !clean_pin.chars().all(|c| c.is_ascii_digit())) {
-            return Err("Ingresa el PIN de 6 dígitos o vincula el dispositivo primero.".to_string());
-        }
-        if port == 0 {
-            return Err("Puerto inválido.".to_string());
-        }
-
         let clean_mode = match mode {
             "push" | "pull" | "merge" => mode,
             _ => "merge",
@@ -794,7 +1081,6 @@ impl SyncState {
             .unwrap_or_else(default_device_name);
         let device_id = local_device_id.unwrap_or_default();
 
-        let url = format!("http://{clean_host}:{port}/bodo-sync/exchange");
         let body = json!({
             "mode": clean_mode,
             "fromDeviceId": device_id,
@@ -802,40 +1088,22 @@ impl SyncState {
             "fromOs": current_os_label(),
             "payload": local_payload,
         });
-
-        let mut req = self
-            .client
-            .post(&url)
-            .header("Content-Type", "application/json");
-        if let Some(t) = token.filter(|s| !s.trim().is_empty()) {
-            req = req.header("X-Bodo-Token", t.trim());
-        }
-        if !clean_pin.is_empty() {
-            req = req.header("X-Bodo-Pin", clean_pin);
-        }
-
-        let resp = req.json(&body).send().await.map_err(|_| {
-            format!(
-                "No se pudo conectar con {clean_host}:{port}. Verifica que ambos dispositivos estén en el mismo Wi-Fi y con Bodo Connect activo."
+        let conn_err = format!(
+            "No se pudo conectar con {host}:{port}. Verifica que ambos dispositivos estén en el mismo Wi-Fi y con Bodo Connect activo."
+        );
+        let val = self
+            .send_encrypted_json(
+                host,
+                port,
+                "/bodo-sync/exchange",
+                token,
+                pin,
+                Some(&body),
+                None,
+                &conn_err,
             )
-        })?;
-
-        if resp.status().as_u16() == 401 {
-            return Err(
-                "Autenticación rechazada. Verifica el PIN o vuelve a vincular el dispositivo."
-                    .to_string(),
-            );
-        }
-
-        if !resp.status().is_success() {
-            return Err(format!(
-                "El otro dispositivo rechazó la sincronización (HTTP {}).",
-                resp.status()
-            ));
-        }
-
-        resp.json::<SyncExchangeResponse>()
-            .await
+            .await?;
+        serde_json::from_value::<SyncExchangeResponse>(val)
             .map_err(|e| format!("Respuesta de sincronización inválida: {e}"))
     }
 
@@ -850,8 +1118,6 @@ impl SyncState {
         local_device_name: &str,
         auto_play: bool,
     ) -> Result<(), String> {
-        let clean_host = sanitize_host(host)?;
-        let url = format!("http://{clean_host}:{port}/bodo-connect/handoff");
         let body = json!({
             "fromDeviceId": local_device_id,
             "fromDevice": local_device_name,
@@ -859,22 +1125,18 @@ impl SyncState {
             "playback": playback,
             "autoPlay": auto_play,
         });
-
-        let resp = self
-            .client
-            .post(&url)
-            .header("X-Bodo-Token", token.trim())
-            .json(&body)
-            .send()
-            .await
-            .map_err(|_| "No se pudo transferir la música al otro dispositivo.".to_string())?;
-
-        if resp.status().as_u16() == 401 {
-            return Err("Vinculación caducada. Vuelve a vincular el dispositivo.".to_string());
-        }
-        if !resp.status().is_success() {
-            return Err(format!("No se pudo transferir la reproducción (HTTP {}).", resp.status()));
-        }
+        let _ = self
+            .send_encrypted_json(
+                host,
+                port,
+                "/bodo-connect/handoff",
+                Some(token),
+                None,
+                Some(&body),
+                None,
+                "No se pudo transferir la música al otro dispositivo.",
+            )
+            .await?;
         Ok(())
     }
 
@@ -887,32 +1149,24 @@ impl SyncState {
         local_device_name: &str,
         pause_source: bool,
     ) -> Result<HandoffPullResponse, String> {
-        let clean_host = sanitize_host(host)?;
-        let url = format!("http://{clean_host}:{port}/bodo-connect/handoff-pull");
         let body = json!({
             "fromDeviceId": local_device_id,
             "fromDevice": local_device_name,
             "pauseSource": pause_source,
         });
-
-        let resp = self
-            .client
-            .post(&url)
-            .header("X-Bodo-Token", token.trim())
-            .json(&body)
-            .send()
-            .await
-            .map_err(|_| "No se pudo conectar para continuar la reproducción.".to_string())?;
-
-        if resp.status().as_u16() == 401 {
-            return Err("Vinculación caducada. Vuelve a vincular el dispositivo.".to_string());
-        }
-        if !resp.status().is_success() {
-            return Err(format!("No se pudo leer la reproducción (HTTP {}).", resp.status()));
-        }
-
-        resp.json::<HandoffPullResponse>()
-            .await
+        let val = self
+            .send_encrypted_json(
+                host,
+                port,
+                "/bodo-connect/handoff-pull",
+                Some(token),
+                None,
+                Some(&body),
+                None,
+                "No se pudo conectar para continuar la reproducción.",
+            )
+            .await?;
+        serde_json::from_value::<HandoffPullResponse>(val)
             .map_err(|e| format!("Estado de reproducción inválido: {e}"))
     }
 
@@ -927,27 +1181,24 @@ impl SyncState {
         action: &str,
         value: Option<f64>,
     ) -> Result<(), String> {
-        let clean_host = sanitize_host(host)?;
-        let url = format!("http://{clean_host}:{port}/bodo-connect/control");
         let body = json!({
             "fromDeviceId": local_device_id,
             "fromDevice": local_device_name,
             "action": action,
             "value": value,
         });
-
-        let resp = self
-            .client
-            .post(&url)
-            .header("X-Bodo-Token", token.trim())
-            .json(&body)
-            .send()
-            .await
-            .map_err(|_| "No se pudo enviar el control remoto.".to_string())?;
-
-        if !resp.status().is_success() {
-            return Err(format!("El dispositivo rechazó el comando (HTTP {}).", resp.status()));
-        }
+        let _ = self
+            .send_encrypted_json(
+                host,
+                port,
+                "/bodo-connect/control",
+                Some(token),
+                None,
+                Some(&body),
+                None,
+                "No se pudo enviar el control remoto.",
+            )
+            .await?;
         Ok(())
     }
 }
@@ -1042,8 +1293,8 @@ async fn run_udp_discovery_loop(
                 }
 
                 let peer_ip = match src_addr.ip() {
-                    IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_unspecified() => v4.to_string(),
-                    _ => beacon.ip.clone(),
+                    IpAddr::V4(v4) if security::is_private_lan_ip(IpAddr::V4(v4)) && !v4.is_unspecified() => v4.to_string(),
+                    _ => continue,
                 };
                 let now_ms = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -1185,12 +1436,48 @@ async fn write_http_json(stream: &mut TcpStream, status: &str, body: &Value) -> 
     Ok(())
 }
 
+async fn write_http_encrypted_json(
+    stream: &mut TcpStream,
+    status: &str,
+    key: &[u8; 32],
+    enc_name: &str,
+    path: &str,
+    key_id: &str,
+    body: &Value,
+) -> Result<(), String> {
+    let payload = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
+    let (nonce_hex, ts, b64_ct) = seal_sync_envelope(key, "RESP", path, key_id, &payload)?;
+    let header = format!(
+        "HTTP/1.1 {status}\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\
+         X-Bodo-Enc: {enc_name}\r\n\
+         X-Bodo-KeyId: {key_id}\r\n\
+         X-Bodo-Nonce: {nonce_hex}\r\n\
+         X-Bodo-Ts: {ts}\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\r\n",
+        b64_ct.len()
+    );
+    stream
+        .write_all(header.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    stream
+        .write_all(b64_ct.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    let _ = stream.flush().await;
+    Ok(())
+}
+
 struct ParsedHeaders {
     method: String,
     path: String,
     content_length: usize,
-    pin_header: Option<String>,
-    token_header: Option<String>,
+    enc_header: Option<String>,
+    key_id_header: Option<String>,
+    nonce_header: Option<String>,
+    ts_header: Option<String>,
 }
 
 fn parse_http_headers(raw_headers: &str) -> Option<ParsedHeaders> {
@@ -1201,18 +1488,21 @@ fn parse_http_headers(raw_headers: &str) -> Option<ParsedHeaders> {
     let path = parts.next()?.split('?').next()?.to_string();
 
     let mut content_length = 0usize;
-    let mut pin_header = None;
-    let mut token_header = None;
+    let mut enc_header = None;
+    let mut key_id_header = None;
+    let mut nonce_header = None;
+    let mut ts_header = None;
     for line in lines {
         if let Some((name, val)) = line.split_once(':') {
             let lower = name.trim().to_ascii_lowercase();
             let v = val.trim();
-            if lower == "content-length" {
-                content_length = v.parse::<usize>().unwrap_or(0);
-            } else if lower == "x-bodo-pin" {
-                pin_header = Some(v.to_string());
-            } else if lower == "x-bodo-token" {
-                token_header = Some(v.to_string());
+            match lower.as_str() {
+                "content-length" => content_length = v.parse::<usize>().unwrap_or(0),
+                "x-bodo-enc" => enc_header = Some(v.to_string()),
+                "x-bodo-keyid" => key_id_header = Some(v.to_string()),
+                "x-bodo-nonce" => nonce_header = Some(v.to_string()),
+                "x-bodo-ts" => ts_header = Some(v.to_string()),
+                _ => {}
             }
         }
     }
@@ -1221,8 +1511,10 @@ fn parse_http_headers(raw_headers: &str) -> Option<ParsedHeaders> {
         method,
         path,
         content_length,
-        pin_header,
-        token_header,
+        enc_header,
+        key_id_header,
+        nonce_header,
+        ts_header,
     })
 }
 
@@ -1232,6 +1524,16 @@ async fn handle_connection(
     app: Option<AppHandle>,
     rt: Arc<SharedServerRuntime>,
 ) -> Result<(), String> {
+    if !security::is_private_lan_ip(peer_addr.ip()) {
+        let _ = write_http_json(
+            &mut stream,
+            "403 Forbidden",
+            &json!({ "error": "Only local LAN peers allowed" }),
+        )
+        .await;
+        return Ok(());
+    }
+
     let mut buf: Vec<u8> = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let header_end;
@@ -1306,42 +1608,26 @@ async fn handle_connection(
 
     let host_name = rt.device_name.read().await.clone();
 
-    // 1. One-time Pairing endpoint (requires rate-limited CSPRNG 6-digit PIN)
+    // 1. One-time Pairing endpoint (X25519 + PIN-derived AES-256-GCM; no plaintext PIN/token on wire)
     if hdr.method == "POST" && hdr.path == "/bodo-connect/pair" {
-        let pin_ok = {
-            let mut limiter = rt.pin_limiter.lock().await;
-            if limiter.is_locked(peer_addr.ip()) {
-                let _ = write_http_json(
-                    &mut stream,
-                    "429 Too Many Requests",
-                    &json!({ "error": "Demasiados intentos de PIN. Espera unos minutos." }),
-                )
-                .await;
-                return Ok(());
-            }
-            let valid = hdr
-                .pin_header
-                .as_deref()
-                .map(|p| security::constant_time_eq(p, rt.pin.as_str()))
-                .unwrap_or(false);
-            if valid {
-                limiter.record_success(peer_addr.ip());
-            } else {
-                limiter.record_failure(peer_addr.ip());
-            }
-            valid
-        };
-        if !pin_ok {
+        if hdr.enc_header.as_deref() != Some(SYNC_ENC_PIN) {
             let _ = write_http_json(
                 &mut stream,
-                "401 Unauthorized",
-                &json!({ "error": "Invalid PIN" }),
+                "426 Upgrade Required",
+                &json!({ "error": "Se requiere Bodo Connect cifrado (v3-aes256gcm)." }),
             )
             .await;
             return Ok(());
         }
+        let plain_bytes = match rt.open_authenticated_request(peer_addr.ip(), &hdr, &body_bytes).await {
+            Ok((_, _, _, plain)) => plain,
+            Err((status, msg)) => {
+                let _ = write_http_json(&mut stream, status, &json!({ "error": msg })).await;
+                return Ok(());
+            }
+        };
 
-        let parsed: PairRequestBody = match serde_json::from_slice(&body_bytes) {
+        let parsed: PairRequestBody = match serde_json::from_slice(&plain_bytes) {
             Ok(v) => v,
             Err(e) => {
                 let _ = write_http_json(
@@ -1352,6 +1638,53 @@ async fn handle_connection(
                 .await;
                 return Ok(());
             }
+        };
+        if parsed.device_id.trim().is_empty()
+            || parsed.device_id.len() > 128
+            || parsed.device_name.len() > 128
+            || parsed.os.len() > 64
+        {
+            let _ = write_http_json(
+                &mut stream,
+                "400 Bad Request",
+                &json!({ "error": "Datos de dispositivo inválidos." }),
+            )
+            .await;
+            return Ok(());
+        }
+
+        let client_pub_bytes = match security::base64_decode(&parsed.client_pub) {
+            Ok(b) if b.len() == 32 => b,
+            _ => {
+                let _ = write_http_json(
+                    &mut stream,
+                    "400 Bad Request",
+                    &json!({ "error": "Clave pública X25519 inválida." }),
+                )
+                .await;
+                return Ok(());
+            }
+        };
+
+        let Ok((server_priv, server_pub)) = security::generate_x25519_keypair() else {
+            let _ = write_http_json(
+                &mut stream,
+                "500 Internal Server Error",
+                &json!({ "error": "Error criptográfico interno." }),
+            )
+            .await;
+            return Ok(());
+        };
+        let Ok(pair_key) =
+            security::derive_x25519_pair_key(server_priv, &client_pub_bytes, &rt.pin)
+        else {
+            let _ = write_http_json(
+                &mut stream,
+                "400 Bad Request",
+                &json!({ "error": "Intercambio X25519 fallido." }),
+            )
+            .await;
+            return Ok(());
         };
 
         let token = generate_random_token(32);
@@ -1365,17 +1698,29 @@ async fn handle_connection(
             DEFAULT_SYNC_PORT
         };
 
-        rt.trusted_tokens.write().await.insert(
-            parsed.device_id.clone(),
-            TrustedPeerAuth {
-                device_id: parsed.device_id.clone(),
-                device_name: parsed.device_name.clone(),
-                os: parsed.os.clone(),
-                token: token.clone(),
-                last_ip: Some(remote_ip.clone()),
-                port: Some(remote_port),
-            },
-        );
+        {
+            let mut trusted_guard = rt.trusted_tokens.write().await;
+            if trusted_guard.len() >= 64 && !trusted_guard.contains_key(&parsed.device_id) {
+                let _ = write_http_json(
+                    &mut stream,
+                    "429 Too Many Requests",
+                    &json!({ "error": "Límite de dispositivos vinculados alcanzado." }),
+                )
+                .await;
+                return Ok(());
+            }
+            trusted_guard.insert(
+                parsed.device_id.clone(),
+                TrustedPeerAuth {
+                    device_id: parsed.device_id.clone(),
+                    device_name: parsed.device_name.clone(),
+                    os: parsed.os.clone(),
+                    token: token.clone(),
+                    last_ip: Some(remote_ip.clone()),
+                    port: Some(remote_port),
+                },
+            );
+        }
 
         if let Some(ref handle) = app {
             let _ = handle.emit(
@@ -1391,56 +1736,64 @@ async fn handle_connection(
             );
         }
 
+        let resp_plain = serde_json::to_vec(&json!({
+            "deviceId": rt.device_id,
+            "deviceName": host_name,
+            "os": rt.os,
+            "ip": rt.ip,
+            "port": rt.port,
+            "token": token,
+        }))
+        .unwrap_or_else(|_| b"{}".to_vec());
+        let server_pub_b64 = security::base64_encode(&server_pub);
+        let Ok(resp_nonce) = random_nonce_12() else {
+            return Err("CSPRNG error".to_string());
+        };
+        let resp_nonce_hex = security::hex_encode(&resp_nonce);
+        let aad = build_pair_resp_aad(&server_pub_b64, &resp_nonce_hex);
+        let Ok(ct) = security::aead_seal_aes256_gcm(&pair_key, &resp_nonce, &aad, &resp_plain)
+        else {
+            return Err("AEAD seal error".to_string());
+        };
+
         let _ = write_http_json(
             &mut stream,
             "200 OK",
             &json!({
-                "deviceId": rt.device_id,
-                "deviceName": host_name,
-                "os": rt.os,
-                "ip": rt.ip,
-                "port": rt.port,
-                "token": token,
+                "serverPub": server_pub_b64,
+                "nonce": resp_nonce_hex,
+                "data": security::base64_encode(&ct),
             }),
         )
         .await;
         return Ok(());
     }
 
-    // All other endpoints accept EITHER trusted X-Bodo-Token OR current rate-limited 6-digit X-Bodo-Pin
-    match rt
-        .is_authorized(peer_addr.ip(), hdr.pin_header.as_deref(), hdr.token_header.as_deref())
+    // All other endpoints strictly require encrypted AEAD envelope (paired keyId or rate-limited PIN)
+    let (resp_key, resp_enc, resp_key_id, decrypted_body) = match rt
+        .open_authenticated_request(peer_addr.ip(), &hdr, &body_bytes)
         .await
     {
-        Ok(true) => {}
-        Ok(false) => {
-            let _ = write_http_json(
-                &mut stream,
-                "401 Unauthorized",
-                &json!({ "error": "Unauthorized" }),
-            )
-            .await;
+        Ok(res) => res,
+        Err((status, msg)) => {
+            let _ = write_http_json(&mut stream, status, &json!({ "error": msg })).await;
             return Ok(());
         }
-        Err(_) => {
-            let _ = write_http_json(
-                &mut stream,
-                "429 Too Many Requests",
-                &json!({ "error": "Demasiados intentos de PIN. Espera unos minutos." }),
-            )
-            .await;
-            return Ok(());
-        }
-    }
+    };
 
     // 2. Live Status + Now Playing endpoint
-    if hdr.method == "GET" && (hdr.path == "/bodo-connect/status" || hdr.path == "/bodo-sync/ping")
+    if (hdr.method == "POST" || hdr.method == "GET")
+        && (hdr.path == "/bodo-connect/status" || hdr.path == "/bodo-sync/ping")
     {
         let (playlists_count, likes_count, _, _, _) = rt.counts_and_now_playing().await;
         let playback = rt.latest_playback.read().await.clone();
-        let _ = write_http_json(
+        let _ = write_http_encrypted_json(
             &mut stream,
             "200 OK",
+            &resp_key,
+            &resp_enc,
+            &hdr.path,
+            &resp_key_id,
             &json!({
                 "ok": true,
                 "deviceId": rt.device_id,
@@ -1458,12 +1811,16 @@ async fn handle_connection(
 
     // 3. Library Bidirectional Sync Exchange
     if hdr.method == "POST" && hdr.path == "/bodo-sync/exchange" {
-        let parsed: ExchangeRequestBody = match serde_json::from_slice(&body_bytes) {
+        let parsed: ExchangeRequestBody = match serde_json::from_slice(&decrypted_body) {
             Ok(v) => v,
             Err(e) => {
-                let _ = write_http_json(
+                let _ = write_http_encrypted_json(
                     &mut stream,
                     "400 Bad Request",
+                    &resp_key,
+                    &resp_enc,
+                    &hdr.path,
+                    &resp_key_id,
                     &json!({ "error": format!("JSON inválido: {e}") }),
                 )
                 .await;
@@ -1498,9 +1855,13 @@ async fn handle_connection(
             host_payload
         };
 
-        let _ = write_http_json(
+        let _ = write_http_encrypted_json(
             &mut stream,
             "200 OK",
+            &resp_key,
+            &resp_enc,
+            &hdr.path,
+            &resp_key_id,
             &json!({
                 "deviceId": rt.device_id,
                 "deviceName": host_name,
@@ -1514,12 +1875,16 @@ async fn handle_connection(
 
     // 4. Handoff Push: Peer sends its currently playing song+queue to play HERE
     if hdr.method == "POST" && hdr.path == "/bodo-connect/handoff" {
-        let parsed: HandoffPushBody = match serde_json::from_slice(&body_bytes) {
+        let parsed: HandoffPushBody = match serde_json::from_slice(&decrypted_body) {
             Ok(v) => v,
             Err(e) => {
-                let _ = write_http_json(
+                let _ = write_http_encrypted_json(
                     &mut stream,
                     "400 Bad Request",
+                    &resp_key,
+                    &resp_enc,
+                    &hdr.path,
+                    &resp_key_id,
                     &json!({ "error": format!("JSON inválido: {e}") }),
                 )
                 .await;
@@ -1544,14 +1909,23 @@ async fn handle_connection(
             );
         }
 
-        let _ = write_http_json(&mut stream, "200 OK", &json!({ "ok": true })).await;
+        let _ = write_http_encrypted_json(
+            &mut stream,
+            "200 OK",
+            &resp_key,
+            &resp_enc,
+            &hdr.path,
+            &resp_key_id,
+            &json!({ "ok": true }),
+        )
+        .await;
         return Ok(());
     }
 
     // 5. Handoff Pull: Peer asks to continue playing OUR current song+queue over there
     if hdr.method == "POST" && hdr.path == "/bodo-connect/handoff-pull" {
         let parsed: HandoffPullBody =
-            serde_json::from_slice(&body_bytes).unwrap_or(HandoffPullBody {
+            serde_json::from_slice(&decrypted_body).unwrap_or(HandoffPullBody {
                 from_device_id: String::new(),
                 from_device: String::new(),
                 pause_source: true,
@@ -1576,9 +1950,13 @@ async fn handle_connection(
             }
         }
 
-        let _ = write_http_json(
+        let _ = write_http_encrypted_json(
             &mut stream,
             "200 OK",
+            &resp_key,
+            &resp_enc,
+            &hdr.path,
+            &resp_key_id,
             &json!({
                 "deviceId": rt.device_id,
                 "deviceName": host_name,
@@ -1592,12 +1970,16 @@ async fn handle_connection(
 
     // 6. Remote Playback Control (play, pause, toggle, next, prev, seek, volume)
     if hdr.method == "POST" && hdr.path == "/bodo-connect/control" {
-        let parsed: RemoteControlBody = match serde_json::from_slice(&body_bytes) {
+        let parsed: RemoteControlBody = match serde_json::from_slice(&decrypted_body) {
             Ok(v) => v,
             Err(e) => {
-                let _ = write_http_json(
+                let _ = write_http_encrypted_json(
                     &mut stream,
                     "400 Bad Request",
+                    &resp_key,
+                    &resp_enc,
+                    &hdr.path,
+                    &resp_key_id,
                     &json!({ "error": format!("JSON inválido: {e}") }),
                 )
                 .await;
@@ -1621,13 +2003,26 @@ async fn handle_connection(
             );
         }
 
-        let _ = write_http_json(&mut stream, "200 OK", &json!({ "ok": true })).await;
+        let _ = write_http_encrypted_json(
+            &mut stream,
+            "200 OK",
+            &resp_key,
+            &resp_enc,
+            &hdr.path,
+            &resp_key_id,
+            &json!({ "ok": true }),
+        )
+        .await;
         return Ok(());
     }
 
-    let _ = write_http_json(
+    let _ = write_http_encrypted_json(
         &mut stream,
         "404 Not Found",
+        &resp_key,
+        &resp_enc,
+        &hdr.path,
+        &resp_key_id,
         &json!({ "error": "Not found" }),
     )
     .await;
@@ -1640,13 +2035,15 @@ mod tests {
 
     #[test]
     fn parses_sync_http_headers_case_insensitively() {
-        let raw = "POST /bodo-sync/exchange?v=2 HTTP/1.1\r\nHost: 192.168.1.5:47821\r\nx-bodo-pin: 482910\r\nX-Bodo-Token: tok_abc123\r\nContent-Length: 1024";
+        let raw = "POST /bodo-sync/exchange?v=3 HTTP/1.1\r\nHost: 192.168.1.5:47821\r\nx-bodo-enc: v3-aes256gcm\r\nX-Bodo-KeyId: 0123456789abcdef\r\nX-Bodo-Nonce: aabbccddeeff001122334455\r\nX-Bodo-Ts: 1700000000000\r\nContent-Length: 1024";
         let parsed = parse_http_headers(raw).expect("should parse headers");
         assert_eq!(parsed.method, "POST");
         assert_eq!(parsed.path, "/bodo-sync/exchange");
         assert_eq!(parsed.content_length, 1024);
-        assert_eq!(parsed.pin_header.as_deref(), Some("482910"));
-        assert_eq!(parsed.token_header.as_deref(), Some("tok_abc123"));
+        assert_eq!(parsed.enc_header.as_deref(), Some("v3-aes256gcm"));
+        assert_eq!(parsed.key_id_header.as_deref(), Some("0123456789abcdef"));
+        assert_eq!(parsed.nonce_header.as_deref(), Some("aabbccddeeff001122334455"));
+        assert_eq!(parsed.ts_header.as_deref(), Some("1700000000000"));
     }
 
     #[test]
@@ -1680,7 +2077,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn runtime_authorizes_pin_and_trusted_token() {
+    async fn runtime_authorizes_encrypted_envelopes_and_blocks_replays() {
+        let token = "secret_token_1234567890";
         let mut trusted = HashMap::new();
         trusted.insert(
             "phone-1".to_string(),
@@ -1688,7 +2086,7 @@ mod tests {
                 device_id: "phone-1".to_string(),
                 device_name: "Pixel".to_string(),
                 os: "Android".to_string(),
-                token: "secret_token_1234567890".to_string(),
+                token: token.to_string(),
                 last_ip: Some("192.168.1.50".to_string()),
                 port: Some(47821),
             },
@@ -1705,30 +2103,84 @@ mod tests {
             trusted_tokens: Arc::new(RwLock::new(trusted)),
             discovered: Arc::new(RwLock::new(HashMap::new())),
             pin_limiter: Mutex::new(PinRateLimiter::default()),
+            replay_cache: Mutex::new(ReplayCache::default()),
         };
 
         let ip: IpAddr = "192.168.1.50".parse().unwrap();
-        assert_eq!(rt.is_authorized(ip, Some("654321"), None).await, Ok(true));
+        let path = "/bodo-connect/status";
+        let key = security::derive_sync_aead_key(token).unwrap();
+        let kid = security::derive_sync_key_id(token);
+        let (nonce, ts, b64) = seal_sync_envelope(&key, "POST", path, &kid, b"{}").unwrap();
+        let valid_hdr = ParsedHeaders {
+            method: "POST".to_string(),
+            path: path.to_string(),
+            content_length: b64.len(),
+            enc_header: Some(SYNC_ENC_TOKEN.to_string()),
+            key_id_header: Some(kid.clone()),
+            nonce_header: Some(nonce.clone()),
+            ts_header: Some(ts.clone()),
+        };
+        assert!(rt.open_authenticated_request(ip, &valid_hdr, b64.as_bytes()).await.is_ok());
+        // Replay with identical nonce must fail
+        assert!(rt.open_authenticated_request(ip, &valid_hdr, b64.as_bytes()).await.is_err());
+
+        // Plaintext request without X-Bodo-Enc must fail with 426
+        let plain_hdr = ParsedHeaders {
+            method: "POST".to_string(),
+            path: path.to_string(),
+            content_length: 2,
+            enc_header: None,
+            key_id_header: None,
+            nonce_header: None,
+            ts_header: None,
+        };
         assert_eq!(
-            rt.is_authorized(ip, None, Some("secret_token_1234567890"))
-                .await,
-            Ok(true)
+            rt.open_authenticated_request(ip, &plain_hdr, b"{}").await.err().unwrap().0,
+            "426 Upgrade Required"
         );
-        assert_eq!(rt.is_authorized(ip, Some("000000"), None).await, Ok(false));
-        assert_eq!(rt.is_authorized(ip, None, Some("wrong")).await, Ok(false));
-        assert_eq!(rt.is_authorized(ip, None, None).await, Ok(false));
 
         // Verify PIN brute-force lockout kicks in after 5 failures without blocking valid tokens
         let attacker: IpAddr = "192.168.1.99".parse().unwrap();
+        let bad_key = derive_pin_aead_key("111111").unwrap();
         for _ in 0..MAX_PIN_FAILS_PER_IP {
-            let _ = rt.is_authorized(attacker, Some("111111"), None).await;
+            let (n, t, b) = seal_sync_envelope(&bad_key, "POST", path, "pin", b"{}").unwrap();
+            let h = ParsedHeaders {
+                method: "POST".to_string(),
+                path: path.to_string(),
+                content_length: b.len(),
+                enc_header: Some(SYNC_ENC_PIN.to_string()),
+                key_id_header: Some("pin".to_string()),
+                nonce_header: Some(n),
+                ts_header: Some(t),
+            };
+            let _ = rt.open_authenticated_request(attacker, &h, b.as_bytes()).await;
         }
-        assert_eq!(rt.is_authorized(attacker, Some("654321"), None).await, Err("locked"));
+        let good_pin_key = derive_pin_aead_key("654321").unwrap();
+        let (gn, gt, gb) = seal_sync_envelope(&good_pin_key, "POST", path, "pin", b"{}").unwrap();
+        let good_pin_hdr = ParsedHeaders {
+            method: "POST".to_string(),
+            path: path.to_string(),
+            content_length: gb.len(),
+            enc_header: Some(SYNC_ENC_PIN.to_string()),
+            key_id_header: Some("pin".to_string()),
+            nonce_header: Some(gn),
+            ts_header: Some(gt),
+        };
         assert_eq!(
-            rt.is_authorized(attacker, None, Some("secret_token_1234567890"))
-                .await,
-            Ok(true)
+            rt.open_authenticated_request(attacker, &good_pin_hdr, gb.as_bytes()).await.err().unwrap().0,
+            "429 Too Many Requests"
         );
+        let (tn, tt, tb) = seal_sync_envelope(&key, "POST", path, &kid, b"{}").unwrap();
+        let tok_hdr = ParsedHeaders {
+            method: "POST".to_string(),
+            path: path.to_string(),
+            content_length: tb.len(),
+            enc_header: Some(SYNC_ENC_TOKEN.to_string()),
+            key_id_header: Some(kid),
+            nonce_header: Some(tn),
+            ts_header: Some(tt),
+        };
+        assert!(rt.open_authenticated_request(attacker, &tok_hdr, tb.as_bytes()).await.is_ok());
     }
 
     #[tokio::test]
@@ -1769,6 +2221,7 @@ mod tests {
             trusted_tokens: Arc::new(RwLock::new(HashMap::new())),
             discovered: Arc::new(RwLock::new(HashMap::new())),
             pin_limiter: Mutex::new(PinRateLimiter::default()),
+            replay_cache: Mutex::new(ReplayCache::default()),
         });
 
         let rt_srv = Arc::clone(&rt);

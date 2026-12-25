@@ -1,12 +1,15 @@
 #[cfg(windows)]
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
 static RESOLVED_DIR: OnceLock<(PathBuf, bool)> = OnceLock::new();
+static LIBRARY_SAVE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static LIBRARY_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -149,10 +152,15 @@ pub fn load_library_state(app: &AppHandle) -> Result<Option<String>, String> {
 }
 
 pub fn save_library_state(app: &AppHandle, content: &str) -> Result<(), String> {
+    let lock = LIBRARY_SAVE_LOCK.get_or_init(|| Mutex::new(()));
+    let _guard = lock
+        .lock()
+        .map_err(|_| "No se pudo bloquear el guardado de library-state.json.".to_string())?;
     let dir = app_storage_dir(app)?;
     let _ = std::fs::create_dir_all(&dir);
     let target = dir.join("library-state.json");
-    let tmp = dir.join("library-state.json.tmp");
+    let seq = LIBRARY_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!("library-state.{}.{}.tmp", std::process::id(), seq));
     std::fs::write(&tmp, content.as_bytes())
         .map_err(|e| format!("No se pudo guardar library-state.json temporal: {e}"))?;
     if crate::security::replace_file_atomic(&tmp, &target).is_err() {

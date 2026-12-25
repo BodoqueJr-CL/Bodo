@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import {
     hexToRgb,
     hsvToRgb,
@@ -36,8 +37,9 @@
     hexInput = target;
     const { r, g, b } = hexToRgb(target);
     const next = rgbToHsv(r, g, b);
+    const prevHue = untrack(() => hsv.h);
     hsv = {
-      h: next.s < 0.02 ? hsv.h : next.h,
+      h: next.s < 0.02 ? prevHue : next.h,
       s: next.s,
       v: next.v,
     };
@@ -99,7 +101,11 @@
     onpointerdown={(e) => {
       if (disabled) return;
       draggingPad = true;
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      try {
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      } catch {
+        // ignore capture error on synthetic/ended pointers
+      }
       updatePadFromEvent(e.clientX, e.clientY);
     }}
     onpointermove={(e) => {
@@ -109,11 +115,18 @@
     onpointerup={(e) => {
       draggingPad = false;
       const el = e.currentTarget as HTMLElement;
-      if (el.hasPointerCapture(e.pointerId)) {
-        el.releasePointerCapture(e.pointerId);
+      try {
+        if (el.hasPointerCapture(e.pointerId)) {
+          el.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
       }
     }}
     onpointercancel={() => {
+      draggingPad = false;
+    }}
+    onlostpointercapture={() => {
       draggingPad = false;
     }}
     class="relative h-36 w-full cursor-crosshair touch-none overflow-hidden rounded-xl ring-1 ring-white/10"
@@ -132,7 +145,11 @@
     onpointerdown={(e) => {
       if (disabled) return;
       draggingHue = true;
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      try {
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      } catch {
+        // ignore capture error on synthetic/ended pointers
+      }
       updateHueFromEvent(e.clientX);
     }}
     onpointermove={(e) => {
@@ -142,11 +159,18 @@
     onpointerup={(e) => {
       draggingHue = false;
       const el = e.currentTarget as HTMLElement;
-      if (el.hasPointerCapture(e.pointerId)) {
-        el.releasePointerCapture(e.pointerId);
+      try {
+        if (el.hasPointerCapture(e.pointerId)) {
+          el.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
       }
     }}
     onpointercancel={() => {
+      draggingHue = false;
+    }}
+    onlostpointercapture={() => {
       draggingHue = false;
     }}
     class="relative h-3.5 w-full cursor-pointer touch-none rounded-full ring-1 ring-white/10"

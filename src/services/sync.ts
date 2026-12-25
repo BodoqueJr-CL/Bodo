@@ -321,6 +321,7 @@ function pickPortableSettings(settings: AppSettings): Partial<AppSettings> {
     glassRefraction: settings.glassRefraction,
     glassDispersion: settings.glassDispersion,
     glassGlare: settings.glassGlare,
+    appearanceUpdatedAt: settings.appearanceUpdatedAt ?? 0,
   };
 }
 
@@ -535,6 +536,7 @@ function mergeTombstoneMaps(
 function mergeSettingsSafely(
   local: AppSettings,
   incoming?: Partial<AppSettings>,
+  mode: SyncMode = "merge",
 ): AppSettings {
   if (!incoming || typeof incoming !== "object") return local;
   const next: AppSettings = { ...local };
@@ -559,6 +561,27 @@ function mergeSettingsSafely(
   ) {
     next.playbackRate = Math.max(0.5, Math.min(2, incoming.playbackRate));
   }
+  if (typeof incoming.skipMusicIntros === "boolean") {
+    next.skipMusicIntros = incoming.skipMusicIntros;
+  }
+
+  // Last-write-wins for appearance fields during merge so a stale peer snapshot
+  // never reverts freshly chosen themes, custom colors, or Liquid Glass sliders.
+  const localTs =
+    typeof local.appearanceUpdatedAt === "number" &&
+    Number.isFinite(local.appearanceUpdatedAt)
+      ? local.appearanceUpdatedAt
+      : 0;
+  const incomingTs =
+    typeof incoming.appearanceUpdatedAt === "number" &&
+    Number.isFinite(incoming.appearanceUpdatedAt)
+      ? incoming.appearanceUpdatedAt
+      : 0;
+  const applyIncomingAppearance = mode === "pull" || incomingTs >= localTs;
+  if (!applyIncomingAppearance) {
+    return next;
+  }
+
   if (incoming.appTheme && incoming.appTheme in APP_THEME_PRESETS) {
     next.appTheme = incoming.appTheme;
   }
@@ -596,9 +619,6 @@ function mergeSettingsSafely(
   if (typeof incoming.showHeroBanner === "boolean") {
     next.showHeroBanner = incoming.showHeroBanner;
   }
-  if (typeof incoming.skipMusicIntros === "boolean") {
-    next.skipMusicIntros = incoming.skipMusicIntros;
-  }
   if (typeof incoming.glassBlur === "number" && Number.isFinite(incoming.glassBlur)) {
     next.glassBlur = Math.max(0, Math.min(32, incoming.glassBlur));
   }
@@ -616,6 +636,9 @@ function mergeSettingsSafely(
   }
   if (typeof incoming.glassGlare === "number" && Number.isFinite(incoming.glassGlare)) {
     next.glassGlare = Math.max(0, Math.min(100, incoming.glassGlare));
+  }
+  if (incomingTs > 0 || mode === "pull") {
+    next.appearanceUpdatedAt = incomingTs;
   }
   return next;
 }
@@ -770,7 +793,7 @@ export function mergeSyncPayloads(
     : local.history;
 
   const mergedSettings = scope.syncAppearance
-    ? mergeSettingsSafely(local.settings, incoming.settings)
+    ? mergeSettingsSafely(local.settings, incoming.settings, mode)
     : local.settings;
 
   return {

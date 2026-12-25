@@ -267,7 +267,25 @@ fn build_http_client(timeout_secs: u64, github_redirects_only: bool) -> Result<C
         .map_err(|e| format!("Error iniciando cliente HTTP: {e}"))
 }
 
-async fn fetch_authoritative_asset_digest(asset_url: &str) -> Result<Option<String>, String> {
+fn parse_authoritative_sha256_digest(digest: Option<&str>) -> Result<String, String> {
+    let raw = digest
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            "El release oficial no incluye firma SHA-256 verificable. Actualización cancelada por seguridad."
+                .to_string()
+        })?;
+    let hex = raw
+        .strip_prefix("sha256:")
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| {
+            "El digest SHA-256 del release oficial tiene un formato inválido. Actualización cancelada por seguridad."
+                .to_string()
+        })?;
+    Ok(hex.to_ascii_lowercase())
+}
+
+async fn fetch_authoritative_asset_digest(asset_url: &str) -> Result<String, String> {
     let client = build_http_client(15, false)?;
     let url = format!("https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest");
     let resp = client
@@ -293,13 +311,7 @@ async fn fetch_authoritative_asset_digest(asset_url: &str) -> Result<Option<Stri
     else {
         return Err("El archivo solicitado no coincide con el último release oficial.".to_string());
     };
-    let sha = matched.digest.as_deref().and_then(|d| {
-        d.trim()
-            .strip_prefix("sha256:")
-            .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-            .map(|h| h.to_ascii_lowercase())
-    });
-    Ok(sha)
+    parse_authoritative_sha256_digest(matched.digest.as_deref())
 }
 
 pub async fn check_for_updates() -> Result<UpdateCheckResult, String> {
@@ -626,17 +638,15 @@ pub async fn download_and_prepare_update(
         let _ = fs::remove_file(&part_path);
         return Err(err);
     }
-    if let Some(expected_hash) = expected_sha256.as_deref() {
-        let downloaded_bytes = fs::read(&part_path)
-            .map_err(|e| format!("No se pudo verificar la integridad de la descarga: {e}"))?;
-        let actual_hash = crate::security::sha256_hex(&downloaded_bytes);
-        if !crate::security::constant_time_eq(&actual_hash, expected_hash) {
-            let _ = fs::remove_file(&part_path);
-            return Err(
-                "La verificación SHA-256 de la actualización falló. Descarga cancelada por seguridad."
-                    .to_string(),
-            );
-        }
+    let downloaded_bytes = fs::read(&part_path)
+        .map_err(|e| format!("No se pudo verificar la integridad de la descarga: {e}"))?;
+    let actual_hash = crate::security::sha256_hex(&downloaded_bytes);
+    if !crate::security::constant_time_eq(&actual_hash, &expected_sha256) {
+        let _ = fs::remove_file(&part_path);
+        return Err(
+            "La verificación SHA-256 de la actualización falló. Descarga cancelada por seguridad."
+                .to_string(),
+        );
     }
 
     fs::rename(&part_path, &final_path)
@@ -763,5 +773,18 @@ mod tests {
     fn sanitizes_update_filenames() {
         assert_eq!(sanitize_filename("../evil.exe", "Bodo.exe"), "Bodo.exe");
         assert_eq!(sanitize_filename("Bodo-Android.apk", "Bodo.apk"), "Bodo-Android.apk");
+    }
+
+    #[test]
+    fn fails_closed_on_missing_or_invalid_sha256_digest() {
+        assert!(parse_authoritative_sha256_digest(None).is_err());
+        assert!(parse_authoritative_sha256_digest(Some("")).is_err());
+        assert!(parse_authoritative_sha256_digest(Some("md5:deadbeef")).is_err());
+        assert!(parse_authoritative_sha256_digest(Some("sha256:tooshort")).is_err());
+        let valid = "sha256:ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789";
+        assert_eq!(
+            parse_authoritative_sha256_digest(Some(valid)).unwrap(),
+            "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+        );
     }
 }
