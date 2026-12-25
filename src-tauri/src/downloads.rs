@@ -1,5 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
+use std::sync::OnceLock;
+#[cfg(not(target_os = "android"))]
+use std::time::Duration;
 
 use lofty::config::WriteOptions;
 use lofty::file::TaggedFileExt;
@@ -7,9 +11,24 @@ use lofty::probe::Probe;
 use lofty::tag::{Accessor, Tag, TagExt};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
+#[cfg(not(target_os = "android"))]
+use tokio::process::Command;
+#[cfg(not(target_os = "android"))]
+use tokio::sync::Mutex;
 
 use crate::soundcloud::{SoundCloudState, TranscodingInfo};
 use crate::ytdlp::YtDlpState;
+
+#[cfg(all(not(target_os = "android"), windows))]
+const FFMPEG_BIN_NAME: &str = "ffmpeg.exe";
+#[cfg(all(not(target_os = "android"), windows))]
+const FFMPEG_WIN64_URL: &str =
+    "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.0/ffmpeg-win32-x64";
+#[cfg(not(target_os = "android"))]
+const MIN_VALID_FFMPEG_BYTES: u64 = 10_000_000;
+
+#[cfg(not(target_os = "android"))]
+static FFMPEG_INSTALL_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,8 +50,18 @@ pub struct DownloadResult {
     pub file_path: String,
     pub file_name: String,
     pub mime_type: String,
+    pub format: String,
+    pub bitrate_kbps: u32,
     pub skipped: bool,
     pub size_bytes: u64,
+}
+
+pub fn normalize_mp3_bitrate(raw: Option<u32>) -> u32 {
+    match raw.unwrap_or(320) {
+        b if b <= 192 => 192,
+        b if b <= 256 => 256,
+        _ => 320,
+    }
 }
 
 pub fn default_download_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -60,8 +89,13 @@ pub fn sanitize_filename(raw: &str) -> String {
     }
 }
 
-fn find_existing_download(dest_dir: &Path, stem: &str) -> Option<PathBuf> {
-    for ext in ["m4a", "mp3", "opus", "ogg", "webm", "mp4", "flac", "wav"] {
+fn find_existing_download(dest_dir: &Path, stem: &str, prefer_mp3_only: bool) -> Option<PathBuf> {
+    let exts: &[&str] = if prefer_mp3_only {
+        &["mp3"]
+    } else {
+        &["mp3", "m4a", "opus", "ogg", "webm", "mp4", "flac", "wav"]
+    };
+    for ext in exts {
         let candidate = dest_dir.join(format!("{stem}.{ext}"));
         if candidate.is_file() {
             if let Ok(meta) = fs::metadata(&candidate) {
@@ -109,6 +143,141 @@ fn ext_from_mime(mime: &str, fallback: &str) -> String {
     }
 }
 
+#[cfg(not(target_os = "android"))]
+fn configure_ffmpeg_cmd(cmd: &mut Command) {
+    cmd.kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+async fn probe_ffmpeg(bin: &Path) -> bool {
+    let mut cmd = Command::new(bin);
+    cmd.arg("-version");
+    configure_ffmpeg_cmd(&mut cmd);
+    cmd.output().await.map(|o| o.status.success()).unwrap_or(false)
+}
+
+#[cfg(not(target_os = "android"))]
+async fn ensure_ffmpeg_binary(app: &AppHandle) -> Result<PathBuf, String> {
+    let lock = FFMPEG_INSTALL_LOCK.get_or_init(|| Mutex::new(()));
+    let _guard = lock.lock().await;
+
+    #[cfg(windows)]
+    let bin_name = FFMPEG_BIN_NAME;
+    #[cfg(not(windows))]
+    let bin_name = "ffmpeg";
+
+    // 1. Check system PATH first
+    if probe_ffmpeg(Path::new(bin_name)).await {
+        return Ok(PathBuf::from(bin_name));
+    }
+
+    // 2. Check Bodo managed data\bin\ffmpeg.exe
+    let managed = crate::storage::app_storage_dir(app)?.join("bin").join(bin_name);
+    if managed.is_file() {
+        if let Ok(meta) = fs::metadata(&managed) {
+            if meta.len() >= MIN_VALID_FFMPEG_BYTES && probe_ffmpeg(&managed).await {
+                return Ok(managed);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        if let Some(parent) = managed.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("No se pudo crear la carpeta bin: {e}"))?;
+        }
+        let part = managed.with_extension("part");
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(20))
+            .timeout(Duration::from_secs(180))
+            .build()
+            .map_err(|e| format!("Error creando cliente HTTP para ffmpeg: {e}"))?;
+        let resp = client
+            .get(FFMPEG_WIN64_URL)
+            .send()
+            .await
+            .map_err(|e| format!("No se pudo descargar ffmpeg para convertir a MP3: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("No se pudo descargar ffmpeg (HTTP {})", resp.status()));
+        }
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("Error descargando ffmpeg: {e}"))?;
+        if (bytes.len() as u64) < MIN_VALID_FFMPEG_BYTES {
+            return Err("El binario de ffmpeg descargado está incompleto.".to_string());
+        }
+        fs::write(&part, &bytes)
+            .map_err(|e| format!("No se pudo guardar ffmpeg temporalmente: {e}"))?;
+        if managed.exists() {
+            let _ = fs::remove_file(&managed);
+        }
+        fs::rename(&part, &managed)
+            .map_err(|e| format!("No se pudo instalar ffmpeg: {e}"))?;
+        return Ok(managed);
+    }
+
+    #[cfg(not(windows))]
+    {
+        Err("ffmpeg no está instalado en el sistema (requerido para convertir a MP3).".to_string())
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+async fn transcode_to_mp3(
+    ffmpeg: &Path,
+    src_path: &Path,
+    dst_mp3: &Path,
+    bitrate_kbps: u32,
+) -> Result<(), String> {
+    let tmp_mp3 = dst_mp3.with_extension("mp3.part");
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args([
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+    ])
+    .arg(src_path)
+    .args([
+        "-vn",
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        &format!("{bitrate_kbps}k"),
+        "-ar",
+        "44100",
+        "-id3v2_version",
+        "3",
+    ])
+    .arg(&tmp_mp3);
+    configure_ffmpeg_cmd(&mut cmd);
+
+    let output = tokio::time::timeout(Duration::from_secs(90), cmd.output())
+        .await
+        .map_err(|_| "Tiempo de espera agotado al convertir a MP3.".to_string())?
+        .map_err(|e| format!("No se pudo ejecutar ffmpeg: {e}"))?;
+
+    if !output.status.success() {
+        let _ = fs::remove_file(&tmp_mp3);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("Error convirtiendo a MP3: {}", stderr.trim()));
+    }
+
+    if dst_mp3.exists() {
+        let _ = fs::remove_file(dst_mp3);
+    }
+    fs::rename(&tmp_mp3, dst_mp3)
+        .map_err(|e| format!("No se pudo finalizar el archivo MP3: {e}"))?;
+    Ok(())
+}
+
 pub async fn download_track(
     app: &AppHandle,
     sc_state: &SoundCloudState,
@@ -116,8 +285,9 @@ pub async fn download_track(
     req: DownloadTrackRequest,
     destination_dir: Option<String>,
     subfolder: Option<String>,
-    preferred_quality: Option<String>,
+    mp3_bitrate: Option<u32>,
 ) -> Result<DownloadResult, String> {
+    let target_bitrate = normalize_mp3_bitrate(mp3_bitrate);
     let base_dir = match destination_dir
         .as_deref()
         .map(str::trim)
@@ -139,23 +309,27 @@ pub async fn download_track(
         .map_err(|e| format!("No se pudo crear la carpeta destino: {e}"))?;
 
     let stem = sanitize_filename(&format!("{} - {}", req.artist, req.title));
-    if let Some(existing) = find_existing_download(&target_dir, &stem) {
+    let prefer_mp3_only = !cfg!(target_os = "android");
+    if let Some(existing) = find_existing_download(&target_dir, &stem, prefer_mp3_only) {
         let ext = existing
             .extension()
             .and_then(|e| e.to_str())
-            .unwrap_or("m4a");
+            .unwrap_or("mp3")
+            .to_lowercase();
         let size = fs::metadata(&existing).map(|m| m.len()).unwrap_or(0);
         let file_name = existing
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("audio")
+            .unwrap_or("audio.mp3")
             .to_string();
         return Ok(DownloadResult {
             file_path: crate::local_music::strip_windows_verbatim_prefix(
                 &existing.to_string_lossy(),
             ),
             file_name,
-            mime_type: crate::ytdlp::mime_from_ext(ext).to_string(),
+            mime_type: crate::ytdlp::mime_from_ext(&ext).to_string(),
+            format: ext,
+            bitrate_kbps: target_bitrate,
             skipped: true,
             size_bytes: size,
         });
@@ -167,97 +341,137 @@ pub async fn download_track(
             Some("youtube") | Some("spotify")
         );
 
-    if is_yt_or_sp {
+    let (src_path, src_ext, temp_to_delete): (PathBuf, String, Option<PathBuf>) = if is_yt_or_sp {
+        // Always download at highest available source bitrate (~160 kbps Opus / ~130-256 kbps AAC),
+        // using fast parallel Rust VISIONOS chunks first!
         let resolved = ytdlp_state
-            .resolve_audio_stream(
+            .resolve_audio_stream_for_download(
                 app,
                 sc_state.http_client(),
                 &req.title,
                 &req.artist,
                 req.duration_ms,
                 req.youtube_video_id.clone(),
-                preferred_quality,
-                false,
                 req.youtube_video_id.is_some(),
             )
             .await?;
 
-        let src_path = ytdlp_state
+        let cached_path = ytdlp_state
             .cached_file_path_for_key(app, &resolved.stream_key)
             .await?
             .ok_or_else(|| "No se encontró el archivo de audio descargado en caché.".to_string())?;
-        let ext = src_path
+        let ext = cached_path
             .extension()
             .and_then(|e| e.to_str())
             .unwrap_or("m4a")
             .to_lowercase();
-        let file_name = format!("{stem}.{ext}");
-        let dst_path = target_dir.join(&file_name);
+        (cached_path, ext, None)
+    } else {
+        // SoundCloud progressive audio download (highest quality)
+        let stream = sc_state
+            .resolve_stream(
+                &req.id,
+                req.transcodings,
+                req.track_authorization,
+                Some("high".to_string()),
+            )
+            .await?;
+        if stream.protocol == "hls" || stream.url.contains(".m3u8") {
+            return Err(
+                "Esta pista de SoundCloud solo ofrece streaming HLS segmentado y no admite descarga directa."
+                    .to_string(),
+            );
+        }
 
-        fs::copy(&src_path, &dst_path)
-            .map_err(|e| format!("No se pudo guardar el archivo descargado: {e}"))?;
-        try_write_tags(&dst_path, &req.title, &req.artist, req.album.as_deref());
-        let size = fs::metadata(&dst_path).map(|m| m.len()).unwrap_or(0);
+        let resp = sc_state
+            .http_client()
+            .get(&stream.url)
+            .send()
+            .await
+            .map_err(|e| format!("No se pudo descargar el audio: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("El servidor respondió HTTP {}", resp.status()));
+        }
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("Error leyendo audio descargado: {e}"))?;
+        if bytes.len() < 10_240 {
+            return Err("El archivo descargado está vacío o incompleto.".to_string());
+        }
+        let ext = ext_from_mime(&stream.mime_type, "mp3");
+        let tmp_src = target_dir.join(format!(".tmp-{stem}.{ext}"));
+        fs::write(&tmp_src, &bytes)
+            .map_err(|e| format!("No se pudo escribir el archivo temporal: {e}"))?;
+        (tmp_src.clone(), ext, Some(tmp_src))
+    };
+
+    #[cfg(not(target_os = "android"))]
+    {
+        let file_name = format!("{stem}.mp3");
+        let dst_mp3 = target_dir.join(&file_name);
+        if src_ext == "mp3" {
+            let copy_res = fs::copy(&src_path, &dst_mp3);
+            if let Some(ref tmp) = temp_to_delete {
+                let _ = fs::remove_file(tmp);
+            }
+            copy_res.map_err(|e| format!("No se pudo guardar el archivo MP3: {e}"))?;
+        } else {
+            let ffmpeg = match ensure_ffmpeg_binary(app).await {
+                Ok(bin) => bin,
+                Err(e) => {
+                    if let Some(ref tmp) = temp_to_delete {
+                        let _ = fs::remove_file(tmp);
+                    }
+                    return Err(e);
+                }
+            };
+            let transcode_res = transcode_to_mp3(&ffmpeg, &src_path, &dst_mp3, target_bitrate).await;
+            if let Some(ref tmp) = temp_to_delete {
+                let _ = fs::remove_file(tmp);
+            }
+            transcode_res?;
+        }
+
+        try_write_tags(&dst_mp3, &req.title, &req.artist, req.album.as_deref());
+        let size = fs::metadata(&dst_mp3).map(|m| m.len()).unwrap_or(0);
         return Ok(DownloadResult {
             file_path: crate::local_music::strip_windows_verbatim_prefix(
-                &dst_path.to_string_lossy(),
+                &dst_mp3.to_string_lossy(),
             ),
             file_name,
-            mime_type: resolved.mime_type,
+            mime_type: "audio/mpeg".to_string(),
+            format: "mp3".to_string(),
+            bitrate_kbps: target_bitrate,
             skipped: false,
             size_bytes: size,
         });
     }
 
-    // SoundCloud progressive audio download
-    let stream = sc_state
-        .resolve_stream(
-            &req.id,
-            req.transcodings,
-            req.track_authorization,
-            preferred_quality,
-        )
-        .await?;
-    if stream.protocol == "hls" || stream.url.contains(".m3u8") {
-        return Err(
-            "Esta pista de SoundCloud solo ofrece streaming HLS segmentado y no admite descarga directa."
-                .to_string(),
-        );
+    #[cfg(target_os = "android")]
+    {
+        let file_name = format!("{stem}.{src_ext}");
+        let dst_path = target_dir.join(&file_name);
+        if let Some(tmp) = temp_to_delete {
+            let _ = fs::rename(&tmp, &dst_path);
+        } else {
+            fs::copy(&src_path, &dst_path)
+                .map_err(|e| format!("No se pudo guardar el archivo descargado: {e}"))?;
+        }
+        try_write_tags(&dst_path, &req.title, &req.artist, req.album.as_deref());
+        let size = fs::metadata(&dst_path).map(|m| m.len()).unwrap_or(0);
+        Ok(DownloadResult {
+            file_path: crate::local_music::strip_windows_verbatim_prefix(
+                &dst_path.to_string_lossy(),
+            ),
+            file_name,
+            mime_type: crate::ytdlp::mime_from_ext(&src_ext).to_string(),
+            format: src_ext,
+            bitrate_kbps: 160,
+            skipped: false,
+            size_bytes: size,
+        })
     }
-
-    let resp = sc_state
-        .http_client()
-        .get(&stream.url)
-        .send()
-        .await
-        .map_err(|e| format!("No se pudo descargar el audio: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("El servidor respondió HTTP {}", resp.status()));
-    }
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("Error leyendo audio descargado: {e}"))?;
-    if bytes.len() < 10_240 {
-        return Err("El archivo descargado está vacío o incompleto.".to_string());
-    }
-
-    let ext = ext_from_mime(&stream.mime_type, "mp3");
-    let file_name = format!("{stem}.{ext}");
-    let dst_path = target_dir.join(&file_name);
-    fs::write(&dst_path, &bytes)
-        .map_err(|e| format!("No se pudo escribir el archivo descargado: {e}"))?;
-    try_write_tags(&dst_path, &req.title, &req.artist, req.album.as_deref());
-
-    Ok(DownloadResult {
-        file_path: crate::local_music::strip_windows_verbatim_prefix(
-            &dst_path.to_string_lossy(),
-        ),
-        file_name,
-        mime_type: stream.mime_type,
-        skipped: false,
-        size_bytes: bytes.len() as u64,
-    })
 }
 
 pub fn open_folder(path: &str) -> Result<(), String> {
@@ -287,5 +501,14 @@ mod tests {
     fn sanitizes_windows_forbidden_filename_chars() {
         assert_eq!(sanitize_filename("Artist: A/B*C? \"Test\""), "Artist_ A_B_C_ _Test_");
         assert_eq!(sanitize_filename("..."), "audio");
+    }
+
+    #[test]
+    fn normalizes_mp3_bitrate_choices() {
+        assert_eq!(normalize_mp3_bitrate(Some(128)), 192);
+        assert_eq!(normalize_mp3_bitrate(Some(192)), 192);
+        assert_eq!(normalize_mp3_bitrate(Some(256)), 256);
+        assert_eq!(normalize_mp3_bitrate(Some(320)), 320);
+        assert_eq!(normalize_mp3_bitrate(None), 320);
     }
 }

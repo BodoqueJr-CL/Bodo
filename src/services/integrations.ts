@@ -1,10 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
-  AudioQuality,
   DownloadResult,
   IntegrationsStatus,
-  LastFmAuthStart,
   Track,
 } from "../types/music";
 
@@ -29,11 +27,11 @@ export async function getIntegrationsStatus(): Promise<IntegrationsStatus> {
 
 export async function updateDiscordRpcConfig(
   enabled: boolean,
-  clientId: string,
+  clientId?: string | null,
 ): Promise<IntegrationsStatus> {
   return invoke<IntegrationsStatus>("update_discord_rpc_config", {
     enabled,
-    clientId,
+    clientId: clientId ?? null,
   });
 }
 
@@ -51,62 +49,6 @@ export async function updateDiscordPresence(
   payload: DiscordPresenceInput | null,
 ): Promise<void> {
   return invoke("update_discord_presence", { payload });
-}
-
-export async function configureListenBrainz(
-  enabled: boolean,
-  token: string,
-): Promise<IntegrationsStatus> {
-  return invoke<IntegrationsStatus>("configure_listenbrainz", {
-    enabled,
-    token,
-  });
-}
-
-export async function disconnectListenBrainz(): Promise<IntegrationsStatus> {
-  return invoke<IntegrationsStatus>("disconnect_listenbrainz");
-}
-
-export async function lastFmStartAuth(
-  apiKey: string,
-  apiSecret: string,
-): Promise<LastFmAuthStart> {
-  return invoke<LastFmAuthStart>("lastfm_start_auth", {
-    apiKey,
-    apiSecret,
-  });
-}
-
-export async function lastFmCompleteAuth(
-  token: string,
-): Promise<IntegrationsStatus> {
-  return invoke<IntegrationsStatus>("lastfm_complete_auth", { token });
-}
-
-export async function disconnectLastFm(): Promise<IntegrationsStatus> {
-  return invoke<IntegrationsStatus>("disconnect_lastfm");
-}
-
-export async function reportNowPlaying(track: Track): Promise<void> {
-  return invoke("report_now_playing", {
-    title: track.title,
-    artist: track.artist,
-    album: null,
-    durationMs: Math.round(track.durationMs || 0),
-  });
-}
-
-export async function reportScrobble(track: Track): Promise<number> {
-  return invoke<number>("report_scrobble", {
-    title: track.title,
-    artist: track.artist,
-    album: null,
-    durationMs: Math.round(track.durationMs || 0),
-  });
-}
-
-export async function flushScrobbleQueue(): Promise<number> {
-  return invoke<number>("flush_scrobble_queue");
 }
 
 export async function getDefaultDownloadDir(): Promise<string> {
@@ -163,7 +105,7 @@ export async function downloadSingleTrack(
   track: Track,
   destinationDir: string | null,
   subfolder: string | null,
-  preferredQuality: AudioQuality,
+  mp3Bitrate: 192 | 256 | 320,
   isAndroid: boolean,
 ): Promise<DownloadResult> {
   const result = await invoke<DownloadResult>("download_track", {
@@ -180,7 +122,7 @@ export async function downloadSingleTrack(
     },
     destinationDir: isAndroid ? null : destinationDir,
     subfolder: isAndroid ? null : subfolder,
-    preferredQuality,
+    mp3Bitrate,
   });
 
   if (isAndroid && !result.skipped) {

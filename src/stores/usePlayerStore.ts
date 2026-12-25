@@ -65,8 +65,6 @@ import {
   getDefaultDownloadDir,
   openDownloadFolder,
   pickDownloadDestination,
-  reportNowPlaying,
-  reportScrobble,
   updateDiscordPresence,
 } from "../services/integrations";
 import {
@@ -2446,14 +2444,15 @@ export const usePlayerStore = create<PlayerState>()(
             track,
             state.settings.downloadFolder,
             subfolder,
-            state.settings.audioQuality,
+            state.settings.downloadMp3Bitrate ?? 320,
             isAndroid,
           );
           set({ downloadProgress: null });
+          const fmtLabel = `${res.format.toUpperCase()} ${res.bitrateKbps} kbps`;
           get().showToast(
             res.skipped
               ? `Ya descargada: ${res.fileName}`
-              : `Descargada: ${res.fileName}`,
+              : `Descargada (${fmtLabel}): ${res.fileName}`,
             res.skipped ? "info" : "success",
           );
         } catch (err) {
@@ -2489,37 +2488,73 @@ export const usePlayerStore = create<PlayerState>()(
         let completed = 0;
         let skipped = 0;
         let failed = 0;
+        let nextIdx = 0;
+        let finishedCount = 0;
+        const total = downloadable.length;
+        const mp3Bitrate = get().settings.downloadMp3Bitrate ?? 320;
+        const concurrency = Math.min(3, total);
 
-        for (let i = 0; i < downloadable.length; i += 1) {
-          if (downloadCancelRequested) break;
-          const tr = downloadable[i];
-          set({
-            downloadProgress: {
-              active: true,
-              label: playlist.name,
-              current: i + 1,
-              total: downloadable.length,
-              completed,
-              skipped,
-              failed,
-              currentTrackTitle: `${tr.artist} — ${tr.title}`,
-              cancelled: false,
-            },
-          });
-          try {
-            const res = await downloadSingleTrack(
-              tr,
-              dest,
-              playlist.name,
-              get().settings.audioQuality,
-              isAndroid,
+        set({
+          downloadProgress: {
+            active: true,
+            label: playlist.name,
+            current: 0,
+            total,
+            completed: 0,
+            skipped: 0,
+            failed: 0,
+            currentTrackTitle: `${downloadable[0].artist} — ${downloadable[0].title}`,
+            cancelled: false,
+          },
+        });
+
+        const worker = async () => {
+          while (!downloadCancelRequested) {
+            const i = nextIdx;
+            if (i >= total) return;
+            nextIdx += 1;
+            const tr = downloadable[i];
+            set((s) =>
+              s.downloadProgress
+                ? {
+                    downloadProgress: {
+                      ...s.downloadProgress,
+                      currentTrackTitle: `${tr.artist} — ${tr.title}`,
+                    },
+                  }
+                : s,
             );
-            if (res.skipped) skipped += 1;
-            else completed += 1;
-          } catch {
-            failed += 1;
+            try {
+              const res = await downloadSingleTrack(
+                tr,
+                dest,
+                playlist.name,
+                mp3Bitrate,
+                isAndroid,
+              );
+              if (res.skipped) skipped += 1;
+              else completed += 1;
+            } catch {
+              failed += 1;
+            }
+            finishedCount += 1;
+            set({
+              downloadProgress: {
+                active: true,
+                label: playlist.name,
+                current: finishedCount,
+                total,
+                completed,
+                skipped,
+                failed,
+                currentTrackTitle: `${tr.artist} — ${tr.title}`,
+                cancelled: downloadCancelRequested,
+              },
+            });
           }
-        }
+        };
+
+        await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
         const wasCancelled = downloadCancelRequested;
         set({ downloadProgress: null });
@@ -4142,10 +4177,8 @@ async function handleIncomingMcpCommand(event: McpCommandEvent): Promise<void> {
   }
 }
 
-// ===== Runtime observers: Discord RPC, Last.fm/ListenBrainz Scrobbling & Android Auto library =====
+// ===== Runtime observers: Discord RPC & Android Auto library =====
 let lastDiscordKey = "";
-let lastNowPlayingKey = "";
-let scrobbledTrackKey = "";
 let androidBrowseSyncTimer: ReturnType<typeof setTimeout> | null = null;
 let lastBrowseSignature = "";
 
@@ -4177,27 +4210,7 @@ usePlayerStore.subscribe((state) => {
     }
   }
 
-  // 2. Last.fm & ListenBrainz now playing + scrobble rule (>=50% or >=4m, skip <30s)
-  if (tr && state.isPlaying) {
-    const npKey = `${tr.id}|${tr.title}`;
-    if (npKey !== lastNowPlayingKey) {
-      lastNowPlayingKey = npKey;
-      scrobbledTrackKey = "";
-      void reportNowPlaying(tr).catch(() => {});
-    }
-    const durMs = state.durationMs || tr.durationMs || 0;
-    const thresholdMs = durMs > 0 ? Math.min(durMs * 0.5, 240_000) : 120_000;
-    if (
-      scrobbledTrackKey !== npKey &&
-      (durMs === 0 || durMs >= 30_000) &&
-      state.elapsedMs >= thresholdMs
-    ) {
-      scrobbledTrackKey = npKey;
-      void reportScrobble(tr).catch(() => {});
-    }
-  }
-
-  // 3. Android Auto MediaBrowserService browse tree sync
+  // 2. Android Auto MediaBrowserService browse tree sync
   if (isAndroid) {
     const bridge = (
       window as unknown as {

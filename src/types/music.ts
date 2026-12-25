@@ -278,6 +278,7 @@ export interface AppSettings {
   autoInstallUpdates: boolean;
   downloadFolder: string | null;
   downloadFolderLabel: string | null;
+  downloadMp3Bitrate: 192 | 256 | 320;
   glassBlur: number;
   glassRefraction: number;
   glassDispersion: number;
@@ -323,6 +324,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoInstallUpdates: false,
   downloadFolder: null,
   downloadFolderLabel: null,
+  downloadMp3Bitrate: 320,
   glassBlur: 15,
   glassRefraction: 100,
   glassDispersion: 50,
@@ -346,35 +348,21 @@ export type SettingsTab =
 
 export interface IntegrationsStatus {
   discordEnabled: boolean;
-  discordClientId: string;
   discordState:
     | "disabled"
-    | "missing_client_id"
     | "waiting_discord"
     | "connected"
     | "error"
     | string;
   discordMessage?: string | null;
-  listenbrainzEnabled: boolean;
-  listenbrainzConnected: boolean;
-  listenbrainzUsername?: string | null;
-  lastfmEnabled: boolean;
-  lastfmApiKey: string;
-  lastfmHasSecret: boolean;
-  lastfmConnected: boolean;
-  lastfmUsername?: string | null;
-  pendingScrobbles: number;
-}
-
-export interface LastFmAuthStart {
-  token: string;
-  authUrl: string;
 }
 
 export interface DownloadResult {
   filePath: string;
   fileName: string;
   mimeType: string;
+  format: string;
+  bitrateKbps: number;
   skipped: boolean;
   sizeBytes: number;
 }

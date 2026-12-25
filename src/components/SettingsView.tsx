@@ -485,7 +485,10 @@ export function SettingsView() {
       <div className="flex flex-col gap-4 sm:gap-6 md:flex-row">
         {/* Rail izquierdo de secciones (horizontal scrollable en móvil) */}
         <nav className="no-scrollbar app-chrome -mx-1 flex md:mx-0 md:w-52 shrink-0 flex-row md:flex-col gap-1.5 md:gap-1 overflow-x-auto px-1 pb-1 md:px-0 md:pb-0">
-          {TABS.filter((tab) => !(isAndroid && tab.id === "mcp")).map(({ id, labelKey, icon: Icon }) => {
+          {TABS.filter(
+            (tab) =>
+              !(isAndroid && (tab.id === "mcp" || tab.id === "integrations")),
+          ).map(({ id, labelKey, icon: Icon }) => {
             const active = settingsTab === id;
             const label = t(labelKey);
             return (
@@ -1156,8 +1159,8 @@ export function SettingsView() {
           {/* SINCRONIZAR PC <-> ANDROID */}
           {settingsTab === "sync" && <SyncPanel />}
 
-          {/* INTEGRACIONES (DISCORD RPC / LAST.FM / LISTENBRAINZ) */}
-          {settingsTab === "integrations" && <IntegrationsPanel />}
+          {/* INTEGRACIONES (DISCORD RICH PRESENCE) */}
+          {settingsTab === "integrations" && !isAndroid && <IntegrationsPanel />}
 
           {/* SERVIDOR MCP (IA) */}
           {settingsTab === "mcp" && !isAndroid && <McpSettingsPanel />}
@@ -1392,6 +1395,32 @@ export function SettingsView() {
                         (isAndroid ? "Music/Bodo" : t("downloads.defaultFolder"))}
                     </span>
                   </div>
+                  {!isAndroid && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 py-1">
+                      <span className="text-[12.5px] font-medium text-zinc-200">
+                        {t("downloads.mp3QualityLabel")}
+                      </span>
+                      <div className="flex items-center gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
+                        {([192, 256, 320] as const).map((br) => {
+                          const active = (settings.downloadMp3Bitrate ?? 320) === br;
+                          return (
+                            <button
+                              key={br}
+                              type="button"
+                              onClick={() => updateSettings({ downloadMp3Bitrate: br })}
+                              className={`rounded-full px-3 py-1 text-[11.5px] font-semibold transition ${
+                                active
+                                  ? "bg-accent text-white"
+                                  : "text-zinc-400 hover:text-white"
+                              }`}
+                            >
+                              {br} kbps
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"

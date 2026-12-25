@@ -404,6 +404,139 @@ impl YtDlpState {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub async fn resolve_audio_stream_for_download(
+        &self,
+        app: &AppHandle,
+        sc_client: &Client,
+        title: &str,
+        artist: &str,
+        duration_ms: u64,
+        video_id: Option<String>,
+        strict_video_id: bool,
+    ) -> Result<YouTubeAudioResult, String> {
+        let provided_vid = video_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let meta_key = build_meta_key(title, artist, duration_ms);
+        let cache_dir = audio_cache_dir(app)?;
+        fs::create_dir_all(&cache_dir)
+            .map_err(|e| format!("No se pudo crear la caché de audio: {e}"))?;
+
+        let dl_quality = "best";
+
+        // 1. Check existing best-quality cached file
+        if let Some(ref vid) = provided_vid {
+            let key = format!("{vid}-{dl_quality}");
+            if let Some(entry) = self.get_cached_file(&cache_dir, &key).await {
+                return Ok(entry.to_result(key, duration_ms, None));
+            }
+        }
+
+        // 2. Fast path on ALL platforms (Windows + Android): native Rust VISIONOS parallel chunked downloader.
+        //    Avoids 4-8s Python/PyInstaller yt-dlp startup per song and always picks highest averageBitrate (~160+ kbps).
+        let mut attempted: HashSet<String> = HashSet::new();
+        let mut last_error = String::from("No se pudo obtener el audio de YouTube.");
+
+        if let Some(ref vid) = provided_vid {
+            attempted.insert(vid.clone());
+            match self
+                .ensure_video_downloaded_native(&cache_dir, vid, dl_quality, false, false)
+                .await
+            {
+                Ok(entry) => {
+                    let stream_key = format!("{vid}-{dl_quality}");
+                    self.insert_match_cache(meta_key, vid.clone()).await;
+                    return Ok(entry.to_result(stream_key, duration_ms, None));
+                }
+                Err(err) => {
+                    last_error = err;
+                }
+            }
+        }
+
+        let mut candidates = search_youtube_candidates(sc_client, title, artist, duration_ms)
+            .await
+            .unwrap_or_default();
+
+        if !strict_video_id {
+            let mut tried = 0usize;
+            for vid in &candidates {
+                if !attempted.insert(vid.clone()) {
+                    continue;
+                }
+                tried += 1;
+                match self
+                    .ensure_video_downloaded_native(&cache_dir, vid, dl_quality, false, false)
+                    .await
+                {
+                    Ok(entry) => {
+                        let stream_key = format!("{vid}-{dl_quality}");
+                        self.insert_match_cache(meta_key, vid.clone()).await;
+                        return Ok(entry.to_result(stream_key, duration_ms, None));
+                    }
+                    Err(err) => {
+                        last_error = err;
+                    }
+                }
+                if tried >= 3 {
+                    break;
+                }
+            }
+        }
+
+        // 3. Fallback to yt-dlp.exe on desktop with concurrent fragments & high-bitrate selector
+        #[cfg(not(target_os = "android"))]
+        {
+            if let Ok(bin) = self.ensure_binary(app).await {
+                let format_selector = format_selector_for_quality("high");
+                if let Some(ref vid) = provided_vid {
+                    if let Ok(entry) = self
+                        .ensure_video_downloaded(
+                            &bin,
+                            &cache_dir,
+                            vid,
+                            dl_quality,
+                            format_selector,
+                            false,
+                        )
+                        .await
+                    {
+                        let stream_key = format!("{vid}-{dl_quality}");
+                        self.insert_match_cache(meta_key, vid.clone()).await;
+                        return Ok(entry.to_result(stream_key, duration_ms, None));
+                    }
+                }
+                if !strict_video_id {
+                    if candidates.is_empty() {
+                        candidates = search_via_ytdlp(&bin, title, artist, duration_ms)
+                            .await
+                            .unwrap_or_default();
+                    }
+                    for vid in candidates.into_iter().take(3) {
+                        if let Ok(entry) = self
+                            .ensure_video_downloaded(
+                                &bin,
+                                &cache_dir,
+                                &vid,
+                                dl_quality,
+                                format_selector,
+                                false,
+                            )
+                            .await
+                        {
+                            let stream_key = format!("{vid}-{dl_quality}");
+                            self.insert_match_cache(meta_key, vid).await;
+                            return Ok(entry.to_result(stream_key, duration_ms, None));
+                        }
+                    }
+                }
+            }
+        }
+
+        Err(format_ytdlp_user_error(&last_error))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub async fn resolve_audio_stream(
         &self,
         app: &AppHandle,
@@ -454,7 +587,7 @@ impl YtDlpState {
             if let Some(ref vid) = provided_vid {
                 attempted.insert(vid.clone());
                 match self
-                    .ensure_video_downloaded_native(&cache_dir, vid, quality, force_refresh)
+                    .ensure_video_downloaded_native(&cache_dir, vid, quality, force_refresh, true)
                     .await
                 {
                     Ok(entry) => {
@@ -482,7 +615,7 @@ impl YtDlpState {
                 }
                 tried_fresh += 1;
                 match self
-                    .ensure_video_downloaded_native(&cache_dir, &vid, quality, force_refresh)
+                    .ensure_video_downloaded_native(&cache_dir, &vid, quality, force_refresh, true)
                     .await
                 {
                     Ok(entry) => {
@@ -686,13 +819,13 @@ impl YtDlpState {
         Some(vis)
     }
 
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     async fn ensure_video_downloaded_native(
         &self,
         cache_dir: &Path,
         video_id: &str,
         quality: &str,
         force_refresh: bool,
+        prefer_m4a_high: bool,
     ) -> Result<CachedAudioFile, String> {
         let stream_key = format!("{video_id}-{quality}");
         let lock = self.get_inflight_lock(&stream_key).await;
@@ -707,7 +840,14 @@ impl YtDlpState {
 
         let seq = self.download_seq.fetch_add(1, Ordering::Relaxed);
         let entry = self
-            .download_audio_via_visionos(cache_dir, video_id, &stream_key, quality, seq)
+            .download_audio_via_visionos(
+                cache_dir,
+                video_id,
+                &stream_key,
+                quality,
+                prefer_m4a_high,
+                seq,
+            )
             .await?;
         self.stream_cache
             .write()
@@ -716,13 +856,13 @@ impl YtDlpState {
         Ok(entry)
     }
 
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     async fn download_audio_via_visionos(
         &self,
         cache_dir: &Path,
         video_id: &str,
         stream_key: &str,
         quality: &str,
+        prefer_m4a_high: bool,
         seq: u64,
     ) -> Result<CachedAudioFile, String> {
         let mut last_err =
@@ -809,7 +949,7 @@ impl YtDlpState {
                 continue;
             }
 
-            let formats = pick_ranked_innertube_audio_formats(&body, quality, true);
+            let formats = pick_ranked_innertube_audio_formats(&body, quality, prefer_m4a_high);
             if formats.is_empty() {
                 last_err = "No hay pistas de solo audio disponibles para esta versión.".to_string();
                 continue;
@@ -1161,11 +1301,11 @@ fn format_selector_for_quality(quality: &str) -> &'static str {
 
     #[cfg(target_os = "macos")]
     {
-        "bestaudio[ext=m4a]/bestaudio"
+        "bestaudio[abr>=128][ext=m4a]/bestaudio[abr>=128]/bestaudio[ext=m4a]/bestaudio"
     }
     #[cfg(not(target_os = "macos"))]
     {
-        "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio"
+        "bestaudio[abr>=128][ext=webm]/bestaudio[abr>=128][ext=m4a]/bestaudio[abr>=128]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio"
     }
 }
 
@@ -1359,6 +1499,8 @@ async fn run_ytdlp_download(
         "--no-warnings",
         "--no-cache-dir",
         "--no-part",
+        "--concurrent-fragments",
+        "4",
         "--retries",
         "3",
         "--fragment-retries",
@@ -1747,7 +1889,61 @@ fn pick_ranked_innertube_audio_formats(
     candidates
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+async fn fetch_single_chunk(
+    client: &Client,
+    url: &str,
+    user_agent: &str,
+    start: u64,
+    end: u64,
+) -> Result<Option<Vec<u8>>, String> {
+    let chunk_url = append_range_param(url, start, end);
+    let mut last_chunk_err = String::new();
+    for attempt in 0..3 {
+        match client
+            .get(&chunk_url)
+            .header("User-Agent", user_agent)
+            .send()
+            .await
+        {
+            Ok(resp) => {
+                let status = resp.status();
+                if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+                    return Ok(None);
+                }
+                if !status.is_success() {
+                    last_chunk_err = format!("Error descargando audio (HTTP {status})");
+                    if status == reqwest::StatusCode::FORBIDDEN
+                        || status == reqwest::StatusCode::NOT_FOUND
+                    {
+                        break;
+                    }
+                    if attempt < 2 {
+                        tokio::time::sleep(Duration::from_millis(220 * (attempt + 1))).await;
+                    }
+                    continue;
+                }
+                match resp.bytes().await {
+                    Ok(b) => return Ok(Some(b.to_vec())),
+                    Err(e) => {
+                        last_chunk_err = format!("Error leyendo fragmento de audio: {e}");
+                    }
+                }
+            }
+            Err(e) => {
+                last_chunk_err = format!("Error de red descargando audio: {e}");
+            }
+        }
+        if attempt < 2 {
+            tokio::time::sleep(Duration::from_millis(220 * (attempt + 1))).await;
+        }
+    }
+    Err(if last_chunk_err.is_empty() {
+        "No se pudo completar la descarga del audio.".to_string()
+    } else {
+        last_chunk_err
+    })
+}
+
 async fn download_chunked_audio(
     client: &Client,
     url: &str,
@@ -1758,97 +1954,60 @@ async fn download_chunked_audio(
     let mut file = File::create(tmp_path)
         .map_err(|e| format!("No se pudo crear archivo temporal de audio: {e}"))?;
 
-    let mut offset: u64 = 0;
     let mut total_written: u64 = 0;
 
-    loop {
-        if let Some(expected) = content_length {
-            if offset >= expected {
+    if let Some(expected) = content_length.filter(|&len| len > 0 && len <= INNERTUBE_MAX_AUDIO_BYTES) {
+        // Download up to 4 chunks in parallel for much faster downloads
+        let mut ranges: Vec<(u64, u64)> = Vec::new();
+        let mut off = 0u64;
+        while off < expected {
+            let end = (off + INNERTUBE_CHUNK_BYTES - 1).min(expected.saturating_sub(1));
+            ranges.push((off, end));
+            off = end + 1;
+        }
+
+        for batch in ranges.chunks(4) {
+            let mut handles = Vec::with_capacity(batch.len());
+            for &(start, end) in batch {
+                let c = client.clone();
+                let u = url.to_string();
+                let ua = user_agent.to_string();
+                handles.push(tokio::spawn(async move {
+                    fetch_single_chunk(&c, &u, &ua, start, end).await
+                }));
+            }
+            for handle in handles {
+                let chunk_res = handle
+                    .await
+                    .map_err(|e| format!("Error en tarea de descarga: {e}"))??;
+                if let Some(bytes) = chunk_res {
+                    file.write_all(&bytes)
+                        .map_err(|e| format!("Error escribiendo audio en caché: {e}"))?;
+                    total_written = total_written.saturating_add(bytes.len() as u64);
+                }
+            }
+        }
+    } else {
+        let mut offset: u64 = 0;
+        loop {
+            if total_written >= INNERTUBE_MAX_AUDIO_BYTES {
                 break;
             }
-        }
-        if total_written >= INNERTUBE_MAX_AUDIO_BYTES {
-            break;
-        }
-
-        let end = match content_length {
-            Some(expected) => (offset + INNERTUBE_CHUNK_BYTES - 1).min(expected.saturating_sub(1)),
-            None => offset + INNERTUBE_CHUNK_BYTES - 1,
-        };
-        let chunk_url = append_range_param(url, offset, end);
-
-        let mut chunk_bytes: Option<Vec<u8>> = None;
-        let mut last_chunk_err = String::new();
-        let mut hit_eof = false;
-
-        for attempt in 0..3 {
-            match client
-                .get(&chunk_url)
-                .header("User-Agent", user_agent)
-                .send()
-                .await
-            {
-                Ok(resp) => {
-                    let status = resp.status();
-                    if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
-                        hit_eof = true;
-                        break;
-                    }
-                    if !status.is_success() {
-                        last_chunk_err = format!("Error descargando audio (HTTP {status})");
-                        if status == reqwest::StatusCode::FORBIDDEN
-                            || status == reqwest::StatusCode::NOT_FOUND
-                        {
-                            break;
-                        }
-                        if attempt < 2 {
-                            tokio::time::sleep(Duration::from_millis(250 * (attempt + 1))).await;
-                        }
-                        continue;
-                    }
-                    match resp.bytes().await {
-                        Ok(b) => {
-                            chunk_bytes = Some(b.to_vec());
-                            break;
-                        }
-                        Err(e) => {
-                            last_chunk_err = format!("Error leyendo fragmento de audio: {e}");
-                        }
-                    }
-                }
-                Err(e) => {
-                    last_chunk_err = format!("Error de red descargando audio: {e}");
-                }
+            let end = offset + INNERTUBE_CHUNK_BYTES - 1;
+            let Some(bytes) = fetch_single_chunk(client, url, user_agent, offset, end).await? else {
+                break;
+            };
+            if bytes.is_empty() {
+                break;
             }
-            if attempt < 2 {
-                tokio::time::sleep(Duration::from_millis(250 * (attempt + 1))).await;
+            file.write_all(&bytes)
+                .map_err(|e| format!("Error escribiendo audio en caché: {e}"))?;
+            let n = bytes.len() as u64;
+            total_written = total_written.saturating_add(n);
+            offset = offset.saturating_add(n);
+            if n < INNERTUBE_CHUNK_BYTES {
+                break;
             }
-        }
-
-        if hit_eof {
-            break;
-        }
-
-        let Some(bytes) = chunk_bytes else {
-            return Err(if last_chunk_err.is_empty() {
-                "No se pudo completar la descarga del audio.".to_string()
-            } else {
-                last_chunk_err
-            });
-        };
-
-        if bytes.is_empty() {
-            break;
-        }
-
-        file.write_all(&bytes)
-            .map_err(|e| format!("Error escribiendo audio en caché: {e}"))?;
-        let n = bytes.len() as u64;
-        total_written = total_written.saturating_add(n);
-        offset = offset.saturating_add(n);
-
-        if content_length.is_none() && n < INNERTUBE_CHUNK_BYTES {
-            break;
         }
     }
 
@@ -2212,7 +2371,7 @@ not json
         for vid in ["7NK_JOkuSVY", "lAwYodrBr2Q"] {
             let t0 = Instant::now();
             let entry = state
-                .ensure_video_downloaded_native(&temp_dir, vid, "high", true)
+                .ensure_video_downloaded_native(&temp_dir, vid, "high", true, false)
                 .await
                 .unwrap_or_else(|e| panic!("VISIONOS download failed for {vid}: {e}"));
             let elapsed = t0.elapsed();

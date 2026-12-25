@@ -595,7 +595,7 @@ async fn update_discord_rpc_config(
     app: tauri::AppHandle,
     int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
     enabled: bool,
-    client_id: String,
+    client_id: Option<String>,
 ) -> Result<integrations::IntegrationsStatus, String> {
     int_state.update_discord_config(&app, enabled, client_id).await
 }
@@ -608,84 +608,6 @@ async fn update_discord_presence(
 ) -> Result<(), String> {
     int_state.set_discord_presence(&app, payload).await;
     Ok(())
-}
-
-#[tauri::command]
-async fn configure_listenbrainz(
-    app: tauri::AppHandle,
-    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
-    enabled: bool,
-    token: String,
-) -> Result<integrations::IntegrationsStatus, String> {
-    int_state.configure_listenbrainz(&app, enabled, token).await
-}
-
-#[tauri::command]
-async fn disconnect_listenbrainz(
-    app: tauri::AppHandle,
-    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
-) -> Result<integrations::IntegrationsStatus, String> {
-    int_state.disconnect_listenbrainz(&app).await
-}
-
-#[tauri::command]
-async fn lastfm_start_auth(
-    app: tauri::AppHandle,
-    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
-    api_key: String,
-    api_secret: String,
-) -> Result<integrations::LastFmAuthStart, String> {
-    int_state.lastfm_start_auth(&app, api_key, api_secret).await
-}
-
-#[tauri::command]
-async fn lastfm_complete_auth(
-    app: tauri::AppHandle,
-    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
-    token: String,
-) -> Result<integrations::IntegrationsStatus, String> {
-    int_state.lastfm_complete_auth(&app, token).await
-}
-
-#[tauri::command]
-async fn disconnect_lastfm(
-    app: tauri::AppHandle,
-    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
-) -> Result<integrations::IntegrationsStatus, String> {
-    int_state.disconnect_lastfm(&app).await
-}
-
-#[tauri::command]
-async fn report_now_playing(
-    app: tauri::AppHandle,
-    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
-    title: String,
-    artist: String,
-    album: Option<String>,
-    duration_ms: u64,
-) -> Result<(), String> {
-    int_state.report_now_playing(&app, title, artist, album, duration_ms).await;
-    Ok(())
-}
-
-#[tauri::command]
-async fn report_scrobble(
-    app: tauri::AppHandle,
-    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
-    title: String,
-    artist: String,
-    album: Option<String>,
-    duration_ms: u64,
-) -> Result<usize, String> {
-    Ok(int_state.report_scrobble(&app, title, artist, album, duration_ms).await)
-}
-
-#[tauri::command]
-async fn flush_scrobble_queue(
-    app: tauri::AppHandle,
-    int_state: tauri::State<'_, Arc<integrations::IntegrationsState>>,
-) -> Result<usize, String> {
-    Ok(int_state.flush_scrobble_queue(&app).await)
 }
 
 #[tauri::command]
@@ -702,7 +624,7 @@ async fn download_track(
     track: downloads::DownloadTrackRequest,
     destination_dir: Option<String>,
     subfolder: Option<String>,
-    preferred_quality: Option<String>,
+    mp3_bitrate: Option<u32>,
 ) -> Result<downloads::DownloadResult, String> {
     downloads::download_track(
         &app,
@@ -711,7 +633,7 @@ async fn download_track(
         track,
         destination_dir,
         subfolder,
-        preferred_quality,
+        mp3_bitrate,
     )
     .await
 }
@@ -1065,14 +987,6 @@ pub fn run() {
             get_integrations_status,
             update_discord_rpc_config,
             update_discord_presence,
-            configure_listenbrainz,
-            disconnect_listenbrainz,
-            lastfm_start_auth,
-            lastfm_complete_auth,
-            disconnect_lastfm,
-            report_now_playing,
-            report_scrobble,
-            flush_scrobble_queue,
             get_default_download_dir,
             download_track,
             open_download_folder
