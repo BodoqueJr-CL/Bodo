@@ -255,6 +255,8 @@ async fn transcode_to_mp3(
         "44100",
         "-id3v2_version",
         "3",
+        "-f",
+        "mp3",
     ])
     .arg(&tmp_mp3);
     configure_ffmpeg_cmd(&mut cmd);

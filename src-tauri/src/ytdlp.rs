@@ -454,7 +454,12 @@ impl YtDlpState {
             }
         }
 
+        #[cfg(not(target_os = "android"))]
         let mut candidates = search_youtube_candidates(sc_client, title, artist, duration_ms)
+            .await
+            .unwrap_or_default();
+        #[cfg(target_os = "android")]
+        let candidates = search_youtube_candidates(sc_client, title, artist, duration_ms)
             .await
             .unwrap_or_default();
 

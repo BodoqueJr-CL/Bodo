@@ -4,7 +4,7 @@ import {
   LiquidGlassEngine,
   type LiquidGlassPanelRect,
 } from "../services/liquidGlassEngine";
-import { fetchImageDataUrl, resolveMediaSrc } from "../services/soundcloud";
+import { fetchImageDataUrl, resolveThumbnailSrc } from "../services/soundcloud";
 import { usePlayerStore } from "../stores/usePlayerStore";
 
 const MAX_ART_CACHE = 3;
@@ -246,7 +246,7 @@ export function LiquidGlassBackdrop() {
     };
   }, [currentTrack?.artworkUrl]);
 
-  const fallbackArt = webglFailed ? resolveMediaSrc(currentTrack?.artworkUrl) : undefined;
+  const fallbackArt = webglFailed ? resolveThumbnailSrc(currentTrack?.artworkUrl) : undefined;
 
   return (
     <>

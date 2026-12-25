@@ -96,12 +96,12 @@ function TrackTable({
   const containerRef = useRef<HTMLDivElement>(null);
   const listBodyRef = useRef<HTMLDivElement>(null);
 
-  // Window virtualization for large playlists (> 45 tracks)
-  const shouldVirtualize = tracks.length > 45;
+  // Window virtualization for playlists (> 24 tracks) to keep DOM & decoded images lean
+  const shouldVirtualize = tracks.length > 24;
   const rowHeight = density === "compact" ? 48 : 56;
   const rowGap = 2;
   const rowStride = rowHeight + rowGap;
-  const overscan = 8;
+  const overscan = 4;
 
   const [visibleRange, setVisibleRange] = useState<{ start: number; end: number }>(() => ({
     start: 0,
@@ -222,8 +222,8 @@ function TrackTable({
         {onReorder && <span className="w-4 shrink-0" />}
         <span className="w-6 text-center">#</span>
         <span className="flex-1">{t("main.colTitle")}</span>
-        <span className="hidden md:inline w-36 text-right">{metricHeaderLabel}</span>
-        <span className="hidden sm:inline w-[132px]" />
+        <span className="hidden md:inline w-32 shrink-0 text-right">{metricHeaderLabel}</span>
+        <span className="hidden sm:inline w-[184px] shrink-0" />
         <span className="flex w-11 justify-end">
           <Clock3 className="h-3.5 w-3.5" />
         </span>
@@ -358,7 +358,7 @@ function TrackTable({
 
               <span
                 title={track.isLocal ? formatLocalAudioTooltip(track) : undefined}
-                className="hidden md:inline w-36 shrink-0 truncate text-right text-[11.5px] tabular-nums text-zinc-400"
+                className="hidden md:inline w-32 shrink-0 truncate text-right text-[11.5px] tabular-nums text-zinc-400"
               >
                 {track.isLocal
                   ? formatLocalAudioQuality(track) || "Original"
@@ -368,7 +368,7 @@ function TrackTable({
               </span>
 
               {/* Acciones desktop (hover) */}
-              <div className="hidden sm:flex shrink-0 sm:w-[132px] items-center justify-end gap-0.5">
+              <div className="hidden sm:flex shrink-0 sm:w-[184px] items-center justify-end gap-0.5">
                 {usesYouTubePlayback(track) && (
                   <button
                     type="button"
@@ -744,6 +744,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
   const totalMs = playlist.tracks.reduce((sum, t) => sum + (t.durationMs || 0), 0);
   const isFiltered = filterText.trim().length > 0;
   const coverArt = resolveMediaSrc(playlist.artworkUrl);
+  const coverGlowArt = resolveThumbnailSrc(playlist.artworkUrl) ?? coverArt;
 
   const filteredTracks = isFiltered
     ? playlist.tracks.filter(
@@ -764,10 +765,10 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
     <div className="flex flex-col gap-6 pb-8">
       {/* Cabecera de playlist */}
       <div className="bodo-surface-card relative flex flex-col sm:flex-row items-center sm:items-end text-center sm:text-left gap-4 sm:gap-6 overflow-hidden rounded-2xl p-4 sm:p-6 ring-1 ring-white/[0.06]">
-        {ambientGlow && coverArt && (
+        {ambientGlow && coverGlowArt && (
           <div
             className="pointer-events-none absolute -inset-6 scale-110 bg-cover bg-center opacity-28 blur-3xl transition-opacity duration-500"
-            style={{ backgroundImage: `url("${coverArt}")` }}
+            style={{ backgroundImage: `url("${coverGlowArt}")` }}
           />
         )}
         <div

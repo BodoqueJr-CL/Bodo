@@ -111,7 +111,7 @@ function getAndroidBridge(): BodoAndroidMediaBridge | undefined {
 
 function createDeck(id: "A" | "B"): Deck {
   const audio = new Audio();
-  audio.preload = "auto";
+  audio.preload = id === "A" ? "auto" : "none";
   audio.crossOrigin = "anonymous";
   return {
     id,
@@ -777,6 +777,7 @@ class AudioEngine {
   private stopDeck(deck: Deck) {
     this.destroyDeckHls(deck);
     deck.audio.pause();
+    deck.audio.preload = "none";
     deck.audio.removeAttribute("src");
     deck.audio.load();
     deck.skipSegments = [];
@@ -844,9 +845,9 @@ class AudioEngine {
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
-        maxBufferLength: this.lowRamBuffer ? 15 : 30,
-        maxMaxBufferLength: this.lowRamBuffer ? 30 : 60,
-        backBufferLength: this.lowRamBuffer ? 8 : 15,
+        maxBufferLength: this.lowRamBuffer ? 10 : 20,
+        maxMaxBufferLength: this.lowRamBuffer ? 20 : 40,
+        backBufferLength: this.lowRamBuffer ? 4 : 8,
       });
       deck.hls = hls;
 
@@ -911,6 +912,7 @@ class AudioEngine {
         hls.attachMedia(deck.audio);
       });
     } else {
+      deck.audio.preload = "auto";
       deck.audio.src = url;
       deck.audio.load();
       deck.audio.playbackRate = this.currentPlaybackRate;

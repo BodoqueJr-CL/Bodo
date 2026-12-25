@@ -91,6 +91,7 @@ export function ExpandedPlayerOverlay() {
   const isLiked = likedTracks.some((t) => t.id === currentTrack.id);
   const RepeatIcon = repeatMode === "one" ? Repeat1 : Repeat;
   const art = resolveMediaSrc(currentTrack.artworkUrl);
+  const glowArt = resolveThumbnailSrc(currentTrack.artworkUrl) ?? art;
   const showingSidePanel = panel !== "player";
   const hasOnlinePeer = Object.values(peerLiveStates).some((p) => p.online);
 
@@ -109,10 +110,10 @@ export function ExpandedPlayerOverlay() {
       }`}
       style={{ backgroundColor: "var(--bodo-bg)" }}
     >
-      {art && (
+      {glowArt && (
         <div
           className="pointer-events-none absolute inset-0 scale-110 bg-cover bg-center opacity-28 blur-3xl transition-opacity duration-700"
-          style={{ backgroundImage: `url("${art}")` }}
+          style={{ backgroundImage: `url("${glowArt}")` }}
         />
       )}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/45 via-black/65 to-[var(--bodo-bg)]" />

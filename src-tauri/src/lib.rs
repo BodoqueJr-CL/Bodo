@@ -866,6 +866,15 @@ pub fn run() {
         ) {
             return;
         }
+        // Reduce WebView2 baseline RAM across helper processes (safe Chromium flags)
+        if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+            unsafe {
+                std::env::set_var(
+                    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                    "--disable-extensions --disable-component-update --disable-background-networking --disable-sync --disable-default-apps --disable-domain-reliability --disable-breakpad --renderer-process-limit=1",
+                );
+            }
+        }
     }
 
     let integrations_state = Arc::new(integrations::IntegrationsState::new());

@@ -1,14 +1,17 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
+#[cfg(desktop)]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+#[cfg(desktop)]
 use serde_json::{Value, json};
 use tauri::AppHandle;
 use tokio::sync::RwLock;
 
 /// Discord Application ID oficial de Bodo (público, no es secreto).
+#[cfg(desktop)]
 pub const DEFAULT_DISCORD_CLIENT_ID: &str = "1586057116605612125";
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

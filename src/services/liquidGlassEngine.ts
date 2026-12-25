@@ -683,9 +683,9 @@ export class LiquidGlassEngine {
     if (!this.gl || this.destroyed) return;
     const w = Math.max(1, Math.round(cssWidth));
     const h = Math.max(1, Math.round(cssHeight));
-    const dpr = clamp(rawDpr || 1, 1, 1.5);
-    const bgScale = clamp(dpr * 0.65, 0.65, 0.85);
-    const blurScale = 0.4;
+    const dpr = clamp(rawDpr || 1, 1, 1.25);
+    const bgScale = 0.5;
+    const blurScale = 0.25;
 
     const bw = Math.max(1, Math.round(w * dpr));
     const bh = Math.max(1, Math.round(h * dpr));

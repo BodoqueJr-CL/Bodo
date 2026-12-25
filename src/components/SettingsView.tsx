@@ -18,7 +18,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import appLogo from "../assets/app-logo.png";
 import {
   LANGUAGE_LABELS,
@@ -43,10 +43,17 @@ import {
   type SettingsTab,
 } from "../types/music";
 import { ColorPicker } from "./ColorPicker";
-import { IntegrationsPanel } from "./IntegrationsPanel";
-import { McpSettingsPanel } from "./McpSettingsPanel";
 import { SmoothSlider } from "./SmoothSlider";
-import { SyncPanel } from "./SyncPanel";
+
+const IntegrationsPanel = lazy(() =>
+  import("./IntegrationsPanel").then((m) => ({ default: m.IntegrationsPanel })),
+);
+const McpSettingsPanel = lazy(() =>
+  import("./McpSettingsPanel").then((m) => ({ default: m.McpSettingsPanel })),
+);
+const SyncPanel = lazy(() =>
+  import("./SyncPanel").then((m) => ({ default: m.SyncPanel })),
+);
 
 const TABS: { id: SettingsTab; labelKey: TranslationKey; icon: typeof SlidersHorizontal }[] = [
   { id: "audio", labelKey: "settings.tabAudio", icon: SlidersHorizontal },
@@ -1157,13 +1164,25 @@ export function SettingsView() {
           })()}
 
           {/* SINCRONIZAR PC <-> ANDROID */}
-          {settingsTab === "sync" && <SyncPanel />}
+          {settingsTab === "sync" && (
+            <Suspense fallback={null}>
+              <SyncPanel />
+            </Suspense>
+          )}
 
           {/* INTEGRACIONES (DISCORD RICH PRESENCE) */}
-          {settingsTab === "integrations" && !isAndroid && <IntegrationsPanel />}
+          {settingsTab === "integrations" && !isAndroid && (
+            <Suspense fallback={null}>
+              <IntegrationsPanel />
+            </Suspense>
+          )}
 
           {/* SERVIDOR MCP (IA) */}
-          {settingsTab === "mcp" && !isAndroid && <McpSettingsPanel />}
+          {settingsTab === "mcp" && !isAndroid && (
+            <Suspense fallback={null}>
+              <McpSettingsPanel />
+            </Suspense>
+          )}
 
           {/* SISTEMA */}
           {settingsTab === "app" && (

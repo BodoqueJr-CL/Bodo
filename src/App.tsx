@@ -1,21 +1,49 @@
 import { Download, X } from "lucide-react";
-import { useEffect } from "react";
-import { AudioSourcePickerModal } from "./components/AudioSourcePickerModal";
-import { ConnectDeviceModal } from "./components/ConnectDeviceModal";
-import { CreatePlaylistModal } from "./components/CreatePlaylistModal";
-import { ExpandedPlayerOverlay } from "./components/ExpandedPlayerOverlay";
-import { LiquidGlassBackdrop } from "./components/LiquidGlassBackdrop";
+import { Suspense, lazy, useEffect } from "react";
 import { MainView } from "./components/MainView";
 import { PlayerBar } from "./components/PlayerBar";
 import { QueuePanel } from "./components/QueuePanel";
 import { MobileBottomNav, Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { TopBar } from "./components/TopBar";
-import { UpdateModal } from "./components/UpdateModal";
-import { YouTubePlayerDock } from "./components/YouTubePlayerDock";
 import { extractDominantArtworkColor } from "./services/colorExtractor";
 import { applyVisualTheme } from "./services/colorUtils";
 import { usePlayerStore } from "./stores/usePlayerStore";
+
+// Code-splitting: reduce initial V8 heap & startup parse cost
+const AudioSourcePickerModal = lazy(() =>
+  import("./components/AudioSourcePickerModal").then((m) => ({
+    default: m.AudioSourcePickerModal,
+  })),
+);
+const ConnectDeviceModal = lazy(() =>
+  import("./components/ConnectDeviceModal").then((m) => ({
+    default: m.ConnectDeviceModal,
+  })),
+);
+const CreatePlaylistModal = lazy(() =>
+  import("./components/CreatePlaylistModal").then((m) => ({
+    default: m.CreatePlaylistModal,
+  })),
+);
+const ExpandedPlayerOverlay = lazy(() =>
+  import("./components/ExpandedPlayerOverlay").then((m) => ({
+    default: m.ExpandedPlayerOverlay,
+  })),
+);
+const LiquidGlassBackdrop = lazy(() =>
+  import("./components/LiquidGlassBackdrop").then((m) => ({
+    default: m.LiquidGlassBackdrop,
+  })),
+);
+const UpdateModal = lazy(() =>
+  import("./components/UpdateModal").then((m) => ({ default: m.UpdateModal })),
+);
+const YouTubePlayerDock = lazy(() =>
+  import("./components/YouTubePlayerDock").then((m) => ({
+    default: m.YouTubePlayerDock,
+  })),
+);
 
 export default function App() {
   const initAudioEngine = usePlayerStore((state) => state.initAudioEngine);
@@ -27,6 +55,13 @@ export default function App() {
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isExpandedPlayerOpen = usePlayerStore(
     (state) => state.isExpandedPlayerOpen,
+  );
+  const isConnectModalOpen = usePlayerStore((state) => state.isConnectModalOpen);
+  const isCreateModalOpen = usePlayerStore((state) => state.isCreateModalOpen);
+  const isUpdateModalOpen = usePlayerStore((state) => state.isUpdateModalOpen);
+  const sourcePickerTrack = usePlayerStore((state) => state.sourcePickerTrack);
+  const isYouTubeIframeActive = usePlayerStore(
+    (state) => state.isYouTubeIframeActive,
   );
   const toast = usePlayerStore((state) => state.toast);
   const clearToast = usePlayerStore((state) => state.clearToast);
@@ -263,7 +298,11 @@ export default function App() {
 
   return (
     <div className="bodo-shell relative flex h-dvh flex-col overflow-hidden text-zinc-100">
-      {settings.appTheme === "liquid-glass" && <LiquidGlassBackdrop />}
+      {settings.appTheme === "liquid-glass" && (
+        <Suspense fallback={null}>
+          <LiquidGlassBackdrop />
+        </Suspense>
+      )}
       <TitleBar />
 
       <div className="bodo-workspace relative z-10 flex min-h-0 flex-1 flex-col md:flex-row">
@@ -283,13 +322,15 @@ export default function App() {
         <MobileBottomNav />
       </div>
 
-      {/* Modales, reproductor YouTube y vista expandida */}
-      <YouTubePlayerDock />
-      <ConnectDeviceModal />
-      <AudioSourcePickerModal />
-      <CreatePlaylistModal />
-      <UpdateModal />
-      {isExpandedPlayerOpen && <ExpandedPlayerOverlay />}
+      {/* Modales, reproductor YouTube y vista expandida (lazy-loaded solo cuando están abiertos) */}
+      <Suspense fallback={null}>
+        {isYouTubeIframeActive && <YouTubePlayerDock />}
+        {isConnectModalOpen && <ConnectDeviceModal />}
+        {sourcePickerTrack && <AudioSourcePickerModal />}
+        {isCreateModalOpen && <CreatePlaylistModal />}
+        {isUpdateModalOpen && <UpdateModal />}
+        {isExpandedPlayerOpen && <ExpandedPlayerOverlay />}
+      </Suspense>
 
       {/* Indicador flotante de descarga */}
       {downloadProgress?.active && (

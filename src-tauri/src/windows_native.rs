@@ -121,12 +121,49 @@ pub fn apply_background_visibility(window: &tauri::WebviewWindow, hidden: bool) 
                     };
                     let _ = core19.SetMemoryUsageTargetLevel(level);
                 }
+                if hidden {
+                    let mut browser_pid: u32 = 0;
+                    if core.BrowserProcessId(&mut browser_pid).is_ok() && browser_pid != 0 {
+                        let _ = std::thread::Builder::new()
+                            .name("bodo-ram-trim".to_string())
+                            .spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_millis(1200));
+                                if !BACKGROUND_HIDDEN.load(Ordering::Relaxed) {
+                                    return;
+                                }
+                                trim_process_tree_working_set(browser_pid);
+                            });
+                    }
+                }
             }
         });
     }
     #[cfg(not(windows))]
     {
         let _ = window;
+    }
+}
+
+#[cfg(windows)]
+unsafe fn trim_process_tree_working_set(webview_browser_pid: u32) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+        SetProcessWorkingSetSize,
+    };
+
+    let pids = unsafe { collect_app_pid_tree(webview_browser_pid) };
+    for pid in pids {
+        if let Ok(handle) = unsafe {
+            OpenProcess(
+                PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION,
+                false,
+                pid,
+            )
+        } {
+            let _ = unsafe { SetProcessWorkingSetSize(handle, usize::MAX, usize::MAX) };
+            let _ = unsafe { CloseHandle(handle) };
+        }
     }
 }
 
