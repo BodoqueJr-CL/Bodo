@@ -14,6 +14,86 @@ pub static CLOSE_TO_TRAY: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 #[cfg(desktop)]
 static BACKGROUND_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+#[cfg(windows)]
+pub enum SingleInstanceStatus {
+    Primary,
+    Secondary,
+}
+
+#[cfg(windows)]
+static SINGLE_INSTANCE_MUTEX: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+#[cfg(windows)]
+static SINGLE_INSTANCE_WAKE_EVENT: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+
+#[cfg(windows)]
+const SINGLE_INSTANCE_MUTEX_NAME: &str = "Local\\com.bodo.app.single-instance";
+#[cfg(windows)]
+const SINGLE_INSTANCE_WAKE_NAME: &str = "Local\\com.bodo.app.wake-event";
+
+/// Garantiza que solo exista una instancia de Bodo abierta en Windows.
+/// Si ya existe otra instancia, le envía una señal para mostrar/restaurar la ventana.
+#[cfg(windows)]
+pub fn ensure_single_instance(is_autostart: bool) -> SingleInstanceStatus {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::{
+        CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, OpenEventW, SetEvent,
+    };
+    use windows::core::PCWSTR;
+
+    let mutex_name = utf16_null(SINGLE_INSTANCE_MUTEX_NAME);
+    let wake_name = utf16_null(SINGLE_INSTANCE_WAKE_NAME);
+
+    unsafe {
+        let Ok(mutex) = CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr())) else {
+            return SingleInstanceStatus::Primary;
+        };
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(mutex);
+            if !is_autostart {
+                if let Ok(ev) = OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(wake_name.as_ptr())) {
+                    let _ = SetEvent(ev);
+                    let _ = CloseHandle(ev);
+                }
+            }
+            return SingleInstanceStatus::Secondary;
+        }
+
+        let _ = SINGLE_INSTANCE_MUTEX.set(mutex.0 as isize);
+
+        if let Ok(ev) = CreateEventW(None, false, false, PCWSTR(wake_name.as_ptr())) {
+            let _ = SINGLE_INSTANCE_WAKE_EVENT.set(ev.0 as isize);
+        }
+
+        SingleInstanceStatus::Primary
+    }
+}
+
+#[cfg(windows)]
+pub fn start_single_instance_listener(app_handle: tauri::AppHandle) {
+    let Some(&raw_ev) = SINGLE_INSTANCE_WAKE_EVENT.get() else {
+        return;
+    };
+    let _ = std::thread::Builder::new()
+        .name("bodo-single-instance".to_string())
+        .spawn(move || {
+            use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+            use windows::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+
+            let ev = HANDLE(raw_ev as *mut core::ffi::c_void);
+            loop {
+                let res = unsafe { WaitForSingleObject(ev, INFINITE) };
+                if res == WAIT_OBJECT_0 {
+                    let handle_for_main = app_handle.clone();
+                    let _ = app_handle.run_on_main_thread(move || {
+                        crate::show_main_window(&handle_for_main);
+                    });
+                } else {
+                    break;
+                }
+            }
+        });
+}
+
 /// Oculta el WebView2 (deja de renderizar y de usar GPU) cuando la ventana está
 /// minimizada o en la bandeja, y lo restaura al volver. El audio sigue sonando.
 #[cfg(desktop)]

@@ -650,6 +650,66 @@ export function SettingsView() {
 
               <SettingCard title={t("settings.playbackTitle")}>
                 <div className="divide-y divide-white/[0.06]">
+                  <div className="pb-3">
+                    <Toggle
+                      checked={settings.crossfadeEnabled}
+                      onChange={(v) => updateSettings({ crossfadeEnabled: v })}
+                      label={t("settings.crossfadeLabel")}
+                      description={t("settings.crossfadeDesc")}
+                    />
+                    {settings.crossfadeEnabled && (
+                      <div className="mt-2.5 flex items-center gap-3 pl-0 sm:pl-1">
+                        <span className="w-24 shrink-0 text-[12px] text-zinc-400">
+                          {t("settings.crossfadeDuration")}
+                        </span>
+                        <SmoothSlider
+                          value={settings.crossfadeDurationSec}
+                          min={1}
+                          max={12}
+                          step={1}
+                          ariaLabel={t("settings.crossfadeDuration")}
+                          formatTooltip={(v) => `${v} s`}
+                          onChange={(v) =>
+                            updateSettings({ crossfadeDurationSec: v })
+                          }
+                          className="flex-1 px-1"
+                        />
+                        <span className="w-10 shrink-0 text-right text-[12px] font-semibold tabular-nums text-zinc-200">
+                          {settings.crossfadeDurationSec} s
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="py-1">
+                    <Toggle
+                      checked={settings.fadeOnPlayPause}
+                      onChange={(v) => updateSettings({ fadeOnPlayPause: v })}
+                      label={t("settings.pauseFadeLabel")}
+                      description={t("settings.pauseFadeDesc")}
+                    />
+                    {settings.fadeOnPlayPause && (
+                      <div className="mt-1.5 mb-2 flex items-center gap-3 pl-0 sm:pl-1">
+                        <span className="w-24 shrink-0 text-[12px] text-zinc-400">
+                          {t("settings.pauseFadeDuration")}
+                        </span>
+                        <SmoothSlider
+                          value={settings.pauseFadeDurationMs}
+                          min={100}
+                          max={800}
+                          step={20}
+                          ariaLabel={t("settings.pauseFadeDuration")}
+                          formatTooltip={(v) => `${v} ms`}
+                          onChange={(v) =>
+                            updateSettings({ pauseFadeDurationMs: v })
+                          }
+                          className="flex-1 px-1"
+                        />
+                        <span className="w-14 shrink-0 text-right text-[12px] font-semibold tabular-nums text-zinc-200">
+                          {settings.pauseFadeDurationMs} ms
+                        </span>
+                      </div>
+                    )}
+                  </div>
                   <Toggle
                     checked={settings.normalizeVolume}
                     onChange={(v) => updateSettings({ normalizeVolume: v })}

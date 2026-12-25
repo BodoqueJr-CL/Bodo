@@ -349,7 +349,7 @@ interface PlayerState {
   playTrack: (track: Track, queue?: Track[]) => void;
   playPlaylist: (playlist: Playlist, startIndex?: number, shuffle?: boolean) => void;
   togglePlay: () => void;
-  playNext: (autoEnded?: boolean) => void;
+  playNext: (autoEnded?: boolean, crossfadeSec?: number) => void;
   playPrevious: () => void;
   jumpToQueueIndex: (index: number) => void;
   addToQueue: (track: Track) => void;
@@ -1881,6 +1881,23 @@ export const usePlayerStore = create<PlayerState>()(
             },
             onPrev: () => get().playPrevious(),
             onNext: () => get().playNext(false),
+            onSeekTo: (timeSec) => {
+              const durMs = get().durationMs || audioEngine.getDurationSec() * 1000;
+              if (durMs > 0) {
+                get().seekTo(Math.max(0, Math.min(1, (timeSec * 1000) / durMs)));
+              }
+            },
+            onCrossfadeNext: (crossfadeSec) => {
+              const { queue, queueIndex, repeatMode, isShuffled } = get();
+              if (queue.length === 0 || repeatMode === "one") return false;
+              const hasNext =
+                (isShuffled && queue.length > 1) ||
+                queueIndex + 1 < queue.length ||
+                repeatMode === "all";
+              if (!hasNext) return false;
+              get().playNext(true, crossfadeSec);
+              return true;
+            },
             onResolvedYouTubeId: (trackId, videoId) => {
               get().cacheTrackYouTubeId(trackId, videoId);
             },
@@ -3234,16 +3251,30 @@ export const usePlayerStore = create<PlayerState>()(
         );
       },
 
-      playPlaylist: (playlist, startIndex = 0, shuffle = false) => {
+      playPlaylist: (playlist, startIndex, shuffle = false) => {
         if (playlist.tracks.length === 0) return;
-        const clampedStart = Math.max(
-          0,
-          Math.min(playlist.tracks.length - 1, startIndex),
-        );
-        const chosen = playlist.tracks[clampedStart];
-        const nextQueue = shuffle
-          ? [chosen, ...shuffleArray(playlist.tracks.filter((t) => t.id !== chosen.id))]
-          : playlist.tracks;
+        let nextQueue: Track[];
+        let chosen: Track;
+
+        if (shuffle && (startIndex === undefined || startIndex < 0)) {
+          // Aleatoriza toda la playlist incluyendo la primera canción
+          nextQueue = shuffleArray(playlist.tracks);
+          chosen = nextQueue[0];
+        } else {
+          const clampedStart = Math.max(
+            0,
+            Math.min(playlist.tracks.length - 1, startIndex ?? 0),
+          );
+          chosen = playlist.tracks[clampedStart];
+          nextQueue = shuffle
+            ? [
+                chosen,
+                ...shuffleArray(
+                  playlist.tracks.filter((_, idx) => idx !== clampedStart),
+                ),
+              ]
+            : playlist.tracks;
+        }
         set({ isShuffled: shuffle });
         get().playTrack(chosen, nextQueue);
       },
@@ -3263,7 +3294,7 @@ export const usePlayerStore = create<PlayerState>()(
         }
       },
 
-      playNext: (autoEnded = false) => {
+      playNext: (autoEnded = false, crossfadeSec) => {
         const { queue, queueIndex, repeatMode, isShuffled, currentTrack } = get();
         if (queue.length === 0) return;
 
@@ -3301,7 +3332,11 @@ export const usePlayerStore = create<PlayerState>()(
           elapsedMs: 0,
           durationMs: nextTrack.durationMs,
         }));
-        void audioEngine.loadAndPlay(nextTrack);
+        if (crossfadeSec && crossfadeSec > 0) {
+          void audioEngine.crossfadeTo(nextTrack, crossfadeSec);
+        } else {
+          void audioEngine.loadAndPlay(nextTrack);
+        }
 
         prefetchUpcomingTrack(
           queue,
@@ -3802,7 +3837,7 @@ async function handleIncomingMcpCommand(event: McpCommandEvent): Promise<void> {
           await mcpCommandResult(requestId, false, `Playlist "${target}" not found.`);
           return;
         }
-        store.playPlaylist(found, 0, shuffle);
+        store.playPlaylist(found, shuffle ? undefined : 0, shuffle);
         await mcpCommandResult(
           requestId,
           true,

@@ -743,7 +743,7 @@ fn set_tray_labels(app: tauri::AppHandle, show_label: String, quit_label: String
 }
 
 #[cfg(desktop)]
-fn show_main_window(app: &tauri::AppHandle) {
+pub(crate) fn show_main_window(app: &tauri::AppHandle) {
     use tauri::Manager;
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -794,6 +794,17 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    {
+        let is_autostart = std::env::args().any(|a| a == "--autostart");
+        if matches!(
+            windows_native::ensure_single_instance(is_autostart),
+            windows_native::SingleInstanceStatus::Secondary
+        ) {
+            return;
+        }
+    }
+
     let builder = tauri::Builder::default()
         .manage(Arc::new(SoundCloudState::new()))
         .manage(Arc::new(ExternalImportState::new()))
@@ -804,6 +815,8 @@ pub fn run() {
         .manage(Arc::new(windows_native::WindowsNativeState::new()))
         .setup(|app| {
             windows_native::init_windows_native(app);
+            #[cfg(windows)]
+            windows_native::start_single_instance_listener(app.handle().clone());
             #[cfg(desktop)]
             if let Err(err) = setup_tray(app) {
                 eprintln!("No se pudo crear el icono de bandeja: {err}");

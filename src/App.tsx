@@ -99,6 +99,13 @@ export default function App() {
         store.setExpandedPlayerOpen(false);
         return true;
       }
+      const openSheet = document.querySelector<HTMLElement>(
+        '[data-bodo-track-sheet="open"]',
+      );
+      if (openSheet) {
+        openSheet.click();
+        return true;
+      }
       if (store.activeView === "playlist") {
         store.setActiveView("library");
         return true;
@@ -109,8 +116,46 @@ export default function App() {
       }
       return false;
     };
+
+    const mediaWin = window as unknown as {
+      __bodoMediaAction?: (action: string, positionMs?: number) => void;
+    };
+    mediaWin.__bodoMediaAction = (action: string, positionMs?: number) => {
+      const store = usePlayerStore.getState();
+      switch (action) {
+        case "play":
+          if (!store.isPlaying && store.currentTrack) store.togglePlay();
+          break;
+        case "pause":
+        case "stop":
+          if (store.isPlaying) store.togglePlay();
+          break;
+        case "toggle":
+          store.togglePlay();
+          break;
+        case "next":
+          store.playNext(false);
+          break;
+        case "prev":
+          store.playPrevious();
+          break;
+        case "seek":
+          if (
+            typeof positionMs === "number" &&
+            Number.isFinite(positionMs) &&
+            store.durationMs > 0
+          ) {
+            store.seekTo(Math.max(0, Math.min(1, positionMs / store.durationMs)));
+          }
+          break;
+        default:
+          break;
+      }
+    };
+
     return () => {
       delete win.__bodoHandleBack;
+      delete mediaWin.__bodoMediaAction;
     };
   }, []);
 

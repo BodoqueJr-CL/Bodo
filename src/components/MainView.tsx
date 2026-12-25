@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useI18n } from "../i18n/useI18n";
 import { usesYouTubePlayback } from "../services/audioEngine";
 import {
@@ -472,8 +473,8 @@ function TrackTable({
         })}
       </div>
 
-      {/* Hoja de acciones táctil para móvil */}
-      {sheetTrack && (() => {
+      {/* Hoja de acciones táctil para móvil (portal a document.body para evitar stacking contexts y overflow) */}
+      {sheetTrack && typeof document !== "undefined" && (() => {
         const sheetLiked = likedTracks.some((t) => t.id === sheetTrack.id);
         const sheetArt = resolveThumbnailSrc(sheetTrack.artworkUrl);
         const sheetPinned = Boolean(pinnedYouTubeVersions[sheetTrack.id]);
@@ -483,13 +484,14 @@ function TrackTable({
           setSheetPickPlaylist(false);
         };
 
-        return (
+        return createPortal(
           <div
-            className="animate-backdrop-fade fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:hidden"
+            data-bodo-track-sheet="open"
+            className="animate-backdrop-fade fixed inset-0 z-[120] flex items-end justify-center bg-black/70 backdrop-blur-sm sm:hidden"
             onClick={closeSheet}
           >
             <div
-              className="bodo-modal animate-overlay-up w-full rounded-t-3xl border-t border-white/[0.12] px-4 pt-3 pb-6 shadow-2xl"
+              className="bodo-modal animate-overlay-up max-h-[85dvh] w-full overflow-y-auto rounded-t-3xl border-t border-white/[0.12] px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="mx-auto mb-3.5 h-1 w-10 rounded-full bg-white/20" />
@@ -654,7 +656,8 @@ function TrackTable({
                 </div>
               )}
             </div>
-          </div>
+          </div>,
+          document.body,
         );
       })()}
     </div>
@@ -823,7 +826,7 @@ function PlaylistDetailView({ playlist }: { playlist: Playlist }) {
             <button
               type="button"
               disabled={playlist.tracks.length === 0}
-              onClick={() => playPlaylist(playlist, 0, true)}
+              onClick={() => playPlaylist(playlist, undefined, true)}
               className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.1] px-4 py-2 text-[12.5px] font-semibold text-white backdrop-blur transition hover:bg-white/[0.16] active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-white/[0.05] disabled:text-zinc-500"
             >
               <Shuffle className="h-3.5 w-3.5" />

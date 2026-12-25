@@ -255,6 +255,10 @@ export interface AppSettings {
   normalizeVolume: boolean;
   playbackRate: number;
   lowRamBuffer: boolean;
+  crossfadeEnabled: boolean;
+  crossfadeDurationSec: number;
+  fadeOnPlayPause: boolean;
+  pauseFadeDurationMs: number;
   appTheme: AppThemeId;
   accentColor: string;
   dynamicAccent: boolean;
@@ -294,6 +298,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   normalizeVolume: false,
   playbackRate: 1,
   lowRamBuffer: false,
+  crossfadeEnabled: false,
+  crossfadeDurationSec: 4,
+  fadeOnPlayPause: true,
+  pauseFadeDurationMs: 220,
   appTheme: "bodo",
   accentColor: "#ff4b33",
   dynamicAccent: false,
