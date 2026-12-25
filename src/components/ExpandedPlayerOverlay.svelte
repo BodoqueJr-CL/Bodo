@@ -18,6 +18,7 @@
     X,
   } from "@lucide/svelte";
   import { t } from "../i18n/i18n.svelte";
+  import { safeCssUrl } from "../services/colorUtils";
   import { usesYouTubePlayback } from "../services/audioEngine";
   import {
     formatDuration,
@@ -47,8 +48,8 @@
   );
   const RepeatIcon = $derived(player.repeatMode === "one" ? Repeat1 : Repeat);
   const art = $derived(resolveMediaSrc(currentTrack?.artworkUrl));
-  const glowArt = $derived(
-    resolveThumbnailSrc(currentTrack?.artworkUrl) ?? art,
+  const glowArtCss = $derived(
+    safeCssUrl(resolveThumbnailSrc(currentTrack?.artworkUrl) ?? art),
   );
   const showingSidePanel = $derived(panel !== "player");
   const hasOnlinePeer = $derived(
@@ -101,10 +102,10 @@
       : 'top-0'}"
     style="background-color: var(--bodo-bg);"
   >
-    {#if glowArt}
+    {#if glowArtCss}
       <div
         class="pointer-events-none absolute inset-0 scale-110 bg-cover bg-center opacity-28 blur-3xl transition-opacity duration-700"
-        style="background-image: url(&quot;{glowArt}&quot;);"
+        style="background-image: {glowArtCss};"
       ></div>
     {/if}
     <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/45 via-black/65 to-[var(--bodo-bg)]"></div>

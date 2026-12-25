@@ -1,7 +1,9 @@
 <script lang="ts">
   import {
     BookmarkPlus,
+    Check,
     CheckCircle2,
+    ChevronDown,
     Download,
     FolderOpen,
     FolderPlus,
@@ -15,6 +17,7 @@
     X,
   } from "@lucide/svelte";
   import { t } from "../i18n/i18n.svelte";
+  import { safeCssUrl } from "../services/colorUtils";
   import {
     formatTotalDuration,
     formatTrackCount,
@@ -37,13 +40,28 @@
 
   let filterText = $state("");
   let sortMode = $state<PlaylistSortMode>("original");
+  let sortMenuOpen = $state(false);
+  let sortMenuEl = $state<HTMLDivElement | null>(null);
   let onlyDownloaded = $state(false);
+
+  const sortOptions: { id: PlaylistSortMode; labelKey: "main.sortOriginal" | "main.sortTitle" | "main.sortArtist" | "main.sortDuration" | "main.sortPlays" }[] = [
+    { id: "original", labelKey: "main.sortOriginal" },
+    { id: "title", labelKey: "main.sortTitle" },
+    { id: "artist", labelKey: "main.sortArtist" },
+    { id: "duration", labelKey: "main.sortDuration" },
+    { id: "plays", labelKey: "main.sortPlays" },
+  ];
+
+  const activeSortLabel = $derived(
+    t(sortOptions.find((o) => o.id === sortMode)?.labelKey ?? "main.sortOriginal"),
+  );
 
   // Reset filters when switching playlists
   $effect(() => {
     void playlist.id;
     filterText = "";
     sortMode = "original";
+    sortMenuOpen = false;
     onlyDownloaded = false;
   });
 
@@ -60,8 +78,8 @@
     ).length,
   );
   const coverArt = $derived(resolveMediaSrc(playlist.artworkUrl));
-  const coverGlowArt = $derived(
-    resolveThumbnailSrc(playlist.artworkUrl) ?? coverArt,
+  const coverGlowArtCss = $derived(
+    safeCssUrl(resolveThumbnailSrc(playlist.artworkUrl) ?? coverArt),
   );
   const localFormats = $derived(
     Array.from(
@@ -91,13 +109,29 @@
   }
 </script>
 
+<svelte:document
+  onmousedown={(e) => {
+    if (sortMenuOpen && sortMenuEl && !sortMenuEl.contains(e.target as Node)) {
+      sortMenuOpen = false;
+    }
+  }}
+/>
+
+<svelte:window
+  onkeydown={(e) => {
+    if (sortMenuOpen && e.key === "Escape") {
+      sortMenuOpen = false;
+    }
+  }}
+/>
+
 <div class="flex flex-col gap-6 pb-8">
   <!-- Cabecera de playlist -->
   <div class="bodo-surface-card relative flex flex-col sm:flex-row items-center sm:items-end text-center sm:text-left gap-4 sm:gap-6 overflow-hidden rounded-2xl p-4 sm:p-6 ring-1 ring-white/[0.06]">
-    {#if player.settings.ambientGlow && coverGlowArt}
+    {#if player.settings.ambientGlow && coverGlowArtCss}
       <div
         class="pointer-events-none absolute -inset-6 scale-110 bg-cover bg-center opacity-28 blur-3xl transition-opacity duration-500"
-        style="background-image: url(&quot;{coverGlowArt}&quot;);"
+        style="background-image: {coverGlowArtCss};"
       ></div>
     {/if}
     <div
@@ -300,27 +334,52 @@
           {/if}
         </div>
 
-        <select
-          bind:value={sortMode}
-          aria-label={t("main.sortLabel")}
-          class="bodo-input h-9 rounded-full px-3 text-[12px] font-medium text-zinc-200 ring-1 ring-white/[0.06] outline-none transition focus:ring-[var(--sc-accent)]/50"
-        >
-          <option value="original" class="bg-zinc-900 text-zinc-100">
-            {t("main.sortOriginal")}
-          </option>
-          <option value="title" class="bg-zinc-900 text-zinc-100">
-            {t("main.sortTitle")}
-          </option>
-          <option value="artist" class="bg-zinc-900 text-zinc-100">
-            {t("main.sortArtist")}
-          </option>
-          <option value="duration" class="bg-zinc-900 text-zinc-100">
-            {t("main.sortDuration")}
-          </option>
-          <option value="plays" class="bg-zinc-900 text-zinc-100">
-            {t("main.sortPlays")}
-          </option>
-        </select>
+        <div bind:this={sortMenuEl} class="relative">
+          <button
+            type="button"
+            aria-haspopup="listbox"
+            aria-expanded={sortMenuOpen}
+            aria-label={t("main.sortLabel")}
+            onclick={() => (sortMenuOpen = !sortMenuOpen)}
+            class="bodo-input inline-flex h-9 items-center gap-2 rounded-full pr-3 pl-3.5 text-[12px] font-medium text-zinc-100 ring-1 ring-white/[0.08] outline-none transition hover:bg-white/[0.09] focus:ring-[var(--sc-accent)]/50"
+          >
+            <span>{activeSortLabel}</span>
+            <ChevronDown
+              class="h-3.5 w-3.5 text-zinc-400 transition-transform duration-150 {sortMenuOpen
+                ? 'rotate-180 text-white'
+                : ''}"
+            />
+          </button>
+
+          {#if sortMenuOpen}
+            <div
+              role="listbox"
+              aria-label={t("main.sortLabel")}
+              class="bodo-modal animate-view-enter absolute top-full left-0 z-40 mt-2 w-48 overflow-hidden rounded-2xl border border-white/[0.12] p-1.5 shadow-2xl"
+            >
+              {#each sortOptions as opt (opt.id)}
+                {@const selected = sortMode === opt.id}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onclick={() => {
+                    sortMode = opt.id;
+                    sortMenuOpen = false;
+                  }}
+                  class="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-[12.5px] font-medium transition {selected
+                    ? 'accent-soft-bg text-white'
+                    : 'text-zinc-200 hover:bg-white/[0.08] hover:text-white'}"
+                >
+                  <span>{t(opt.labelKey)}</span>
+                  {#if selected}
+                    <Check class="text-accent h-3.5 w-3.5 shrink-0" strokeWidth={2.5} />
+                  {/if}
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
 
         {#if downloadedCount > 0}
           <button

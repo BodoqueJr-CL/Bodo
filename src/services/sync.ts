@@ -18,7 +18,7 @@ import type {
   SyncServerInfo,
   Track,
 } from "../types/music";
-import { APP_THEME_PRESETS } from "./colorUtils";
+import { APP_THEME_PRESETS, isValidHex, normalizeHex } from "./colorUtils";
 
 const SYNC_SCHEMA_VERSION = 2;
 const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -562,17 +562,27 @@ function mergeSettingsSafely(
   if (incoming.appTheme && incoming.appTheme in APP_THEME_PRESETS) {
     next.appTheme = incoming.appTheme;
   }
-  if (typeof incoming.accentColor === "string" && incoming.accentColor.trim()) {
-    next.accentColor = incoming.accentColor;
+  if (typeof incoming.accentColor === "string" && isValidHex(incoming.accentColor)) {
+    next.accentColor = normalizeHex(incoming.accentColor);
   }
   if (typeof incoming.dynamicAccent === "boolean") {
     next.dynamicAccent = incoming.dynamicAccent;
   }
-  if (incoming.customBgColor !== undefined) {
-    next.customBgColor = incoming.customBgColor;
+  if (incoming.customBgColor === null) {
+    next.customBgColor = null;
+  } else if (
+    typeof incoming.customBgColor === "string" &&
+    isValidHex(incoming.customBgColor)
+  ) {
+    next.customBgColor = normalizeHex(incoming.customBgColor);
   }
-  if (incoming.customSurfaceColor !== undefined) {
-    next.customSurfaceColor = incoming.customSurfaceColor;
+  if (incoming.customSurfaceColor === null) {
+    next.customSurfaceColor = null;
+  } else if (
+    typeof incoming.customSurfaceColor === "string" &&
+    isValidHex(incoming.customSurfaceColor)
+  ) {
+    next.customSurfaceColor = normalizeHex(incoming.customSurfaceColor);
   }
   if (incoming.density === "comfortable" || incoming.density === "compact") {
     next.density = incoming.density;

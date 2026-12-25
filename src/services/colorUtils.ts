@@ -82,6 +82,32 @@ export function isValidHex(raw: string): boolean {
   return /^[0-9a-fA-F]{6}$/.test(clean) || /^[0-9a-fA-F]{3}$/.test(clean);
 }
 
+/** Validates image URL schemes and escapes characters that could break out of CSS url("..."). */
+export function safeCssUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  const lower = trimmed.toLowerCase();
+  const allowed =
+    lower.startsWith("https://") ||
+    lower.startsWith("http://") ||
+    lower.startsWith("asset://") ||
+    lower.startsWith("data:image/png;base64,") ||
+    lower.startsWith("data:image/jpeg;base64,") ||
+    lower.startsWith("data:image/jpg;base64,") ||
+    lower.startsWith("data:image/webp;base64,") ||
+    lower.startsWith("data:image/gif;base64,") ||
+    (trimmed.startsWith("/") && !trimmed.startsWith("//"));
+  if (!allowed) return null;
+  const escaped = trimmed
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/'/g, "\\'")
+    .replace(/\(/g, "\\(")
+    .replace(/\)/g, "\\)");
+  return `url("${escaped}")`;
+}
+
 export function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const norm = normalizeHex(hex);
   return {

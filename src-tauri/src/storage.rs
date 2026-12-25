@@ -155,11 +155,10 @@ pub fn save_library_state(app: &AppHandle, content: &str) -> Result<(), String> 
     let tmp = dir.join("library-state.json.tmp");
     std::fs::write(&tmp, content.as_bytes())
         .map_err(|e| format!("No se pudo guardar library-state.json temporal: {e}"))?;
-    if target.exists() {
-        let _ = std::fs::remove_file(&target);
+    if crate::security::replace_file_atomic(&tmp, &target).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("No se pudo actualizar library-state.json.".to_string());
     }
-    std::fs::rename(&tmp, &target)
-        .map_err(|e| format!("No se pudo actualizar library-state.json: {e}"))?;
     Ok(())
 }
 
@@ -179,6 +178,9 @@ pub fn open_storage_folder(app: &AppHandle) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
+        if !crate::security::is_safe_windows_explorer_dir(std::path::Path::new(&clean)) {
+            return Err("Ruta de almacenamiento inválida.".to_string());
+        }
         std::process::Command::new("explorer.exe")
             .arg(&clean)
             .spawn()

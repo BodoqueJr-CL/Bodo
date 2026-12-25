@@ -927,16 +927,26 @@ pub async fn resolve_lyrics(
 ) -> Option<LyricsResult> {
     if let Some(custom) = custom_lrc_path.filter(|p| !p.trim().is_empty()) {
         let p = PathBuf::from(custom.trim());
-        if let Some(raw) = read_text_file(&p) {
-            if let Some(res) = build_result(
-                &raw,
-                "custom",
-                Some(p.to_string_lossy().to_string()),
-                None,
-                None,
-                None,
-            ) {
-                return Some(res);
+        let valid_ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| matches!(s.to_ascii_lowercase().as_str(), "lrc" | "txt"))
+            .unwrap_or(false);
+        let size_ok = fs::metadata(&p)
+            .map(|m| m.is_file() && m.len() <= 2 * 1024 * 1024)
+            .unwrap_or(false);
+        if valid_ext && size_ok {
+            if let Some(raw) = read_text_file(&p) {
+                if let Some(res) = build_result(
+                    &raw,
+                    "custom",
+                    Some(p.to_string_lossy().to_string()),
+                    None,
+                    None,
+                    None,
+                ) {
+                    return Some(res);
+                }
             }
         }
     }

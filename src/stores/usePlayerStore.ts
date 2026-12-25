@@ -6,7 +6,12 @@ import {
   type StorageValue,
 } from "zustand/middleware";
 import { audioEngine } from "../services/audioEngine";
-import { APP_THEME_PRESETS, applyVisualTheme } from "../services/colorUtils";
+import {
+  APP_THEME_PRESETS,
+  applyVisualTheme,
+  isValidHex,
+  normalizeHex,
+} from "../services/colorUtils";
 import {
   clearAudioCache as invokeClearAudioCache,
   detectUrlPlatform,
@@ -797,7 +802,7 @@ export const usePlayerStore = createStore<PlayerState>()(
       mcpConfig: {
         autoStart: false,
         port: 47825,
-        requireAuth: false,
+        requireAuth: true,
         token: "",
       },
       mcpServerInfo: null,
@@ -4460,7 +4465,10 @@ export const usePlayerStore = createStore<PlayerState>()(
               persisted.mcpConfig.port <= 65535
                 ? persisted.mcpConfig.port
                 : 47825,
-            requireAuth: Boolean(persisted.mcpConfig?.requireAuth),
+            requireAuth:
+              typeof persisted.mcpConfig?.requireAuth === "boolean"
+                ? persisted.mcpConfig.requireAuth
+                : true,
             token:
               typeof persisted.mcpConfig?.token === "string"
                 ? persisted.mcpConfig.token
@@ -4769,8 +4777,8 @@ async function handleIncomingMcpCommand(event: McpCommandEvent): Promise<void> {
           store.applyAppThemePreset(theme);
         }
         const patch: Partial<AppSettings> = {};
-        if (typeof args?.accent_color === "string" && args.accent_color.trim()) {
-          patch.accentColor = args.accent_color.trim();
+        if (typeof args?.accent_color === "string" && isValidHex(args.accent_color)) {
+          patch.accentColor = normalizeHex(args.accent_color);
         }
         if (typeof args?.dynamic_accent === "boolean") {
           patch.dynamicAccent = args.dynamic_accent;

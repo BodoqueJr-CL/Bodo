@@ -12,6 +12,7 @@ use tauri::Manager;
 pub const GITHUB_OWNER: &str = "BodoqueJr-CL";
 pub const GITHUB_REPO: &str = "Bodo";
 const MIN_UPDATE_FILE_BYTES: u64 = 1_000_000; // 1 MiB
+const ALLOWED_RELEASE_PREFIX: &str = "https://github.com/BodoqueJr-CL/Bodo/releases/download/";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +71,8 @@ struct GitHubAsset {
     browser_download_url: String,
     #[serde(default)]
     size: u64,
+    #[serde(default)]
+    digest: Option<String>,
 }
 
 fn current_platform() -> &'static str {
@@ -167,18 +170,57 @@ fn pick_platform_asset<'a>(
     (None, "other")
 }
 
-fn build_http_client(timeout_secs: u64) -> Result<Client, String> {
+fn build_http_client(timeout_secs: u64, github_redirects_only: bool) -> Result<Client, String> {
     let ua = format!("Bodo/{} ({}/{})", env!("CARGO_PKG_VERSION"), GITHUB_OWNER, GITHUB_REPO);
-    Client::builder()
+    let mut builder = Client::builder()
         .user_agent(ua)
         .connect_timeout(Duration::from_secs(12))
-        .timeout(Duration::from_secs(timeout_secs))
+        .timeout(Duration::from_secs(timeout_secs));
+    if github_redirects_only {
+        builder = builder.redirect(crate::security::github_release_redirect_policy());
+    }
+    builder
         .build()
         .map_err(|e| format!("Error iniciando cliente HTTP: {e}"))
 }
 
+async fn fetch_authoritative_asset_digest(asset_url: &str) -> Result<Option<String>, String> {
+    let client = build_http_client(15, false)?;
+    let url = format!("https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest");
+    let resp = client
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("No se pudo verificar la firma del release en GitHub: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "No se pudo verificar el release en GitHub (HTTP {}).",
+            resp.status()
+        ));
+    }
+    let release: GitHubRelease = resp
+        .json()
+        .await
+        .map_err(|e| format!("Respuesta inválida al verificar release: {e}"))?;
+    let Some(matched) = release
+        .assets
+        .iter()
+        .find(|a| a.browser_download_url == asset_url)
+    else {
+        return Err("El archivo solicitado no coincide con el último release oficial.".to_string());
+    };
+    let sha = matched.digest.as_deref().and_then(|d| {
+        d.trim()
+            .strip_prefix("sha256:")
+            .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(|h| h.to_ascii_lowercase())
+    });
+    Ok(sha)
+}
+
 pub async fn check_for_updates() -> Result<UpdateCheckResult, String> {
-    let client = build_http_client(15)?;
+    let client = build_http_client(15, false)?;
     let url = format!("https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest");
     let resp = client
         .get(&url)
@@ -275,7 +317,9 @@ fn updates_dir(app: &AppHandle) -> Result<PathBuf, String> {
     #[cfg(not(target_os = "android"))]
     {
         let _ = app;
-        Ok(std::env::temp_dir().join("bodo-update"))
+        let nonce = crate::security::random_hex(8)
+            .map_err(|_| "No se pudo generar carpeta temporal segura.".to_string())?;
+        Ok(std::env::temp_dir().join(format!("bodo-update-{nonce}")))
     }
 }
 
@@ -429,12 +473,14 @@ pub async fn download_and_prepare_update(
     asset_kind: String,
     expected_size: u64,
 ) -> Result<UpdateInstallResult, String> {
-    if !asset_url.starts_with("https://github.com/")
-        && !asset_url.starts_with("https://objects.githubusercontent.com/")
-        && !asset_url.starts_with("https://release-assets.githubusercontent.com/")
-    {
-        return Err("URL de actualización no permitida (debe venir de GitHub).".to_string());
+    if !asset_url.starts_with(ALLOWED_RELEASE_PREFIX) {
+        return Err(
+            "URL de actualización no permitida (debe venir del repositorio oficial de Bodo)."
+                .to_string(),
+        );
     }
+
+    let expected_sha256 = fetch_authoritative_asset_digest(&asset_url).await?;
 
     let dir = updates_dir(app)?;
     let _ = fs::remove_dir_all(&dir);
@@ -452,7 +498,7 @@ pub async fn download_and_prepare_update(
 
     emit_progress(app, "downloading", 0, expected_size, "Conectando con GitHub...");
 
-    let client = build_http_client(300)?;
+    let client = build_http_client(300, true)?;
     let mut resp = client
         .get(&asset_url)
         .send()
@@ -496,6 +542,18 @@ pub async fn download_and_prepare_update(
     if let Err(err) = validate_downloaded_file(&part_path, &asset_kind) {
         let _ = fs::remove_file(&part_path);
         return Err(err);
+    }
+    if let Some(expected_hash) = expected_sha256.as_deref() {
+        let downloaded_bytes = fs::read(&part_path)
+            .map_err(|e| format!("No se pudo verificar la integridad de la descarga: {e}"))?;
+        let actual_hash = crate::security::sha256_hex(&downloaded_bytes);
+        if !crate::security::constant_time_eq(&actual_hash, expected_hash) {
+            let _ = fs::remove_file(&part_path);
+            return Err(
+                "La verificación SHA-256 de la actualización falló. Descarga cancelada por seguridad."
+                    .to_string(),
+            );
+        }
     }
 
     fs::rename(&part_path, &final_path)
@@ -581,16 +639,19 @@ mod tests {
                 name: "Bodo-Android.apk".to_string(),
                 browser_download_url: "https://github.com/a/b/releases/download/v1.1.0/Bodo-Android.apk".to_string(),
                 size: 15_000_000,
+                digest: None,
             },
             GitHubAsset {
                 name: "Bodo-Setup.exe".to_string(),
                 browser_download_url: "https://github.com/a/b/releases/download/v1.1.0/Bodo-Setup.exe".to_string(),
                 size: 9_500_000,
+                digest: None,
             },
             GitHubAsset {
                 name: "Bodo.exe".to_string(),
                 browser_download_url: "https://github.com/a/b/releases/download/v1.1.0/Bodo.exe".to_string(),
                 size: 7_500_000,
+                digest: None,
             },
         ];
 

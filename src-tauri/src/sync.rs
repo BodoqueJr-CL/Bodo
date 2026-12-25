@@ -9,8 +9,10 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket as TokioUdpSocket};
-use tokio::sync::{Mutex, RwLock, oneshot};
+use tokio::sync::{Mutex, RwLock, Semaphore, oneshot};
 use tokio::time::timeout;
+
+use crate::security;
 
 const DEFAULT_SYNC_PORT: u16 = 47821;
 const DISCOVERY_UDP_PORT: u16 = 47822;
@@ -19,6 +21,11 @@ const DISCOVERY_PROBE: &str = "BODO_DISCOVER_V2";
 const PEER_TTL: Duration = Duration::from_secs(14);
 const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
 const MAX_HTTP_BODY_BYTES: usize = 24 * 1024 * 1024; // 24 MiB
+const MAX_CONCURRENT_SYNC_CONNS: usize = 16;
+const MAX_PIN_FAILS_PER_IP: u32 = 5;
+const MAX_PIN_FAILS_GLOBAL: u32 = 20;
+const PIN_LOCKOUT_IP: Duration = Duration::from_secs(300);
+const PIN_LOCKOUT_GLOBAL: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -237,6 +244,56 @@ struct RunningServer {
     discovery_shutdown_tx: Option<oneshot::Sender<()>>,
 }
 
+#[derive(Default)]
+struct PinRateLimiter {
+    per_ip: HashMap<IpAddr, (u32, Option<Instant>)>,
+    global_fails: u32,
+    global_locked_until: Option<Instant>,
+}
+
+impl PinRateLimiter {
+    fn is_locked(&mut self, ip: IpAddr) -> bool {
+        let now = Instant::now();
+        if let Some(until) = self.global_locked_until {
+            if now < until {
+                return true;
+            }
+            self.global_locked_until = None;
+            self.global_fails = 0;
+        }
+        if let Some((count, locked_until)) = self.per_ip.get_mut(&ip) {
+            if let Some(until) = *locked_until {
+                if now < until {
+                    return true;
+                }
+                *locked_until = None;
+                *count = 0;
+            }
+        }
+        false
+    }
+
+    fn record_failure(&mut self, ip: IpAddr) {
+        let now = Instant::now();
+        self.global_fails = self.global_fails.saturating_add(1);
+        if self.global_fails >= MAX_PIN_FAILS_GLOBAL {
+            self.global_locked_until = Some(now + PIN_LOCKOUT_GLOBAL);
+        }
+        if self.per_ip.len() > 256 && !self.per_ip.contains_key(&ip) {
+            self.per_ip.clear();
+        }
+        let entry = self.per_ip.entry(ip).or_insert((0, None));
+        entry.0 = entry.0.saturating_add(1);
+        if entry.0 >= MAX_PIN_FAILS_PER_IP {
+            entry.1 = Some(now + PIN_LOCKOUT_IP);
+        }
+    }
+
+    fn record_success(&mut self, ip: IpAddr) {
+        self.per_ip.remove(&ip);
+    }
+}
+
 struct SharedServerRuntime {
     device_id: String,
     device_name: RwLock<String>,
@@ -248,6 +305,7 @@ struct SharedServerRuntime {
     latest_playback: Arc<RwLock<Option<Value>>>,
     trusted_tokens: Arc<RwLock<HashMap<String, TrustedPeerAuth>>>,
     discovered: Arc<RwLock<HashMap<String, DiscoveredEntry>>>,
+    pin_limiter: Mutex<PinRateLimiter>,
 }
 
 impl SharedServerRuntime {
@@ -316,21 +374,40 @@ impl SharedServerRuntime {
         }
     }
 
-    async fn is_authorized(&self, pin_header: Option<&str>, token_header: Option<&str>) -> bool {
-        if let Some(pin) = pin_header {
-            if !pin.is_empty() && pin == self.pin {
-                return true;
-            }
-        }
+    async fn is_authorized(
+        &self,
+        peer_ip: IpAddr,
+        pin_header: Option<&str>,
+        token_header: Option<&str>,
+    ) -> Result<bool, &'static str> {
         if let Some(token) = token_header {
             if !token.is_empty() {
                 let guard = self.trusted_tokens.read().await;
-                if guard.values().any(|p| p.token == token) {
-                    return true;
+                let mut matched = false;
+                for peer in guard.values() {
+                    if security::constant_time_eq(&peer.token, token) {
+                        matched = true;
+                    }
+                }
+                if matched {
+                    return Ok(true);
                 }
             }
         }
-        false
+        if let Some(pin) = pin_header {
+            if !pin.is_empty() {
+                let mut limiter = self.pin_limiter.lock().await;
+                if limiter.is_locked(peer_ip) {
+                    return Err("locked");
+                }
+                if security::constant_time_eq(pin, &self.pin) {
+                    limiter.record_success(peer_ip);
+                    return Ok(true);
+                }
+                limiter.record_failure(peer_ip);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -493,12 +570,14 @@ impl SyncState {
             latest_playback: Arc::clone(&self.latest_playback),
             trusted_tokens: Arc::clone(&self.trusted_tokens),
             discovered: Arc::clone(&self.discovered),
+            pin_limiter: Mutex::new(PinRateLimiter::default()),
         });
         *self.runtime.write().await = Some(Arc::clone(&runtime));
 
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
         let rt_http = Arc::clone(&runtime);
         let app_http = app.clone();
+        let conn_limit = Arc::new(Semaphore::new(MAX_CONCURRENT_SYNC_CONNS));
 
         tokio::spawn(async move {
             loop {
@@ -510,9 +589,14 @@ impl SyncState {
                         let Ok((stream, peer_addr)) = accepted else {
                             continue;
                         };
+                        let Ok(permit) = conn_limit.clone().try_acquire_owned() else {
+                            drop(stream);
+                            continue;
+                        };
                         let app_clone = Some(app_http.clone());
                         let rt_clone = Arc::clone(&rt_http);
                         tokio::spawn(async move {
+                            let _permit = permit;
                             let _ = handle_connection(stream, peer_addr, app_clone, rt_clone).await;
                         });
                     }
@@ -1048,37 +1132,14 @@ pub fn detect_local_ipv4() -> Option<String> {
     None
 }
 
-fn generate_six_digit_pin(port: u16) -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(123456);
-    let pid = std::process::id() as u64;
-    let mixed = nanos
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(pid.wrapping_mul(1442695040888963407))
-        ^ ((port as u64) << 17);
-    let pin = 100_000 + (mixed % 900_000);
-    format!("{pin:06}")
+fn generate_six_digit_pin(_port: u16) -> String {
+    security::random_six_digit_pin()
+        .unwrap_or_else(|_| panic!("OS CSPRNG unavailable while generating sync PIN"))
 }
 
 fn generate_random_token(len: usize) -> String {
-    const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    let mut seed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0x9e37_79b9_7f4a_7c15)
-        ^ ((std::process::id() as u64).wrapping_mul(0x517c_c1b7_2722_0a95));
-
-    let mut out = String::with_capacity(len);
-    for i in 0..len {
-        seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407 ^ (i as u64));
-        let idx = ((seed >> 24) as usize) % CHARS.len();
-        out.push(CHARS[idx] as char);
-    }
-    out
+    security::random_alphanumeric(len)
+        .unwrap_or_else(|_| panic!("OS CSPRNG unavailable while generating sync token"))
 }
 
 fn sanitize_host(raw: &str) -> Result<String, String> {
@@ -1092,20 +1153,27 @@ fn sanitize_host(raw: &str) -> Result<String, String> {
     if host.is_empty() {
         return Err("Escribe la dirección IP del otro dispositivo.".to_string());
     }
-    if host.parse::<IpAddr>().is_ok()
-        || host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
-    {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if security::is_private_lan_ip(ip) {
+            return Ok(host.to_string());
+        }
+        return Err("Solo se permiten direcciones IP de tu red local (Wi-Fi/LAN).".to_string());
+    }
+    let valid_chars = host
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    let is_local_name = valid_chars
+        && (!host.contains('.') || host.to_ascii_lowercase().ends_with(".local"));
+    if is_local_name {
         return Ok(host.to_string());
     }
-    Err("Dirección IP inválida.".to_string())
+    Err("Dirección IP local inválida.".to_string())
 }
 
 async fn write_http_json(stream: &mut TcpStream, status: &str, body: &Value) -> Result<(), String> {
     let payload = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
     let header = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         payload.len()
     );
     stream
@@ -1213,27 +1281,57 @@ async fn handle_connection(
         return Ok(());
     }
 
-    let mut body_bytes = Vec::with_capacity(hdr.content_length);
-    body_bytes.extend_from_slice(&buf[header_end..]);
-    while body_bytes.len() < hdr.content_length {
-        let remaining = hdr.content_length - body_bytes.len();
-        let to_read = remaining.min(chunk.len());
-        let n = timeout(Duration::from_secs(15), stream.read(&mut chunk[..to_read]))
-            .await
-            .map_err(|_| "body timeout".to_string())?
-            .map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
+    let mut body_bytes = Vec::new();
+    let initial = &buf[header_end..];
+    body_bytes.extend_from_slice(&initial[..initial.len().min(hdr.content_length)]);
+    let read_res = timeout(Duration::from_secs(15), async {
+        while body_bytes.len() < hdr.content_length {
+            let remaining = hdr.content_length - body_bytes.len();
+            let to_read = remaining.min(chunk.len());
+            let n = stream.read(&mut chunk[..to_read]).await?;
+            if n == 0 {
+                break;
+            }
+            body_bytes.extend_from_slice(&chunk[..n]);
         }
-        body_bytes.extend_from_slice(&chunk[..n]);
+        Ok::<(), std::io::Error>(())
+    })
+    .await;
+    match read_res {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => return Err(e.to_string()),
+        Err(_) => return Err("body timeout".to_string()),
     }
     body_bytes.truncate(hdr.content_length);
 
     let host_name = rt.device_name.read().await.clone();
 
-    // 1. One-time Pairing endpoint (requires 6-digit PIN)
+    // 1. One-time Pairing endpoint (requires rate-limited CSPRNG 6-digit PIN)
     if hdr.method == "POST" && hdr.path == "/bodo-connect/pair" {
-        if hdr.pin_header.as_deref() != Some(rt.pin.as_str()) {
+        let pin_ok = {
+            let mut limiter = rt.pin_limiter.lock().await;
+            if limiter.is_locked(peer_addr.ip()) {
+                let _ = write_http_json(
+                    &mut stream,
+                    "429 Too Many Requests",
+                    &json!({ "error": "Demasiados intentos de PIN. Espera unos minutos." }),
+                )
+                .await;
+                return Ok(());
+            }
+            let valid = hdr
+                .pin_header
+                .as_deref()
+                .map(|p| security::constant_time_eq(p, rt.pin.as_str()))
+                .unwrap_or(false);
+            if valid {
+                limiter.record_success(peer_addr.ip());
+            } else {
+                limiter.record_failure(peer_addr.ip());
+            }
+            valid
+        };
+        if !pin_ok {
             let _ = write_http_json(
                 &mut stream,
                 "401 Unauthorized",
@@ -1309,18 +1407,30 @@ async fn handle_connection(
         return Ok(());
     }
 
-    // All other endpoints accept EITHER trusted X-Bodo-Token OR current 6-digit X-Bodo-Pin
-    if !rt
-        .is_authorized(hdr.pin_header.as_deref(), hdr.token_header.as_deref())
+    // All other endpoints accept EITHER trusted X-Bodo-Token OR current rate-limited 6-digit X-Bodo-Pin
+    match rt
+        .is_authorized(peer_addr.ip(), hdr.pin_header.as_deref(), hdr.token_header.as_deref())
         .await
     {
-        let _ = write_http_json(
-            &mut stream,
-            "401 Unauthorized",
-            &json!({ "error": "Unauthorized" }),
-        )
-        .await;
-        return Ok(());
+        Ok(true) => {}
+        Ok(false) => {
+            let _ = write_http_json(
+                &mut stream,
+                "401 Unauthorized",
+                &json!({ "error": "Unauthorized" }),
+            )
+            .await;
+            return Ok(());
+        }
+        Err(_) => {
+            let _ = write_http_json(
+                &mut stream,
+                "429 Too Many Requests",
+                &json!({ "error": "Demasiados intentos de PIN. Espera unos minutos." }),
+            )
+            .await;
+            return Ok(());
+        }
     }
 
     // 2. Live Status + Now Playing endpoint
@@ -1594,13 +1704,31 @@ mod tests {
             latest_playback: Arc::new(RwLock::new(None)),
             trusted_tokens: Arc::new(RwLock::new(trusted)),
             discovered: Arc::new(RwLock::new(HashMap::new())),
+            pin_limiter: Mutex::new(PinRateLimiter::default()),
         };
 
-        assert!(rt.is_authorized(Some("654321"), None).await);
-        assert!(rt.is_authorized(None, Some("secret_token_1234567890")).await);
-        assert!(!rt.is_authorized(Some("000000"), None).await);
-        assert!(!rt.is_authorized(None, Some("wrong")).await);
-        assert!(!rt.is_authorized(None, None).await);
+        let ip: IpAddr = "192.168.1.50".parse().unwrap();
+        assert_eq!(rt.is_authorized(ip, Some("654321"), None).await, Ok(true));
+        assert_eq!(
+            rt.is_authorized(ip, None, Some("secret_token_1234567890"))
+                .await,
+            Ok(true)
+        );
+        assert_eq!(rt.is_authorized(ip, Some("000000"), None).await, Ok(false));
+        assert_eq!(rt.is_authorized(ip, None, Some("wrong")).await, Ok(false));
+        assert_eq!(rt.is_authorized(ip, None, None).await, Ok(false));
+
+        // Verify PIN brute-force lockout kicks in after 5 failures without blocking valid tokens
+        let attacker: IpAddr = "192.168.1.99".parse().unwrap();
+        for _ in 0..MAX_PIN_FAILS_PER_IP {
+            let _ = rt.is_authorized(attacker, Some("111111"), None).await;
+        }
+        assert_eq!(rt.is_authorized(attacker, Some("654321"), None).await, Err("locked"));
+        assert_eq!(
+            rt.is_authorized(attacker, None, Some("secret_token_1234567890"))
+                .await,
+            Ok(true)
+        );
     }
 
     #[tokio::test]
@@ -1640,6 +1768,7 @@ mod tests {
             latest_playback: Arc::new(RwLock::new(Some(host_playback.clone()))),
             trusted_tokens: Arc::new(RwLock::new(HashMap::new())),
             discovered: Arc::new(RwLock::new(HashMap::new())),
+            pin_limiter: Mutex::new(PinRateLimiter::default()),
         });
 
         let rt_srv = Arc::clone(&rt);

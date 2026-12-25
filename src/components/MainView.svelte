@@ -20,7 +20,6 @@
     resolveMediaSrc,
   } from "../services/soundcloud";
   import { player } from "../stores/player.svelte";
-  import HeroBanner from "./HeroBanner.svelte";
   import PlaylistCard from "./PlaylistCard.svelte";
   import PlaylistDetailView from "./PlaylistDetailView.svelte";
   import SettingsView from "./SettingsView.svelte";
@@ -90,8 +89,6 @@
       <!-- VISTA INICIO -->
       {#if player.activeView === "home"}
         <div class="flex flex-col gap-5 sm:gap-6 pb-6">
-          <HeroBanner />
-
           {#if player.homeError && !player.isLoadingHome}
             <div class="flex items-center justify-between gap-4 rounded-xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-[13px] text-red-200">
               <span>{player.homeError}</span>

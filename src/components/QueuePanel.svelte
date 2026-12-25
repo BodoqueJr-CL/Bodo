@@ -193,11 +193,11 @@
 <aside
   data-liquid-panel="queue"
   data-open={player.isQueueOpen ? "true" : "false"}
-  class="bodo-queue-wrap app-chrome hidden lg:flex shrink-0 overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] {player.isQueueOpen
-    ? 'w-[296px] opacity-100'
+  class="bodo-queue-wrap app-chrome hidden md:flex shrink-0 overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] {player.isQueueOpen
+    ? 'w-[264px] lg:w-[296px] opacity-100'
     : 'w-0 opacity-0'}"
 >
-  <div class="bodo-queue-card flex w-[296px] shrink-0 flex-col overflow-hidden">
+  <div class="bodo-queue-card flex w-[264px] lg:w-[296px] shrink-0 flex-col overflow-hidden">
     <!-- Header tabs -->
     <div class="flex items-center justify-between border-b border-white/[0.06] px-3.5 pt-2.5">
       <div class="flex items-center gap-5">

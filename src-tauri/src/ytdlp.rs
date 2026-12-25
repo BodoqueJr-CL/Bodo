@@ -1242,15 +1242,67 @@ async fn find_binary(app: &AppHandle) -> Option<(PathBuf, &'static str, String)>
 }
 
 #[cfg(not(target_os = "android"))]
-async fn download_managed_binary(app: &AppHandle, client: &Client) -> Result<PathBuf, String> {
+fn managed_binary_filename() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "yt-dlp.exe"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "yt-dlp_macos"
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        "yt-dlp_linux_aarch64"
+    }
+    #[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
+    {
+        "yt-dlp_linux"
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        "yt-dlp"
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+async fn download_managed_binary(app: &AppHandle, _client: &Client) -> Result<PathBuf, String> {
     let dest = managed_binary_path(app)?;
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("No se pudo crear la carpeta bin para yt-dlp: {e}"))?;
     }
 
+    let safe_client = Client::builder()
+        .redirect(crate::security::github_release_redirect_policy())
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|e| format!("No se pudo preparar cliente HTTP para yt-dlp: {e}"))?;
+
+    let sums_resp = safe_client
+        .get("https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS")
+        .send()
+        .await
+        .map_err(|e| format!("No se pudo descargar SHA2-256SUMS de yt-dlp: {e}"))?;
+    if !sums_resp.status().is_success() {
+        return Err(format!(
+            "No se pudo verificar checksum de yt-dlp (HTTP {}).",
+            sums_resp.status()
+        ));
+    }
+    let sums_text = sums_resp
+        .text()
+        .await
+        .map_err(|e| format!("Error leyendo SHA2-256SUMS de yt-dlp: {e}"))?;
+    let expected_hash = crate::security::parse_sha256sums_for_asset(
+        &sums_text,
+        managed_binary_filename(),
+    )
+    .ok_or_else(|| "No se encontró checksum SHA-256 para yt-dlp en GitHub.".to_string())?;
+
     let part_path = dest.with_extension("part");
-    let resp = client
+    let resp = safe_client
         .get(download_url())
         .send()
         .await
@@ -1272,6 +1324,14 @@ async fn download_managed_binary(app: &AppHandle, client: &Client) -> Result<Pat
         return Err("La descarga de yt-dlp está incompleta o corrupta.".to_string());
     }
 
+    let actual_hash = crate::security::sha256_hex(&bytes);
+    if !crate::security::constant_time_eq(&actual_hash, &expected_hash) {
+        return Err(
+            "La verificación SHA-256 de yt-dlp falló. Descarga cancelada por seguridad."
+                .to_string(),
+        );
+    }
+
     fs::write(&part_path, &bytes)
         .map_err(|e| format!("No se pudo guardar yt-dlp temporalmente: {e}"))?;
 
@@ -1283,14 +1343,7 @@ async fn download_managed_binary(app: &AppHandle, client: &Client) -> Result<Pat
             .map_err(|e| format!("No se pudo otorgar permisos de ejecución a yt-dlp: {e}"))?;
     }
 
-    #[cfg(windows)]
-    {
-        if dest.exists() {
-            let _ = fs::remove_file(&dest);
-        }
-    }
-
-    if let Err(err) = fs::rename(&part_path, &dest) {
+    if let Err(err) = crate::security::replace_file_atomic(&part_path, &dest) {
         let _ = fs::remove_file(&part_path);
         return Err(format!("No se pudo instalar yt-dlp: {err}"));
     }
@@ -1364,6 +1417,7 @@ async fn run_ytdlp_search(
         "--no-playlist",
         "--socket-timeout",
         "15",
+        "--",
         search_spec,
     ]);
     configure_command(&mut cmd);
@@ -1495,6 +1549,9 @@ async fn run_ytdlp_download(
     format_selector: &str,
     js_runtime: Option<&str>,
 ) -> Result<PathBuf, String> {
+    if !crate::security::is_valid_youtube_video_id(video_id) {
+        return Err("Identificador de video de YouTube inválido.".to_string());
+    }
     let url = format!("https://www.youtube.com/watch?v={video_id}");
     let out_template = cache_dir.join(format!("{tmp_prefix}%(ext)s"));
 
@@ -1518,7 +1575,7 @@ async fn run_ytdlp_download(
     if let Some(rt) = js_runtime {
         cmd.args(["--js-runtimes", rt]);
     }
-    cmd.arg("-o").arg(&out_template).arg(&url);
+    cmd.arg("-o").arg(&out_template).arg("--").arg(&url);
     configure_command(&mut cmd);
 
     let output = timeout(Duration::from_secs(45), cmd.output())
@@ -1575,7 +1632,7 @@ fn finalize_download(
     let final_path = cache_dir.join(format!("{stream_key}.{ext}"));
     remove_cached_files_for_key(cache_dir, stream_key);
 
-    if let Err(err) = fs::rename(&downloaded_path, &final_path) {
+    if let Err(err) = crate::security::replace_file_atomic(&downloaded_path, &final_path) {
         let _ = fs::remove_file(&downloaded_path);
         return Err(format!("No se pudo guardar el audio en caché: {err}"));
     }
@@ -1647,9 +1704,16 @@ pub fn parse_local_range(raw: Option<&str>, file_size: u64) -> Result<Option<(u6
     }
 }
 
-fn with_cors(builder: tauri::http::response::Builder) -> tauri::http::response::Builder {
+fn with_cors(
+    mut builder: tauri::http::response::Builder,
+    origin: Option<&str>,
+) -> tauri::http::response::Builder {
+    if let Some(allowed) = crate::security::trusted_cors_origin(origin) {
+        builder = builder
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, allowed)
+            .header(header::VARY, "Origin");
+    }
     builder
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
         .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
         .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "Range, Content-Type")
         .header(
@@ -1658,8 +1722,8 @@ fn with_cors(builder: tauri::http::response::Builder) -> tauri::http::response::
         )
 }
 
-fn simple_response(status: StatusCode, body: &str) -> Response<Vec<u8>> {
-    with_cors(Response::builder())
+fn simple_response(status: StatusCode, body: &str, origin: Option<&str>) -> Response<Vec<u8>> {
+    with_cors(Response::builder(), origin)
         .status(status)
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
         .body(body.as_bytes().to_vec())
@@ -1670,8 +1734,12 @@ pub async fn handle_ytaudio_protocol(
     app: &AppHandle,
     request: Request<Vec<u8>>,
 ) -> Response<Vec<u8>> {
+    let origin = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok());
     if request.method() == Method::OPTIONS {
-        return with_cors(Response::builder())
+        return with_cors(Response::builder(), origin)
             .status(StatusCode::NO_CONTENT)
             .body(Vec::new())
             .expect("failed to build OPTIONS response");
@@ -1683,16 +1751,20 @@ pub async fn handle_ytaudio_protocol(
         .split('/')
         .next()
         .unwrap_or("");
-    if stream_key.is_empty() {
-        return simple_response(StatusCode::BAD_REQUEST, "Missing stream key");
+    if !crate::security::is_valid_stream_key(stream_key) {
+        return simple_response(StatusCode::BAD_REQUEST, "Invalid stream key", origin);
     }
 
     let Ok(cache_dir) = audio_cache_dir(app) else {
-        return simple_response(StatusCode::INTERNAL_SERVER_ERROR, "Cache directory unavailable");
+        return simple_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Cache directory unavailable",
+            origin,
+        );
     };
     let state = app.state::<Arc<YtDlpState>>();
     let Some(entry) = state.get_cached_file(&cache_dir, stream_key).await else {
-        return simple_response(StatusCode::NOT_FOUND, "Cached audio not found");
+        return simple_response(StatusCode::NOT_FOUND, "Cached audio not found", origin);
     };
 
     let file_size = entry.file_size;
@@ -1704,7 +1776,7 @@ pub async fn handle_ytaudio_protocol(
     let parsed_range = match parse_local_range(incoming_range, file_size) {
         Ok(r) => r,
         Err(()) => {
-            return with_cors(Response::builder())
+            return with_cors(Response::builder(), origin)
                 .status(StatusCode::RANGE_NOT_SATISFIABLE)
                 .header(header::CONTENT_RANGE, format!("bytes */{file_size}"))
                 .body(Vec::new())
@@ -1736,12 +1808,13 @@ pub async fn handle_ytaudio_protocol(
                     return simple_response(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         "Failed reading cached audio chunk",
+                        origin,
                     );
                 }
             }
         };
 
-        return with_cors(Response::builder())
+        return with_cors(Response::builder(), origin)
             .status(StatusCode::PARTIAL_CONTENT)
             .header(header::CONTENT_TYPE, mime_type)
             .header(header::ACCEPT_RANGES, "bytes")
@@ -1752,7 +1825,7 @@ pub async fn handle_ytaudio_protocol(
             .header(header::CONTENT_LENGTH, chunk_len.to_string())
             .body(body)
             .unwrap_or_else(|_| {
-                simple_response(StatusCode::INTERNAL_SERVER_ERROR, "Response error")
+                simple_response(StatusCode::INTERNAL_SERVER_ERROR, "Response error", origin)
             });
     }
 
@@ -1765,18 +1838,21 @@ pub async fn handle_ytaudio_protocol(
                 return simple_response(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Failed reading cached audio file",
+                    origin,
                 );
             }
         }
     };
 
-    with_cors(Response::builder())
+    with_cors(Response::builder(), origin)
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime_type)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_LENGTH, file_size.to_string())
         .body(body)
-        .unwrap_or_else(|_| simple_response(StatusCode::INTERNAL_SERVER_ERROR, "Response error"))
+        .unwrap_or_else(|_| {
+            simple_response(StatusCode::INTERNAL_SERVER_ERROR, "Response error", origin)
+        })
 }
 
 #[derive(Debug, Clone)]
@@ -2058,15 +2134,22 @@ async fn handle_local_audio_http_conn(
     let mut buf = vec![0u8; 8192];
     let mut filled = 0usize;
 
-    loop {
-        let n = stream.read(&mut buf[filled..]).await?;
-        if n == 0 {
-            return Ok(());
+    let read_ok = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let n = stream.read(&mut buf[filled..]).await?;
+            if n == 0 {
+                return Ok::<bool, std::io::Error>(false);
+            }
+            filled += n;
+            if buf[..filled].windows(4).any(|w| w == b"\r\n\r\n") || filled >= buf.len() {
+                return Ok(true);
+            }
         }
-        filled += n;
-        if buf[..filled].windows(4).any(|w| w == b"\r\n\r\n") || filled >= buf.len() {
-            break;
-        }
+    })
+    .await;
+    match read_ok {
+        Ok(Ok(true)) => {}
+        _ => return Ok(()),
     }
 
     let req_str = String::from_utf8_lossy(&buf[..filled]);
@@ -2077,26 +2160,39 @@ async fn handle_local_audio_http_conn(
     let raw_target = parts.next().unwrap_or("");
 
     let mut range_header: Option<String> = None;
+    let mut origin_header: Option<String> = None;
     for line in lines {
         if line.is_empty() {
             break;
         }
         if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("range") {
+            let key = k.trim();
+            if key.eq_ignore_ascii_case("range") {
                 range_header = Some(v.trim().to_string());
+            } else if key.eq_ignore_ascii_case("origin") {
+                origin_header = Some(v.trim().to_string());
             }
         }
     }
 
+    let cors_hdr = match crate::security::trusted_cors_origin(origin_header.as_deref()) {
+        Some(allowed) => format!("Access-Control-Allow-Origin: {allowed}\r\nVary: Origin\r\n"),
+        None => String::new(),
+    };
+
     if method.eq_ignore_ascii_case("OPTIONS") {
-        let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range, Content-Type\r\nConnection: close\r\n\r\n";
+        let resp = format!(
+            "HTTP/1.1 204 No Content\r\n{cors_hdr}Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range, Content-Type\r\nConnection: close\r\n\r\n"
+        );
         stream.write_all(resp.as_bytes()).await?;
         return Ok(());
     }
 
     let is_head = method.eq_ignore_ascii_case("HEAD");
     if !method.eq_ignore_ascii_case("GET") && !is_head {
-        let resp = "HTTP/1.1 405 Method Not Allowed\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let resp = format!(
+            "HTTP/1.1 405 Method Not Allowed\r\n{cors_hdr}Content-Length: 0\r\nConnection: close\r\n\r\n"
+        );
         stream.write_all(resp.as_bytes()).await?;
         return Ok(());
     }
@@ -2107,19 +2203,19 @@ async fn handle_local_audio_http_conn(
         .unwrap_or("")
         .trim_matches('/');
 
-    // Reject path traversal cleanly
-    if stream_key.is_empty()
-        || stream_key.contains('/')
-        || stream_key.contains('\\')
-        || stream_key.contains("..")
-    {
-        let resp = "HTTP/1.1 400 Bad Request\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    // Reject path traversal and unexpected characters cleanly
+    if !crate::security::is_valid_stream_key(stream_key) {
+        let resp = format!(
+            "HTTP/1.1 400 Bad Request\r\n{cors_hdr}Content-Length: 0\r\nConnection: close\r\n\r\n"
+        );
         stream.write_all(resp.as_bytes()).await?;
         return Ok(());
     }
 
     let Some(entry) = find_cached_file_on_disk(cache_dir, stream_key) else {
-        let resp = "HTTP/1.1 404 Not Found\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let resp = format!(
+            "HTTP/1.1 404 Not Found\r\n{cors_hdr}Content-Length: 0\r\nConnection: close\r\n\r\n"
+        );
         stream.write_all(resp.as_bytes()).await?;
         return Ok(());
     };
@@ -2129,7 +2225,7 @@ async fn handle_local_audio_http_conn(
         Ok(r) => r,
         Err(()) => {
             let resp = format!(
-                "HTTP/1.1 416 Range Not Satisfiable\r\nAccess-Control-Allow-Origin: *\r\nContent-Range: bytes */{file_size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                "HTTP/1.1 416 Range Not Satisfiable\r\n{cors_hdr}Content-Range: bytes */{file_size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             );
             stream.write_all(resp.as_bytes()).await?;
             return Ok(());
@@ -2152,7 +2248,7 @@ async fn handle_local_audio_http_conn(
          Content-Length: {length}\r\n\
          Accept-Ranges: bytes\r\n\
          {content_range_hdr}\
-         Access-Control-Allow-Origin: *\r\n\
+         {cors_hdr}\
          Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, Content-Type\r\n\
          Cache-Control: no-store\r\n\
          Connection: close\r\n\r\n",
@@ -2309,8 +2405,13 @@ not json
         let client = Client::new();
         let base = format!("http://127.0.0.1:{port}/audio/abc123-high?v=1");
 
-        // Full GET
-        let resp = client.get(&base).send().await.unwrap();
+        // Full GET with trusted Origin
+        let resp = client
+            .get(&base)
+            .header(reqwest::header::ORIGIN, "http://tauri.localhost")
+            .send()
+            .await
+            .unwrap();
         assert_eq!(resp.status(), reqwest::StatusCode::OK);
         assert_eq!(
             resp.headers()
@@ -2322,10 +2423,23 @@ not json
             resp.headers()
                 .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
                 .and_then(|v| v.to_str().ok()),
-            Some("*")
+            Some("http://tauri.localhost")
         );
         let body = resp.bytes().await.unwrap();
         assert_eq!(body.as_ref(), payload.as_slice());
+
+        // Untrusted Origin must not receive CORS header
+        let evil = client
+            .get(&base)
+            .header(reqwest::header::ORIGIN, "https://evil.example")
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            evil.headers()
+                .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .is_none()
+        );
 
         // Range 206 GET
         let range_resp = client

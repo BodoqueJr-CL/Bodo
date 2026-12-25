@@ -131,7 +131,14 @@ impl IntegrationsState {
             let mut cfg = self.config.write().await;
             cfg.discord_enabled = enabled;
             if let Some(custom) = client_id {
-                cfg.discord_client_id = custom.trim().to_string();
+                let clean = custom.trim();
+                if !clean.is_empty()
+                    && !((15..=22).contains(&clean.len())
+                        && clean.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    return Err("Discord Client ID inválido (solo dígitos).".to_string());
+                }
+                cfg.discord_client_id = clean.to_string();
             }
         }
         self.persist_config(app).await?;
@@ -201,8 +208,65 @@ fn open_discord_pipe() -> Option<std::fs::File> {
 }
 
 #[cfg(desktop)]
+fn read_exact_with_timeout(
+    f: &mut std::fs::File,
+    buf: &mut [u8],
+    timeout_dur: Duration,
+) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::io::Read;
+        use std::os::windows::io::AsRawHandle;
+        use std::time::Instant;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::Pipes::PeekNamedPipe;
+
+        let deadline = Instant::now() + timeout_dur;
+        let handle = HANDLE(f.as_raw_handle());
+        let mut read_total = 0usize;
+        while read_total < buf.len() {
+            let mut avail: u32 = 0;
+            let ok = unsafe {
+                PeekNamedPipe(handle, None, 0, None, Some(&mut avail), None).is_ok()
+            };
+            if !ok {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "Discord pipe closed",
+                ));
+            }
+            if avail > 0 {
+                let take = (avail as usize).min(buf.len() - read_total);
+                let n = f.read(&mut buf[read_total..read_total + take])?;
+                if n == 0 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "Discord pipe EOF",
+                    ));
+                }
+                read_total += n;
+            } else if Instant::now() >= deadline {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "Discord pipe read timeout",
+                ));
+            } else {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        use std::io::Read;
+        let _ = timeout_dur;
+        f.read_exact(buf)
+    }
+}
+
+#[cfg(desktop)]
 async fn discord_ipc_loop(state: Arc<IntegrationsState>) {
-    use std::io::{Read, Write};
+    use std::io::Write;
 
     let mut connected_client_id: Option<String> = None;
     let mut pipe: Option<std::fs::File> = None;
@@ -244,11 +308,11 @@ async fn discord_ipc_loop(state: Arc<IntegrationsState>) {
                 f.write_all(&hs).ok()?;
                 f.flush().ok()?;
                 let mut hdr = [0u8; 8];
-                f.read_exact(&mut hdr).ok()?;
+                read_exact_with_timeout(&mut f, &mut hdr, Duration::from_secs(4)).ok()?;
                 let len = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
                 if len <= 65536 {
                     let mut buf = vec![0u8; len];
-                    let _ = f.read_exact(&mut buf);
+                    let _ = read_exact_with_timeout(&mut f, &mut buf, Duration::from_secs(4));
                 }
                 Some(f)
             })
@@ -327,17 +391,19 @@ async fn discord_ipc_loop(state: Arc<IntegrationsState>) {
                 },
                 "nonce": format!("bodo-{nonce_seq}")
             });
-            let mut f = pipe.take().unwrap();
+            let Some(mut f) = pipe.take() else {
+                continue;
+            };
             let res = tokio::task::spawn_blocking(move || {
                 let pkt = build_ipc_packet(1, &frame);
                 f.write_all(&pkt).ok()?;
                 f.flush().ok()?;
                 let mut hdr = [0u8; 8];
-                if f.read_exact(&mut hdr).is_ok() {
+                if read_exact_with_timeout(&mut f, &mut hdr, Duration::from_secs(4)).is_ok() {
                     let len = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
                     if len <= 65536 {
                         let mut buf = vec![0u8; len];
-                        let _ = f.read_exact(&mut buf);
+                        let _ = read_exact_with_timeout(&mut f, &mut buf, Duration::from_secs(4));
                     }
                 }
                 Some(f)

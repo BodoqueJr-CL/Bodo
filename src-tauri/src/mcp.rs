@@ -2,22 +2,24 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Mutex, RwLock, oneshot};
+use tokio::sync::{Mutex, RwLock, Semaphore, oneshot};
 use tokio::time::timeout;
 
+use crate::security;
 use crate::soundcloud::SoundCloudState;
 
 pub const DEFAULT_MCP_PORT: u16 = 47825;
 const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
+const MAX_CONCURRENT_MCP_CONNS: usize = 16;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Debug, Clone, Serialize)]
@@ -82,7 +84,7 @@ impl McpState {
                 seq: AtomicU64::new(1),
                 request_count: AtomicU64::new(0),
                 last_client: RwLock::new(None),
-                require_auth: RwLock::new(false),
+                require_auth: RwLock::new(true),
                 token: RwLock::new(None),
             }),
             running: Mutex::new(None),
@@ -148,7 +150,8 @@ impl McpState {
         let target_port = if port == 0 { DEFAULT_MCP_PORT } else { port };
         let clean_token = token
             .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty());
+            .filter(|t| !t.is_empty())
+            .or_else(|| if require_auth { Some(generate_token()) } else { None });
 
         let addr = SocketAddr::from(([127, 0, 0, 1], target_port));
         let listener = TcpListener::bind(addr)
@@ -164,6 +167,7 @@ impl McpState {
 
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
         let runtime = self.runtime.clone();
+        let conn_limit = Arc::new(Semaphore::new(MAX_CONCURRENT_MCP_CONNS));
 
         tauri::async_runtime::spawn(async move {
             loop {
@@ -173,10 +177,15 @@ impl McpState {
                         let Ok((stream, _)) = accepted else {
                             continue;
                         };
+                        let Ok(permit) = conn_limit.clone().try_acquire_owned() else {
+                            drop(stream);
+                            continue;
+                        };
                         let app_c = app.clone();
                         let sc_c = sc_state.clone();
                         let rt_c = runtime.clone();
                         tauri::async_runtime::spawn(async move {
+                            let _permit = permit;
                             let _ = handle_connection(stream, app_c, sc_c, rt_c).await;
                         });
                     }
@@ -208,15 +217,9 @@ impl McpState {
 }
 
 pub fn generate_token() -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let pid = std::process::id() as u128;
-    let mixed = nanos ^ (pid.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-    let mut s = format!("bodo_{mixed:024x}");
-    s.truncate(29);
-    s
+    let hex = security::random_hex(16)
+        .unwrap_or_else(|_| panic!("OS CSPRNG unavailable while generating MCP token"));
+    format!("bodo_{hex}")
 }
 
 fn tool_definitions() -> Value {
@@ -626,8 +629,9 @@ fn is_authorized(headers: &HashMap<String, String>, require_auth: bool, token: O
     if !require_auth {
         return true;
     }
+    // Fail-closed: if auth is enabled without a configured token, deny access.
     let Some(expected) = token.filter(|t| !t.is_empty()) else {
-        return true;
+        return false;
     };
     let Some(auth) = headers.get("authorization") else {
         return false;
@@ -637,7 +641,7 @@ fn is_authorized(headers: &HashMap<String, String>, require_auth: bool, token: O
         .or_else(|| auth.strip_prefix("bearer "))
         .map(str::trim)
         .unwrap_or("");
-    provided == expected
+    security::constant_time_eq(provided, expected)
 }
 
 async fn write_response(
@@ -645,14 +649,22 @@ async fn write_response(
     status: &str,
     content_type: &str,
     body: &[u8],
+    cors_origin: Option<&str>,
 ) -> std::io::Result<()> {
+    let cors_headers = match cors_origin {
+        Some(origin) => format!(
+            "Access-Control-Allow-Origin: {origin}\r\n\
+             Vary: Origin\r\n\
+             Access-Control-Allow-Headers: Content-Type, Authorization, Mcp-Session-Id\r\n\
+             Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n"
+        ),
+        None => String::new(),
+    };
     let header = format!(
         "HTTP/1.1 {status}\r\n\
          Content-Type: {content_type}\r\n\
          Content-Length: {}\r\n\
-         Access-Control-Allow-Origin: *\r\n\
-         Access-Control-Allow-Headers: Content-Type, Authorization, Mcp-Session-Id\r\n\
-         Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n\
+         {cors_headers}\
          Connection: close\r\n\r\n",
         body.len()
     );
@@ -671,33 +683,65 @@ async fn handle_connection(
 ) -> std::io::Result<()> {
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
-    let header_end = loop {
-        let n = timeout(Duration::from_secs(10), stream.read(&mut chunk))
-            .await
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout"))??;
-        if n == 0 {
-            return Ok(());
+    let header_end = timeout(Duration::from_secs(10), async {
+        loop {
+            let n = stream.read(&mut chunk).await?;
+            if n == 0 {
+                return Ok::<Option<usize>, std::io::Error>(None);
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                return Ok(Some(pos));
+            }
+            if buf.len() > MAX_HEADER_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "header too large",
+                ));
+            }
         }
-        buf.extend_from_slice(&chunk[..n]);
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break pos;
-        }
-        if buf.len() > MAX_HEADER_BYTES {
-            return write_response(
-                &mut stream,
-                "431 Request Header Fields Too Large",
-                "application/json",
-                br#"{"error":"header too large"}"#,
-            )
-            .await;
-        }
+    })
+    .await
+    .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout"))??;
+
+    let Some(header_end) = header_end else {
+        return Ok(());
     };
 
     let header_text = String::from_utf8_lossy(&buf[..header_end]).into_owned();
     let (method, path, headers) = parse_http_headers(&header_text);
 
+    // Block DNS rebinding and cross-origin browser CSRF requests.
+    if !security::is_local_host_header(headers.get("host").map(String::as_str)) {
+        return write_response(
+            &mut stream,
+            "403 Forbidden",
+            "application/json",
+            br#"{"error":"Invalid Host header"}"#,
+            None,
+        )
+        .await;
+    }
+
+    let origin_header = headers.get("origin").map(String::as_str);
+    let cors_origin = if let Some(origin) = origin_header {
+        let Some(allowed) = security::trusted_cors_origin(Some(origin)) else {
+            return write_response(
+                &mut stream,
+                "403 Forbidden",
+                "application/json",
+                br#"{"error":"Cross-origin request blocked"}"#,
+                None,
+            )
+            .await;
+        };
+        Some(allowed)
+    } else {
+        None
+    };
+
     if method == "OPTIONS" {
-        return write_response(&mut stream, "204 No Content", "text/plain", b"").await;
+        return write_response(&mut stream, "204 No Content", "text/plain", b"", cors_origin).await;
     }
 
     if path == "/health" && method == "GET" {
@@ -708,7 +752,8 @@ async fn handle_connection(
             "protocolVersion": MCP_PROTOCOL_VERSION,
         }))
         .unwrap_or_default();
-        return write_response(&mut stream, "200 OK", "application/json", &payload).await;
+        return write_response(&mut stream, "200 OK", "application/json", &payload, cors_origin)
+            .await;
     }
 
     if path != "/mcp" {
@@ -717,12 +762,13 @@ async fn handle_connection(
             "404 Not Found",
             "application/json",
             br#"{"error":"Use POST /mcp or GET /health"}"#,
+            cors_origin,
         )
         .await;
     }
 
     if method == "DELETE" {
-        return write_response(&mut stream, "204 No Content", "text/plain", b"").await;
+        return write_response(&mut stream, "204 No Content", "text/plain", b"", cors_origin).await;
     }
 
     if method == "GET" {
@@ -731,6 +777,7 @@ async fn handle_connection(
             "405 Method Not Allowed",
             "application/json",
             br#"{"error":"Use POST /mcp for JSON-RPC requests"}"#,
+            cors_origin,
         )
         .await;
     }
@@ -741,6 +788,7 @@ async fn handle_connection(
             "405 Method Not Allowed",
             "application/json",
             br#"{"error":"Method not allowed"}"#,
+            cors_origin,
         )
         .await;
     }
@@ -753,6 +801,7 @@ async fn handle_connection(
             "401 Unauthorized",
             "application/json",
             br#"{"error":"Invalid or missing Bearer token"}"#,
+            cors_origin,
         )
         .await;
     }
@@ -767,22 +816,29 @@ async fn handle_connection(
             "413 Payload Too Large",
             "application/json",
             br#"{"error":"Payload too large"}"#,
+            cors_origin,
         )
         .await;
     }
 
     let body_start = header_end + 4;
-    while buf.len() < body_start + content_length {
-        let n = timeout(Duration::from_secs(10), stream.read(&mut chunk))
-            .await
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout"))??;
-        if n == 0 {
-            break;
+    let needed = body_start + content_length;
+    timeout(Duration::from_secs(12), async {
+        while buf.len() < needed {
+            let remaining = needed - buf.len();
+            let to_read = remaining.min(chunk.len());
+            let n = stream.read(&mut chunk[..to_read]).await?;
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
         }
-        buf.extend_from_slice(&chunk[..n]);
-    }
+        Ok::<(), std::io::Error>(())
+    })
+    .await
+    .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "body timeout"))??;
 
-    let body_bytes = &buf[body_start..(body_start + content_length).min(buf.len())];
+    let body_bytes = &buf[body_start..needed.min(buf.len())];
     let parsed: Value = match serde_json::from_slice(body_bytes) {
         Ok(v) => v,
         Err(_) => {
@@ -792,16 +848,22 @@ async fn handle_connection(
                 "error": { "code": -32700, "message": "Parse error" }
             }))
             .unwrap_or_default();
-            return write_response(&mut stream, "400 Bad Request", "application/json", &err_body)
-                .await;
+            return write_response(
+                &mut stream,
+                "400 Bad Request",
+                "application/json",
+                &err_body,
+                cors_origin,
+            )
+            .await;
         }
     };
 
     if let Some(resp) = process_jsonrpc(&parsed, &app, &sc_state, &runtime).await {
         let payload = serde_json::to_vec(&resp).unwrap_or_default();
-        write_response(&mut stream, "200 OK", "application/json", &payload).await
+        write_response(&mut stream, "200 OK", "application/json", &payload, cors_origin).await
     } else {
-        write_response(&mut stream, "202 Accepted", "text/plain", b"").await
+        write_response(&mut stream, "202 Accepted", "text/plain", b"", cors_origin).await
     }
 }
 
@@ -818,6 +880,8 @@ mod tests {
         assert!(is_authorized(&headers, false, Some("secret123")));
         assert!(is_authorized(&headers, true, Some("secret123")));
         assert!(!is_authorized(&headers, true, Some("other")));
+        assert!(!is_authorized(&headers, true, None));
+        assert!(!is_authorized(&headers, true, Some("")));
     }
 
     #[test]

@@ -1,6 +1,5 @@
 <script lang="ts">
   import { Copy, Minus, Square, X } from "@lucide/svelte";
-  import appLogo from "../assets/app-logo.png";
   import { t } from "../i18n/i18n.svelte";
   import {
     windowClose,
@@ -62,16 +61,7 @@
     onmousedown={handleDragMouseDown}
     class="bodo-titlebar app-chrome relative z-[60] hidden h-8 shrink-0 items-center justify-between select-none md:flex"
   >
-    <div class="pointer-events-none flex min-w-0 items-center gap-2 pl-3">
-      <img
-        src={appLogo}
-        alt="Bodo"
-        class="h-4 w-4 shrink-0 object-contain"
-      />
-      <span class="truncate text-[11.5px] font-semibold tracking-tight text-zinc-200/90">
-        Bodo
-      </span>
-    </div>
+    <div class="pointer-events-none flex-1" aria-hidden="true"></div>
 
     <div class="flex h-full shrink-0 items-center">
       <button

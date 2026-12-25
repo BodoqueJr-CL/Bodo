@@ -10,6 +10,7 @@ function loadHlsConstructor(): Promise<typeof Hls> {
   return hlsCtorPromise;
 }
 import {
+  getLocalAudioUrl,
   getYouTubeSkipSegments,
   resolveMediaSrc,
   resolveTrackStream,
@@ -75,6 +76,8 @@ interface Deck {
   trackId: string | null;
   track: Track | null;
   viaYtDlp: boolean;
+  isDownloadedFile: boolean;
+  downloadedFallbackAttempted: boolean;
   retryAttempted: boolean;
   skipSegments: SkipSegment[];
   skippedSegmentKeys: Set<string>;
@@ -132,6 +135,8 @@ function createDeck(id: "A" | "B"): Deck {
     trackId: null,
     track: null,
     viaYtDlp: false,
+    isDownloadedFile: false,
+    downloadedFallbackAttempted: false,
     retryAttempted: false,
     skipSegments: [],
     skippedSegmentKeys: new Set<string>(),
@@ -555,6 +560,12 @@ class AudioEngine {
       if (deck !== this.activeDeck || this.activeBackend !== "html" || !deck.audio.src) {
         return;
       }
+      if (deck.isDownloadedFile && !deck.downloadedFallbackAttempted && deck.track) {
+        deck.downloadedFallbackAttempted = true;
+        deck.isDownloadedFile = false;
+        void this.fallbackFromDownloadedFile(deck, deck.track, this.loadToken);
+        return;
+      }
       if (deck.viaYtDlp && !deck.retryAttempted && deck.track) {
         deck.retryAttempted = true;
         void this.retryYtDlpFresh(deck, deck.track, this.loadToken);
@@ -792,8 +803,27 @@ class AudioEngine {
     deck.skipSegments = [];
     deck.skippedSegmentKeys.clear();
     deck.viaYtDlp = false;
+    deck.isDownloadedFile = false;
+    deck.downloadedFallbackAttempted = false;
     deck.retryAttempted = false;
     deck.pendingSeekSec = null;
+  }
+
+  private async fallbackFromDownloadedFile(deck: Deck, track: Track, token: number) {
+    if (token !== this.loadToken || deck !== this.activeDeck) return;
+    try {
+      await this.resolveAndStartOnDeck(deck, track, token, false, true);
+    } catch (error) {
+      if (token !== this.loadToken || deck !== this.activeDeck) return;
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      const message =
+        error instanceof Error
+          ? error.message
+          : typeof error === "string"
+            ? error
+            : "No se pudo reproducir esta canción.";
+      this.callbacks?.onError(message);
+    }
   }
 
   private async retryYtDlpFresh(deck: Deck, track: Track, token: number) {
@@ -941,26 +971,50 @@ class AudioEngine {
     }
   }
 
+  private async resolveLocalAudioPlaybackUrl(filePath: string): Promise<string> {
+    try {
+      return await getLocalAudioUrl(filePath);
+    } catch {
+      return convertFileSrc(filePath);
+    }
+  }
+
   private async resolveAndStartOnDeck(
     deck: Deck,
     track: Track,
     token: number,
     isCrossfadeIncoming: boolean,
+    skipDownloaded = false,
   ): Promise<boolean> {
-    if (!track.isLocal) {
+    if (!track.isLocal && !skipDownloaded) {
       const downloadedPath = this.callbacks?.getDownloadedFilePath?.(track.id);
       if (downloadedPath) {
-        const localUrl = convertFileSrc(downloadedPath);
+        const localUrl = await this.resolveLocalAudioPlaybackUrl(downloadedPath);
         if (token !== this.loadToken || deck !== this.activeDeck) return false;
         deck.viaYtDlp = false;
+        deck.isDownloadedFile = true;
+        deck.downloadedFallbackAttempted = false;
         deck.retryAttempted = false;
-        return await this.playHtmlStreamOnDeck(
-          deck,
-          localUrl,
-          false,
-          token,
-          isCrossfadeIncoming,
-        );
+        try {
+          return await this.playHtmlStreamOnDeck(
+            deck,
+            localUrl,
+            false,
+            token,
+            isCrossfadeIncoming,
+          );
+        } catch {
+          if (token !== this.loadToken || deck !== this.activeDeck) return false;
+          deck.isDownloadedFile = false;
+          deck.downloadedFallbackAttempted = true;
+          return await this.resolveAndStartOnDeck(
+            deck,
+            track,
+            token,
+            isCrossfadeIncoming,
+            true,
+          );
+        }
       }
     }
 
@@ -987,6 +1041,7 @@ class AudioEngine {
       const sep = baseUrl.includes("?") ? "&" : "?";
       const playUrl = `${baseUrl}${sep}v=${token}`;
       deck.viaYtDlp = true;
+      deck.isDownloadedFile = false;
       deck.retryAttempted = false;
       this.fetchSkipSegmentsForVideo(deck, resolved.videoId, token);
       return await this.playHtmlStreamOnDeck(
@@ -999,8 +1054,9 @@ class AudioEngine {
     }
 
     if (track.isLocal && track.localPath) {
-      const localUrl = convertFileSrc(track.localPath);
+      const localUrl = await this.resolveLocalAudioPlaybackUrl(track.localPath);
       if (token !== this.loadToken || deck !== this.activeDeck) return false;
+      deck.isDownloadedFile = false;
       return await this.playHtmlStreamOnDeck(
         deck,
         localUrl,

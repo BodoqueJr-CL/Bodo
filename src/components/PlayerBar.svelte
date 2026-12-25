@@ -5,8 +5,6 @@
     Heart,
     ListMusic,
     Loader2,
-    Maximize2,
-    MicVocal,
     MonitorSmartphone,
     Pause,
     Play,
@@ -82,6 +80,8 @@
       type="button"
       onclick={() => player.currentTrack && player.setExpandedPlayerOpen(true)}
       disabled={!player.currentTrack}
+      title={player.currentTrack ? t("player.expanded") : undefined}
+      aria-label={player.currentTrack ? t("player.expanded") : undefined}
       class="group relative flex h-[44px] w-[44px] md:h-[52px] md:w-[52px] shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white/[0.06] text-zinc-600 ring-1 ring-white/[0.08] transition-all hover:ring-[var(--sc-accent)]/60 disabled:hover:ring-white/[0.08]"
     >
       {#if currentArt}
@@ -95,13 +95,7 @@
       {/if}
     </button>
 
-    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div
-      onclick={() => player.currentTrack && player.setExpandedPlayerOpen(true)}
-      class="min-w-0 flex-1 md:max-w-[230px] {player.currentTrack
-        ? 'cursor-pointer md:cursor-default'
-        : ''}"
-    >
+    <div class="min-w-0 flex-1 md:max-w-[230px]">
       <p class="truncate text-[13.5px] font-semibold text-white">
         {player.currentTrack
           ? player.currentTrack.title
@@ -309,12 +303,13 @@
           ? t("player.versionSaved")
           : t("player.versionChoose")}
         aria-label={t("player.versionChoose")}
-        class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-1 text-[11.5px] font-medium text-zinc-200 transition hover:bg-white/[0.12] hover:text-white"
+        class="relative rounded-md p-1.5 transition {player.pinnedYouTubeVersions[track.id]
+          ? 'text-emerald-400 hover:bg-white/[0.06]'
+          : 'text-zinc-400 hover:bg-white/[0.06] hover:text-white'}"
       >
-        <AudioLines class="h-3.5 w-3.5" />
-        <span class="hidden sm:inline">{t("player.version")}</span>
+        <AudioLines class="h-[18px] w-[18px]" />
         {#if player.pinnedYouTubeVersions[track.id]}
-          <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
+          <span class="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
         {/if}
       </button>
     {/if}
@@ -338,40 +333,18 @@
 
     <button
       type="button"
-      onclick={player.toggleLyricsPanel}
-      disabled={!player.currentTrack}
-      title={t("player.lyrics")}
-      aria-label={t("player.lyrics")}
-      class="hidden lg:inline-flex rounded-md p-1.5 transition disabled:opacity-40 {player.isQueueOpen &&
-      player.queueTab === 'lyrics'
-        ? 'text-accent'
-        : 'text-zinc-400 hover:bg-white/[0.06] hover:text-white'}"
-    >
-      <MicVocal class="h-[18px] w-[18px]" />
-    </button>
-
-    <button
-      type="button"
       onclick={() => player.setQueueOpen(!player.isQueueOpen)}
       title={player.isQueueOpen
         ? t("player.hideQueue")
         : t("player.showQueue")}
-      class="hidden lg:inline-flex rounded-md p-1.5 transition {player.isQueueOpen &&
-      player.queueTab !== 'lyrics'
-        ? 'text-accent'
+      aria-label={player.isQueueOpen
+        ? t("player.hideQueue")
+        : t("player.showQueue")}
+      class="hidden md:inline-flex rounded-md p-1.5 transition {player.isQueueOpen
+        ? 'text-accent hover:bg-white/[0.06]'
         : 'text-zinc-400 hover:bg-white/[0.06] hover:text-white'}"
     >
       <ListMusic class="h-[18px] w-[18px]" />
-    </button>
-
-    <button
-      type="button"
-      onclick={() => player.currentTrack && player.setExpandedPlayerOpen(true)}
-      disabled={!player.currentTrack}
-      title={t("player.expanded")}
-      class="hidden sm:inline-flex rounded-md p-1.5 text-zinc-400 transition hover:bg-white/[0.06] hover:text-white disabled:opacity-40"
-    >
-      <Maximize2 class="h-4 w-4" />
     </button>
   </div>
 </footer>

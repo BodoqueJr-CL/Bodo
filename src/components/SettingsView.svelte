@@ -1082,12 +1082,6 @@
                 t("settings.ambientGlowLabel"),
                 t("settings.ambientGlowDesc"),
               )}
-              {@render toggle(
-                player.settings.showHeroBanner,
-                (v) => player.updateSettings({ showHeroBanner: v }),
-                t("settings.heroBannerLabel"),
-                t("settings.heroBannerDesc"),
-              )}
               {#if !isAndroid}
                 {@render toggle(
                   player.settings.customTitleBar,

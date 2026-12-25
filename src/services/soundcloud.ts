@@ -116,6 +116,10 @@ export async function installOrUpdateYtDlp(): Promise<YtDlpStatus> {
   return invoke<YtDlpStatus>("install_or_update_ytdlp");
 }
 
+export async function getLocalAudioUrl(filePath: string): Promise<string> {
+  return invoke<string>("get_local_audio_url", { filePath });
+}
+
 export function setCloseToTray(enabled: boolean): void {
   void invoke("set_close_to_tray", { enabled }).catch(() => {});
 }

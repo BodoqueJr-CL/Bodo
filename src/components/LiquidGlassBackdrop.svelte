@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { APP_THEME_PRESETS, normalizeHex } from "../services/colorUtils";
+  import { APP_THEME_PRESETS, normalizeHex, safeCssUrl } from "../services/colorUtils";
   import {
     LiquidGlassEngine,
     type LiquidGlassPanelRect,
@@ -69,9 +69,33 @@
       ? normalizeHex(player.dynamicAccentColor, preset.accent)
       : normalizeHex(player.settings.accentColor, preset.accent),
   );
+  let fallbackCurrArt = $state<string | undefined>(undefined);
+  let fallbackPrevArt = $state<string | undefined>(undefined);
+  let fallbackArtVisible = $state(false);
+  const fallbackPrevCss = $derived(safeCssUrl(fallbackPrevArt));
+  const fallbackCurrCss = $derived(safeCssUrl(fallbackCurrArt));
   const fallbackArt = $derived(
     webglFailed ? resolveThumbnailSrc(player.currentTrack?.artworkUrl) : undefined,
   );
+
+  // Dual-layer smooth crossfade for CSS WebGL-fallback mode
+  $effect(() => {
+    const next = fallbackArt;
+    if (next === fallbackCurrArt) return;
+    if (fallbackCurrArt) {
+      fallbackPrevArt = fallbackCurrArt;
+    }
+    fallbackCurrArt = next;
+    if (!next) {
+      fallbackArtVisible = false;
+      return;
+    }
+    fallbackArtVisible = false;
+    const raf = requestAnimationFrame(() => {
+      fallbackArtVisible = true;
+    });
+    return () => cancelAnimationFrame(raf);
+  });
 
   // Initialize WebGL2 engine once while mounted (re-run on context restore)
   $effect(() => {
@@ -181,7 +205,6 @@
     void player.isQueueOpen;
     void player.activeView;
     void player.settings.density;
-    void player.settings.showHeroBanner;
     if (!engine) return;
 
     if (transitionRaf !== null) {
@@ -256,11 +279,19 @@
     aria-hidden="true"
     class="pointer-events-none fixed inset-0 z-0 overflow-hidden"
   >
-    {#if fallbackArt}
+    {#if fallbackPrevCss}
       <div
-        class="absolute -inset-16 scale-110 bg-cover bg-center opacity-35 blur-3xl transition-all duration-700"
-        style="background-image: url(&quot;{fallbackArt}&quot;);"
+        class="lg-fallback-drift absolute -inset-16 bg-cover bg-center blur-3xl transition-opacity duration-[950ms] ease-out"
+        style="background-image: {fallbackPrevCss}; opacity: {fallbackArtVisible || !fallbackCurrCss ? 0 : 0.35};"
       ></div>
+    {/if}
+    {#if fallbackCurrCss}
+      {#key fallbackCurrCss}
+        <div
+          class="lg-fallback-drift absolute -inset-16 bg-cover bg-center blur-3xl transition-opacity duration-[950ms] ease-out"
+          style="background-image: {fallbackCurrCss}; opacity: {fallbackArtVisible ? 0.35 : 0};"
+        ></div>
+      {/key}
     {/if}
     <div
       class="absolute -top-32 -left-24 h-[520px] w-[520px] rounded-full opacity-40 blur-[120px] transition-colors duration-700"

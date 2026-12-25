@@ -4,6 +4,7 @@ mod integrations;
 mod local_music;
 mod lyrics;
 mod mcp;
+mod security;
 mod soundcloud;
 mod spotify_web;
 mod storage;
@@ -275,62 +276,128 @@ fn encode_base64(input: &[u8]) -> String {
     out
 }
 
-fn detect_image_mime(bytes: &[u8], content_type: Option<&str>) -> &'static str {
-    if let Some(ct) = content_type {
-        let lower = ct.to_ascii_lowercase();
-        if lower.contains("png") {
-            return "image/png";
-        }
-        if lower.contains("webp") {
-            return "image/webp";
-        }
-        if lower.contains("gif") {
-            return "image/gif";
-        }
-        if lower.contains("jpeg") || lower.contains("jpg") {
-            return "image/jpeg";
-        }
-    }
+fn detect_image_mime_strict(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "image/png"
+        Some("image/png")
     } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        "image/webp"
-    } else if bytes.starts_with(b"GIF8") {
-        "image/gif"
+        Some("image/webp")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        Some("image/jpeg")
     } else {
-        "image/jpeg"
+        None
     }
+}
+
+fn is_safe_image_data_url(raw: &str) -> bool {
+    if raw.len() > 6_000_000 {
+        return false;
+    }
+    let lower = raw.to_ascii_lowercase();
+    lower.starts_with("data:image/png;base64,")
+        || lower.starts_with("data:image/jpeg;base64,")
+        || lower.starts_with("data:image/jpg;base64,")
+        || lower.starts_with("data:image/webp;base64,")
+        || lower.starts_with("data:image/gif;base64,")
+}
+
+async fn validate_public_image_url(raw: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(raw)
+        .map_err(|_| "URL de imagen inválida.".to_string())?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("Esquema de URL no permitido.".to_string());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("URL de imagen con credenciales no permitida.".to_string());
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| "URL de imagen sin host.".to_string())?;
+    let port = url.port_or_known_default().unwrap_or(443);
+
+    if let Ok(ip) = host.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
+        if security::is_blocked_ssrf_ip(ip) {
+            return Err("Dirección de imagen bloqueada por seguridad.".to_string());
+        }
+        return Ok(url);
+    }
+
+    let addrs = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|_| "No se pudo resolver el host de la portada.".to_string())?;
+    let mut saw_any = false;
+    for addr in addrs {
+        saw_any = true;
+        if security::is_blocked_ssrf_ip(addr.ip()) {
+            return Err("Dirección de imagen bloqueada por seguridad.".to_string());
+        }
+    }
+    if !saw_any {
+        return Err("Host de portada sin direcciones válidas.".to_string());
+    }
+    Ok(url)
 }
 
 #[tauri::command]
 async fn fetch_image_data_url(
-    state: tauri::State<'_, Arc<SoundCloudState>>,
+    app: tauri::AppHandle,
     src: String,
 ) -> Result<String, String> {
     let trimmed = src.trim().to_string();
     if trimmed.is_empty() {
         return Err("URL de imagen vacía.".to_string());
     }
-    if trimmed.starts_with("data:") {
+    if trimmed.to_ascii_lowercase().starts_with("data:") {
+        if !is_safe_image_data_url(&trimmed) {
+            return Err("Data URL de imagen no válida.".to_string());
+        }
         return Ok(trimmed);
     }
 
     let (bytes, mime) = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        let resp = state
-            .http_client()
-            .get(&trimmed)
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(4))
             .timeout(Duration::from_secs(6))
-            .send()
-            .await
-            .map_err(|e| format!("No se pudo descargar la portada: {e}"))?;
+            .build()
+            .map_err(|e| format!("No se pudo preparar cliente HTTP: {e}"))?;
+
+        let mut current = validate_public_image_url(&trimmed).await?;
+        let resp = {
+            let mut final_resp = None;
+            for _ in 0..4 {
+                let r = client
+                    .get(current.clone())
+                    .send()
+                    .await
+                    .map_err(|e| format!("No se pudo descargar la portada: {e}"))?;
+                if r.status().is_redirection() {
+                    let Some(loc) = r
+                        .headers()
+                        .get(reqwest::header::LOCATION)
+                        .and_then(|v| v.to_str().ok())
+                    else {
+                        return Err("Redirección de portada inválida.".to_string());
+                    };
+                    let next = current
+                        .join(loc)
+                        .map_err(|_| "Redirección de portada inválida.".to_string())?;
+                    current = validate_public_image_url(next.as_str()).await?;
+                    continue;
+                }
+                final_resp = Some(r);
+                break;
+            }
+            final_resp.ok_or_else(|| "Demasiadas redirecciones al cargar portada.".to_string())?
+        };
+
         if !resp.status().is_success() {
             return Err(format!("Portada respondió HTTP {}", resp.status()));
         }
-        let ct = resp
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_string);
+        if resp.content_length().unwrap_or(0) > 2_500_000 {
+            return Err("La imagen de portada es demasiado grande.".to_string());
+        }
         let data = resp
             .bytes()
             .await
@@ -338,18 +405,40 @@ async fn fetch_image_data_url(
         if data.len() > 2_500_000 {
             return Err("La imagen de portada es demasiado grande.".to_string());
         }
-        let mime = detect_image_mime(&data, ct.as_deref());
+        let mime = detect_image_mime_strict(&data)
+            .ok_or_else(|| "El recurso remoto no es una imagen compatible.".to_string())?;
         (data.to_vec(), mime)
     } else {
-        let path = trimmed.clone();
-        let data = tokio::task::spawn_blocking(move || std::fs::read(&path))
-            .await
-            .map_err(|e| format!("Error interno leyendo portada local: {e}"))?
-            .map_err(|e| format!("No se pudo leer la portada local: {e}"))?;
-        if data.len() > 4_500_000 {
-            return Err("La imagen local es demasiado grande.".to_string());
-        }
-        let mime = detect_image_mime(&data, None);
+        let covers_dir = storage::app_storage_dir(&app)?.join("local_covers");
+        let canonical_covers = std::fs::canonicalize(&covers_dir).unwrap_or(covers_dir);
+        let path_owned = trimmed.clone();
+        let data = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+            let candidate = std::path::PathBuf::from(&path_owned);
+            let ext = candidate
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp") {
+                return Err("Extensión de imagen local no permitida.".to_string());
+            }
+            let canonical = std::fs::canonicalize(&candidate)
+                .map_err(|_| "No se encontró la portada local.".to_string())?;
+            if !canonical.starts_with(&canonical_covers) {
+                return Err("Ruta de portada local fuera de la carpeta permitida.".to_string());
+            }
+            let meta = std::fs::metadata(&canonical)
+                .map_err(|e| format!("No se pudo leer la portada local: {e}"))?;
+            if meta.len() > 4_500_000 {
+                return Err("La imagen local es demasiado grande.".to_string());
+            }
+            std::fs::read(&canonical)
+                .map_err(|e| format!("No se pudo leer la portada local: {e}"))
+        })
+        .await
+        .map_err(|e| format!("Error interno leyendo portada local: {e}"))??;
+        let mime = detect_image_mime_strict(&data)
+            .ok_or_else(|| "La portada local no es una imagen válida.".to_string())?;
         (data, mime)
     };
 
@@ -651,6 +740,11 @@ fn list_downloaded_tracks(
 }
 
 #[tauri::command]
+async fn get_local_audio_url(file_path: String) -> Result<String, String> {
+    downloads::get_local_audio_url(&file_path).await
+}
+
+#[tauri::command]
 fn load_library_state(app: tauri::AppHandle) -> Result<Option<String>, String> {
     storage::load_library_state(&app)
 }
@@ -888,7 +982,7 @@ pub fn run() {
             unsafe {
                 std::env::set_var(
                     "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                    "--disable-extensions --disable-component-update --disable-background-networking --disable-sync --disable-default-apps --disable-domain-reliability --disable-breakpad --renderer-process-limit=1",
+                    "--disable-extensions --disable-component-update --disable-background-networking --disable-sync --disable-default-apps --disable-domain-reliability --disable-breakpad",
                 );
             }
         }
@@ -1017,6 +1111,7 @@ pub fn run() {
             download_track,
             open_download_folder,
             list_downloaded_tracks,
+            get_local_audio_url,
             load_library_state,
             save_library_state
         ])

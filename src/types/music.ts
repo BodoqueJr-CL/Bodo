@@ -10,6 +10,7 @@ export interface Track {
   id: string;
   title: string;
   artist: string;
+  album?: string | null;
   artistVerified?: boolean;
   artworkUrl?: string | null;
   durationMs: number;

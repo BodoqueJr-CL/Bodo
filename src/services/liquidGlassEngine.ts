@@ -26,6 +26,8 @@ const MAX_BLUR_RADIUS = 36;
 const SOURCE_BG_WIDTH = 640;
 const SOURCE_BG_HEIGHT = 360;
 const BASE_GLARE_ANGLE = -Math.PI / 4; // -45 deg
+const ART_FADE_DURATION_MS = 950;
+const AMBIENT_FRAME_MIN_MS = 32; // ~30 fps cap during idle ambient drift
 
 const VERTEX_SHADER_SRC = `#version 300 es
 precision highp float;
@@ -165,11 +167,105 @@ precision highp float;
 in vec2 v_uv;
 out vec4 fragColor;
 
-uniform sampler2D u_sourceBg;
+uniform sampler2D u_baseBg;
+uniform sampler2D u_ribbons;
+uniform sampler2D u_artPrev;
+uniform sampler2D u_artCurr;
+uniform vec2 u_artPrevSize;
+uniform vec2 u_artCurrSize;
+uniform float u_hasPrevArt;
+uniform float u_hasCurrArt;
+uniform float u_artMix;
+uniform float u_time;
+uniform float u_animStrength;
 ${SHARED_GLSL_HELPERS}
 
+vec3 sampleCoverArt(
+  sampler2D tex,
+  vec2 uv,
+  vec2 imgSize,
+  float viewAspect,
+  float t,
+  float extraZoom
+) {
+  float imgAspect = max(imgSize.x, 1.0) / max(imgSize.y, 1.0);
+  vec2 p = uv - 0.5;
+
+  // Subtle aspect-corrected rotation sway
+  float angle = sin(t * 0.15) * 0.03 * u_animStrength;
+  vec2 pa = vec2(p.x * viewAspect, p.y);
+  float ca = cos(angle);
+  float sa = sin(angle);
+  pa = vec2(ca * pa.x - sa * pa.y, sa * pa.x + ca * pa.y);
+  p = vec2(pa.x / max(viewAspect, 0.001), pa.y);
+
+  // Aspect-preserving cover mapping
+  vec2 coverScale = viewAspect > imgAspect
+    ? vec2(1.0, imgAspect / viewAspect)
+    : vec2(viewAspect / imgAspect, 1.0);
+
+  // Gentle breathing Ken Burns zoom & organic drift (stays well inside edges)
+  float breathe = 1.19 + 0.045 * sin(t * 0.27) * u_animStrength;
+  float zoom = breathe * extraZoom;
+  vec2 drift = vec2(
+    sin(t * 0.21) * 0.022 + cos(t * 0.13) * 0.01,
+    cos(t * 0.17) * 0.018 + sin(t * 0.11) * 0.009
+  ) * u_animStrength;
+
+  vec2 artUv = clamp((p / zoom) * coverScale + 0.5 + drift * coverScale, 0.002, 0.998);
+  vec3 col = texture(tex, artUv).rgb;
+
+  // Rich vibrancy boost so refracted glass rims catch vivid color
+  float luma = dot(col, vec3(0.299, 0.587, 0.114));
+  col = mix(vec3(luma), col, 1.38);
+  col = (col - 0.5) * 1.08 + 0.5;
+  return clamp(col, 0.0, 1.0);
+}
+
 void main() {
-  vec4 base = texture(u_sourceBg, v_uv);
+  vec4 base = texture(u_baseBg, v_uv);
+  float viewAspect = u_resolution1x.x / max(u_resolution1x.y, 1.0);
+  float mixEased = smoothstep(0.0, 1.0, clamp(u_artMix, 0.0, 1.0));
+
+  float wPrev = (1.0 - mixEased) * u_hasPrevArt;
+  float wCurr = mixEased * u_hasCurrArt;
+  float wSum = wPrev + wCurr;
+  float artPresence = clamp(wSum, 0.0, 1.0);
+
+  if (wSum > 0.0001) {
+    vec3 prevCol = u_hasPrevArt > 0.5
+      ? sampleCoverArt(u_artPrev, v_uv, u_artPrevSize, viewAspect, u_time - 2.4, 1.0 + mixEased * 0.045)
+      : vec3(0.0);
+    vec3 currCol = u_hasCurrArt > 0.5
+      ? sampleCoverArt(u_artCurr, v_uv, u_artCurrSize, viewAspect, u_time, 1.0 + (1.0 - mixEased) * 0.055)
+      : vec3(0.0);
+    vec3 blendedArt = (prevCol * wPrev + currCol * wCurr) / wSum;
+
+    // Smooth radial vignette around edges
+    vec2 vp = v_uv - vec2(0.5, 0.45);
+    float vigT = clamp(length(vp * vec2(1.0, 0.92)) / 0.78, 0.0, 1.0);
+    float vigAlpha = mix(0.06, 0.36, vigT * vigT);
+
+    base.rgb = mix(base.rgb, blendedArt, 0.68 * artPresence);
+    base.rgb = mix(base.rgb, vec3(0.02, 0.03, 0.07), vigAlpha * artPresence);
+  }
+
+  // Animated silk ribbons & caustic orbs (screen blend)
+  vec2 ribUv = (v_uv - 0.5) / 1.08 + 0.5;
+  ribUv += vec2(
+    sin(u_time * 0.19 + v_uv.y * 2.4) * 0.022,
+    cos(u_time * 0.16 + v_uv.x * 2.0) * 0.018
+  ) * u_animStrength;
+  vec3 ribCol = texture(u_ribbons, clamp(ribUv, 0.002, 0.998)).rgb;
+  float artBoost = mix(1.0, 0.56, artPresence);
+  base.rgb = 1.0 - (1.0 - base.rgb) * (1.0 - ribCol * artBoost);
+
+  // Subtle flowing aurora sheen so even dark covers breathe gently behind glass
+  if (u_animStrength > 0.001) {
+    float wave = sin(v_uv.x * 3.1 + v_uv.y * 1.9 - u_time * 0.36) * 0.5 + 0.5;
+    float band = pow(wave, 3.0) * 0.045 * u_animStrength * mix(0.75, 1.0, artPresence);
+    base.rgb = clamp(base.rgb + vec3(0.58, 0.80, 1.0) * band, 0.0, 1.0);
+  }
 
   if (u_panelCount > 0) {
     // Two-layer floating shadow (wide ambient lift + tight contact edge)
@@ -591,8 +687,12 @@ export class LiquidGlassEngine {
   private blurUniforms: UniformCache = {};
   private mainUniforms: UniformCache = {};
 
-  private sourceBgCanvas: HTMLCanvasElement;
-  private sourceBgTex: WebGLTexture | null = null;
+  private baseBgCanvas: HTMLCanvasElement;
+  private ribbonsCanvas: HTMLCanvasElement;
+  private baseBgTex: WebGLTexture | null = null;
+  private ribbonsTex: WebGLTexture | null = null;
+  private artPrevTex: WebGLTexture | null = null;
+  private artCurrTex: WebGLTexture | null = null;
   private bgRT: RenderTarget | null = null;
   private vBlurRT: RenderTarget | null = null;
   private hBlurRT: RenderTarget | null = null;
@@ -621,24 +721,35 @@ export class LiquidGlassEngine {
     glare: 50,
   };
   private artworkImage: HTMLImageElement | null = null;
+  private hasPrevArt = false;
+  private hasCurrArt = false;
+  private artPrevSize: [number, number] = [1, 1];
+  private artCurrSize: [number, number] = [1, 1];
+  private artMix = 1;
+  private artFadeStartTs = 0;
 
   private reducedMotion = false;
   private glareAngleCurrent = BASE_GLARE_ANGLE;
   private glareAngleTarget = BASE_GLARE_ANGLE;
 
-  private sourceDirty = true;
+  private paletteDirty = true;
   private bgDirty = true;
   private mainDirty = true;
   private ready = false;
   private destroyed = false;
   private rafId: number | null = null;
   private lastFrameTs = 0;
+  private lastAmbientRenderTs = 0;
+  private animTime = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    this.sourceBgCanvas = document.createElement("canvas");
-    this.sourceBgCanvas.width = SOURCE_BG_WIDTH;
-    this.sourceBgCanvas.height = SOURCE_BG_HEIGHT;
+    this.baseBgCanvas = document.createElement("canvas");
+    this.baseBgCanvas.width = SOURCE_BG_WIDTH;
+    this.baseBgCanvas.height = SOURCE_BG_HEIGHT;
+    this.ribbonsCanvas = document.createElement("canvas");
+    this.ribbonsCanvas.width = SOURCE_BG_WIDTH;
+    this.ribbonsCanvas.height = SOURCE_BG_HEIGHT;
     this.init();
   }
 
@@ -669,7 +780,17 @@ export class LiquidGlassEngine {
       this.mainProgram = createProgram(gl, VERTEX_SHADER_SRC, MAIN_PASS_FRAG_SRC);
 
       this.bgUniforms = cacheUniforms(gl, this.bgProgram, [
-        "u_sourceBg",
+        "u_baseBg",
+        "u_ribbons",
+        "u_artPrev",
+        "u_artCurr",
+        "u_artPrevSize",
+        "u_artCurrSize",
+        "u_hasPrevArt",
+        "u_hasCurrArt",
+        "u_artMix",
+        "u_time",
+        "u_animStrength",
         ...SHARED_UNIFORM_NAMES,
       ]);
       this.blurUniforms = cacheUniforms(gl, this.blurProgram, [
@@ -716,17 +837,38 @@ export class LiquidGlassEngine {
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
       gl.bindVertexArray(null);
 
-      // Source backdrop texture
-      this.sourceBgTex = gl.createTexture();
-      if (!this.sourceBgTex) {
-        throw new Error("Could not create source backdrop texture");
-      }
-      gl.bindTexture(gl.TEXTURE_2D, this.sourceBgTex);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.bindTexture(gl.TEXTURE_2D, null);
+      // Allocate textures (base sweep, silk ribbons, previous & current artwork)
+      const createManagedTexture = (init1x1: boolean): WebGLTexture => {
+        const tex = gl.createTexture();
+        if (!tex) {
+          throw new Error("Could not create WebGL2 texture");
+        }
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        if (init1x1) {
+          gl.texImage2D(
+            gl.TEXTURE_2D,
+            0,
+            gl.RGBA8,
+            1,
+            1,
+            0,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            new Uint8Array([0, 0, 0, 255]),
+          );
+        }
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        return tex;
+      };
+
+      this.baseBgTex = createManagedTexture(false);
+      this.ribbonsTex = createManagedTexture(false);
+      this.artPrevTex = createManagedTexture(true);
+      this.artCurrTex = createManagedTexture(true);
 
       this.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
       this.ready = true;
@@ -825,7 +967,7 @@ export class LiquidGlassEngine {
       return;
     }
     this.palette = { ...palette };
-    this.sourceDirty = true;
+    this.paletteDirty = true;
     this.bgDirty = true;
     this.mainDirty = true;
     this.scheduleRender();
@@ -854,21 +996,71 @@ export class LiquidGlassEngine {
   public setArtworkImage(img: HTMLImageElement | null) {
     if (img === this.artworkImage) return;
     this.artworkImage = img;
-    this.sourceDirty = true;
+
+    const gl = this.gl;
+    if (gl && this.artPrevTex && this.artCurrTex) {
+      // On rapid skips while outgoing cover still dominates, keep outgoing prev instead of popping
+      if (this.artMix >= 0.5 || !this.hasPrevArt) {
+        const oldPrev = this.artPrevTex;
+        this.artPrevTex = this.artCurrTex;
+        this.artCurrTex = oldPrev;
+        this.hasPrevArt = this.hasCurrArt;
+        this.artPrevSize = [...this.artCurrSize];
+      }
+
+      if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        try {
+          gl.bindTexture(gl.TEXTURE_2D, this.artCurrTex);
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+          gl.texImage2D(
+            gl.TEXTURE_2D,
+            0,
+            gl.RGBA,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            img,
+          );
+          gl.bindTexture(gl.TEXTURE_2D, null);
+          this.hasCurrArt = true;
+          this.artCurrSize = [img.naturalWidth, img.naturalHeight];
+        } catch {
+          gl.bindTexture(gl.TEXTURE_2D, null);
+          this.hasCurrArt = false;
+          this.artCurrSize = [1, 1];
+        }
+      } else {
+        this.hasCurrArt = false;
+        this.artCurrSize = [1, 1];
+      }
+
+      if (this.reducedMotion) {
+        this.artMix = 1;
+      } else {
+        this.artMix = 0;
+        this.artFadeStartTs = performance.now();
+      }
+    }
+
     this.bgDirty = true;
     this.mainDirty = true;
     this.scheduleRender();
   }
 
   public setReducedMotion(reduced: boolean) {
+    if (this.reducedMotion === reduced) return;
     this.reducedMotion = reduced;
     if (reduced) {
       this.glareAngleTarget = BASE_GLARE_ANGLE;
-      if (Math.abs(this.glareAngleCurrent - BASE_GLARE_ANGLE) > 0.0005) {
-        this.glareAngleCurrent = BASE_GLARE_ANGLE;
-        this.mainDirty = true;
-        this.scheduleRender();
-      }
+      this.glareAngleCurrent = BASE_GLARE_ANGLE;
+      this.artMix = 1;
+      this.bgDirty = true;
+      this.mainDirty = true;
+      this.scheduleRender();
+    } else {
+      this.lastFrameTs = performance.now();
+      this.bgDirty = true;
+      this.mainDirty = true;
+      this.scheduleRender();
     }
   }
 
@@ -881,6 +1073,9 @@ export class LiquidGlassEngine {
         this.rafId = null;
       }
     } else {
+      this.lastFrameTs = performance.now();
+      this.lastAmbientRenderTs = 0;
+      this.bgDirty = true;
       this.mainDirty = true;
       this.scheduleRender();
     }
@@ -911,6 +1106,22 @@ export class LiquidGlassEngine {
     const dt = clamp((now - this.lastFrameTs) / 1000, 0.001, 0.05);
     this.lastFrameTs = now;
 
+    // Advance crossfade progress
+    let fadingArtwork = false;
+    if (this.artMix < 1) {
+      if (this.reducedMotion) {
+        this.artMix = 1;
+      } else {
+        this.artMix = clamp(
+          (now - this.artFadeStartTs) / ART_FADE_DURATION_MS,
+          0,
+          1,
+        );
+        fadingArtwork = this.artMix < 1;
+      }
+      this.bgDirty = true;
+    }
+
     // Spring-smoothed pointer glare interpolation
     const angleDiff = this.glareAngleTarget - this.glareAngleCurrent;
     let animatingGlare = false;
@@ -923,9 +1134,29 @@ export class LiquidGlassEngine {
       this.glareAngleCurrent = this.glareAngleTarget;
     }
 
-    if (this.sourceDirty) {
-      this.rebuildSourceBackdrop();
-      this.sourceDirty = false;
+    // Advance ambient clock gently when motion is enabled
+    const hasImmediateWork =
+      this.paletteDirty ||
+      this.bgDirty ||
+      this.mainDirty ||
+      fadingArtwork ||
+      animatingGlare;
+
+    if (!this.reducedMotion) {
+      this.animTime += dt;
+      if (!hasImmediateWork) {
+        // Throttle idle ambient drift to ~30 fps for low GPU usage
+        if (now - this.lastAmbientRenderTs < AMBIENT_FRAME_MIN_MS) {
+          this.rafId = requestAnimationFrame(this.tick);
+          return;
+        }
+        this.bgDirty = true;
+      }
+    }
+
+    if (this.paletteDirty) {
+      this.rebuildPaletteTextures();
+      this.paletteDirty = false;
       this.bgDirty = true;
       this.mainDirty = true;
     }
@@ -934,6 +1165,7 @@ export class LiquidGlassEngine {
       this.renderBackgroundAndBlurPasses();
       this.bgDirty = false;
       this.mainDirty = true;
+      this.lastAmbientRenderTs = now;
     }
 
     if (this.mainDirty) {
@@ -941,70 +1173,53 @@ export class LiquidGlassEngine {
       this.mainDirty = false;
     }
 
-    if (animatingGlare || this.sourceDirty || this.bgDirty || this.mainDirty) {
+    if (
+      !this.reducedMotion ||
+      fadingArtwork ||
+      animatingGlare ||
+      this.paletteDirty ||
+      this.bgDirty ||
+      this.mainDirty
+    ) {
       this.rafId = requestAnimationFrame(this.tick);
     }
   };
 
-  private rebuildSourceBackdrop() {
+  private rebuildPaletteTextures() {
     const gl = this.gl;
-    if (!gl || !this.sourceBgTex) return;
+    if (!gl || !this.baseBgTex || !this.ribbonsTex) return;
 
     const w = SOURCE_BG_WIDTH;
     const h = SOURCE_BG_HEIGHT;
-    const ctx = this.sourceBgCanvas.getContext("2d");
-    if (!ctx) return;
+    const baseCtx = this.baseBgCanvas.getContext("2d");
+    const ribCtx = this.ribbonsCanvas.getContext("2d");
+    if (!baseCtx || !ribCtx) return;
 
     const deepBg = mixHex(this.palette.bg, "#081226", 0.42);
     const accentGlow = mixHex(this.palette.accent, "#ffffff", 0.18);
     const coolCyan = "#38bdf8";
     const iceBlue = "#bae6fd";
 
-    ctx.globalCompositeOperation = "source-over";
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = deepBg;
-    ctx.fillRect(0, 0, w, h);
+    // Layer 1: Luminous macOS Tahoe–inspired base sweep (no artwork baked in)
+    baseCtx.globalCompositeOperation = "source-over";
+    baseCtx.globalAlpha = 1;
+    baseCtx.fillStyle = deepBg;
+    baseCtx.fillRect(0, 0, w, h);
 
-    // Luminous macOS Tahoe–inspired base sweep (rich cobalt/slate + gentle accent warmth)
-    const baseGrad = ctx.createLinearGradient(0, 0, w, h);
+    const baseGrad = baseCtx.createLinearGradient(0, 0, w, h);
     baseGrad.addColorStop(0, mixHex(deepBg, "#1d4ed8", 0.34));
     baseGrad.addColorStop(0.45, mixHex(deepBg, "#0ea5e9", 0.26));
     baseGrad.addColorStop(0.8, mixHex(deepBg, this.palette.accent, 0.26));
     baseGrad.addColorStop(1, mixHex(deepBg, "#1e1b4b", 0.55));
-    ctx.fillStyle = baseGrad;
-    ctx.fillRect(0, 0, w, h);
+    baseCtx.fillStyle = baseGrad;
+    baseCtx.fillRect(0, 0, w, h);
 
-    // Optional album art layer (high vibrancy so refracted rims glow)
-    if (this.artworkImage && this.artworkImage.naturalWidth > 0) {
-      const iw = this.artworkImage.naturalWidth;
-      const ih = this.artworkImage.naturalHeight;
-      const scale = Math.max(w / iw, h / ih) * 1.12;
-      const dw = iw * scale;
-      const dh = ih * scale;
-      const dx = (w - dw) / 2;
-      const dy = (h - dh) / 2;
+    // Layer 2: Silk ribbons & caustic orbs on black (for GPU screen blend + drift)
+    ribCtx.globalCompositeOperation = "source-over";
+    ribCtx.globalAlpha = 1;
+    ribCtx.fillStyle = "#000000";
+    ribCtx.fillRect(0, 0, w, h);
 
-      ctx.save();
-      ctx.globalAlpha = 0.68;
-      ctx.filter = "saturate(1.38) contrast(1.08)";
-      ctx.drawImage(this.artworkImage, dx, dy, dw, dh);
-      ctx.restore();
-
-      const vig = ctx.createRadialGradient(
-        w * 0.5,
-        h * 0.45,
-        w * 0.12,
-        w * 0.5,
-        h * 0.5,
-        w * 0.78,
-      );
-      vig.addColorStop(0, "rgba(8, 12, 24, 0.06)");
-      vig.addColorStop(1, "rgba(5, 8, 18, 0.36)");
-      ctx.fillStyle = vig;
-      ctx.fillRect(0, 0, w, h);
-    }
-
-    // Layered fluid silk ribbons & crisp caustic crests so every glass rim catches bright bends
     const drawOrb = (
       cx: number,
       cy: number,
@@ -1013,22 +1228,21 @@ export class LiquidGlassEngine {
       alpha: number,
     ) => {
       const { r: cr, g: cg, b: cb } = hexToRgb(color);
-      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      const grad = ribCtx.createRadialGradient(cx, cy, 0, cx, cy, r);
       grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, ${alpha})`);
       grad.addColorStop(0.5, `rgba(${cr}, ${cg}, ${cb}, ${alpha * 0.4})`);
       grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0)`);
-      ctx.fillStyle = grad;
-      ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+      ribCtx.fillStyle = grad;
+      ribCtx.fillRect(cx - r, cy - r, r * 2, r * 2);
     };
 
-    ctx.save();
-    ctx.globalCompositeOperation = "screen";
-    const artBoost = this.artworkImage ? 0.5 : 1.0;
+    ribCtx.save();
+    ribCtx.globalCompositeOperation = "screen";
 
-    drawOrb(w * 0.14, h * 0.18, w * 0.44, coolCyan, 0.54 * artBoost);
-    drawOrb(w * 0.86, h * 0.22, w * 0.38, iceBlue, 0.38 * artBoost);
-    drawOrb(w * 0.78, h * 0.84, w * 0.44, accentGlow, 0.48 * artBoost);
-    drawOrb(w * 0.26, h * 0.86, w * 0.40, "#818cf8", 0.38 * artBoost);
+    drawOrb(w * 0.14, h * 0.18, w * 0.44, coolCyan, 0.54);
+    drawOrb(w * 0.86, h * 0.22, w * 0.38, iceBlue, 0.38);
+    drawOrb(w * 0.78, h * 0.84, w * 0.44, accentGlow, 0.48);
+    drawOrb(w * 0.26, h * 0.86, w * 0.4, "#818cf8", 0.38);
 
     const drawRibbon = (
       yStart: number,
@@ -1040,36 +1254,44 @@ export class LiquidGlassEngine {
       alpha: number,
     ) => {
       const { r: cr, g: cg, b: cb } = hexToRgb(color);
-      const grad = ctx.createLinearGradient(0, 0, w, h);
+      const grad = ribCtx.createLinearGradient(0, 0, w, h);
       grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
       grad.addColorStop(0.28, `rgba(${cr}, ${cg}, ${cb}, ${alpha})`);
       grad.addColorStop(0.72, `rgba(${cr}, ${cg}, ${cb}, ${alpha * 0.9})`);
       grad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, 0)`);
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = lineWidth;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(-40, yStart);
-      ctx.bezierCurveTo(w * 0.28, yCtrl1, w * 0.68, yCtrl2, w + 40, yEnd);
-      ctx.stroke();
+      ribCtx.strokeStyle = grad;
+      ribCtx.lineWidth = lineWidth;
+      ribCtx.lineCap = "round";
+      ribCtx.beginPath();
+      ribCtx.moveTo(-40, yStart);
+      ribCtx.bezierCurveTo(w * 0.28, yCtrl1, w * 0.68, yCtrl2, w + 40, yEnd);
+      ribCtx.stroke();
     };
 
-    // Broad ocean/accent sweeps + crisp silk white crests that bend visibly around curved corners
-    drawRibbon(h * 0.76, h * 0.16, h * 0.94, h * 0.22, 84, coolCyan, 0.30 * artBoost);
-    drawRibbon(h * 0.22, h * 0.78, h * 0.06, h * 0.68, 66, accentGlow, 0.24 * artBoost);
-    drawRibbon(h * 0.74, h * 0.15, h * 0.92, h * 0.20, 14, "#ffffff", 0.24 * artBoost);
-    drawRibbon(h * 0.24, h * 0.76, h * 0.08, h * 0.66, 10, iceBlue, 0.22 * artBoost);
-    ctx.restore();
+    drawRibbon(h * 0.76, h * 0.16, h * 0.94, h * 0.22, 84, coolCyan, 0.3);
+    drawRibbon(h * 0.22, h * 0.78, h * 0.06, h * 0.68, 66, accentGlow, 0.24);
+    drawRibbon(h * 0.74, h * 0.15, h * 0.92, h * 0.2, 14, "#ffffff", 0.24);
+    drawRibbon(h * 0.24, h * 0.76, h * 0.08, h * 0.66, 10, iceBlue, 0.22);
+    ribCtx.restore();
 
-    gl.bindTexture(gl.TEXTURE_2D, this.sourceBgTex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.bindTexture(gl.TEXTURE_2D, this.baseBgTex);
     gl.texImage2D(
       gl.TEXTURE_2D,
       0,
       gl.RGBA,
       gl.RGBA,
       gl.UNSIGNED_BYTE,
-      this.sourceBgCanvas,
+      this.baseBgCanvas,
+    );
+    gl.bindTexture(gl.TEXTURE_2D, this.ribbonsTex);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      this.ribbonsCanvas,
     );
     gl.bindTexture(gl.TEXTURE_2D, null);
   }
@@ -1116,20 +1338,47 @@ export class LiquidGlassEngine {
       !this.bgRT ||
       !this.vBlurRT ||
       !this.hBlurRT ||
-      !this.sourceBgTex
+      !this.baseBgTex ||
+      !this.ribbonsTex ||
+      !this.artPrevTex ||
+      !this.artCurrTex
     ) {
       return;
     }
 
     gl.bindVertexArray(this.vao);
 
-    // Pass 1: Background + panel drop shadows (scaled down for low VRAM)
+    // Pass 1: Animated background + crossfaded artwork + panel drop shadows
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.bgRT.framebuffer);
     gl.viewport(0, 0, this.bgRT.width, this.bgRT.height);
     gl.useProgram(this.bgProgram);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.sourceBgTex);
-    gl.uniform1i(this.bgUniforms["u_sourceBg"], 0);
+    gl.bindTexture(gl.TEXTURE_2D, this.baseBgTex);
+    gl.uniform1i(this.bgUniforms["u_baseBg"], 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.ribbonsTex);
+    gl.uniform1i(this.bgUniforms["u_ribbons"], 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.artPrevTex);
+    gl.uniform1i(this.bgUniforms["u_artPrev"], 2);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.artCurrTex);
+    gl.uniform1i(this.bgUniforms["u_artCurr"], 3);
+    gl.uniform2f(
+      this.bgUniforms["u_artPrevSize"],
+      this.artPrevSize[0],
+      this.artPrevSize[1],
+    );
+    gl.uniform2f(
+      this.bgUniforms["u_artCurrSize"],
+      this.artCurrSize[0],
+      this.artCurrSize[1],
+    );
+    gl.uniform1f(this.bgUniforms["u_hasPrevArt"], this.hasPrevArt ? 1 : 0);
+    gl.uniform1f(this.bgUniforms["u_hasCurrArt"], this.hasCurrArt ? 1 : 0);
+    gl.uniform1f(this.bgUniforms["u_artMix"], this.artMix);
+    gl.uniform1f(this.bgUniforms["u_time"], this.reducedMotion ? 0 : this.animTime);
+    gl.uniform1f(this.bgUniforms["u_animStrength"], this.reducedMotion ? 0 : 1);
     const bgScaleX = this.bgRT.width / Math.max(1, this.cssWidth);
     this.uploadPanelUniforms(
       this.bgUniforms,
@@ -1262,7 +1511,10 @@ export class LiquidGlassEngine {
       deleteRenderTarget(gl, this.bgRT);
       deleteRenderTarget(gl, this.vBlurRT);
       deleteRenderTarget(gl, this.hBlurRT);
-      if (this.sourceBgTex) gl.deleteTexture(this.sourceBgTex);
+      if (this.baseBgTex) gl.deleteTexture(this.baseBgTex);
+      if (this.ribbonsTex) gl.deleteTexture(this.ribbonsTex);
+      if (this.artPrevTex) gl.deleteTexture(this.artPrevTex);
+      if (this.artCurrTex) gl.deleteTexture(this.artCurrTex);
       if (this.vbo) gl.deleteBuffer(this.vbo);
       if (this.vao) gl.deleteVertexArray(this.vao);
       if (this.bgProgram) gl.deleteProgram(this.bgProgram);
@@ -1273,7 +1525,10 @@ export class LiquidGlassEngine {
     this.bgRT = null;
     this.vBlurRT = null;
     this.hBlurRT = null;
-    this.sourceBgTex = null;
+    this.baseBgTex = null;
+    this.ribbonsTex = null;
+    this.artPrevTex = null;
+    this.artCurrTex = null;
     this.vbo = null;
     this.vao = null;
     this.bgProgram = null;
