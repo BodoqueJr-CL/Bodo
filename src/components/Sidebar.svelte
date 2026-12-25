@@ -21,7 +21,7 @@
 <!-- Sidebar desktop -->
 <aside
   data-liquid-panel="sidebar"
-  class="bodo-sidebar app-chrome hidden md:flex w-[228px] shrink-0 flex-col"
+  class="bodo-sidebar app-chrome hidden md:flex w-[228px] shrink-0 flex-col overflow-hidden"
 >
   <!-- Marca compacta alineada con TopBar (56px) -->
   <button

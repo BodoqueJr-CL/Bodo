@@ -82,8 +82,9 @@
 
 <main
   data-liquid-panel="main"
-  class="bodo-main flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-3 py-3 md:px-5 md:py-4"
+  class="bodo-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
 >
+  <div class="bodo-main-scroll min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-5 md:py-4">
   {#key viewKey}
     <div class="animate-view-enter flex flex-col">
       <!-- VISTA INICIO -->
@@ -520,4 +521,5 @@
       {/if}
     </div>
   {/key}
+  </div>
 </main>

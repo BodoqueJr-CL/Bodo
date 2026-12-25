@@ -15,6 +15,7 @@
   --bodo-input: #1a1c22;
   --panel-radius: 0px;
   --card-radius: 12px;
+  --scrollbar-inset: 4px;
   --shell-gap: 0px;
   --player-height: 76px;
   --divider-color: rgba(255, 255, 255, 0.065);
@@ -169,6 +170,7 @@ html[data-theme="greenify"] .bodo-titlebar {
 html[data-theme="bodo"] {
   --panel-radius: 0px;
   --card-radius: 12px;
+  --scrollbar-inset: 4px;
   --shell-gap: 0px;
   --player-height: 76px;
   --divider-color: rgba(255, 255, 255, 0.065);
@@ -202,6 +204,7 @@ html[data-theme="bodo"] .bodo-surface-card {
 html[data-theme="liquid-glass"] {
   --panel-radius: 26px;
   --card-radius: 20px;
+  --scrollbar-inset: 22px;
   --shell-gap: 10px;
   --player-height: 76px;
   --divider-color: rgba(255, 255, 255, 0.14);
@@ -456,6 +459,7 @@ html[data-theme="liquid-glass"] .bodo-titlebar-btn {
 html[data-theme="greenify"] {
   --panel-radius: 10px;
   --card-radius: 8px;
+  --scrollbar-inset: 10px;
   --shell-gap: 8px;
   --player-height: 76px;
   --divider-color: rgba(255, 255, 255, 0.05);
@@ -625,24 +629,278 @@ html[data-theme="greenify"] .bodo-playlist-card:hover {
   padding-bottom: var(--track-row-py);
 }
 
-/* Scrollbar minimalista */
+/* Scrollbar minimalista e integrada dentro de bordes redondeados */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 10px;
+  height: 10px;
 }
 
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.14);
+  background-clip: padding-box;
+  border: 2px solid transparent;
   border-radius: 9999px;
   transition: background-color 150ms ease;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.28);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+}
+
+.bodo-main-scroll::-webkit-scrollbar-track,
+.bodo-main::-webkit-scrollbar-track {
+  margin-top: var(--scrollbar-inset);
+  margin-bottom: var(--scrollbar-inset);
+}
+
+.bodo-main-scroll::-webkit-scrollbar-track:horizontal,
+.bodo-main::-webkit-scrollbar-track:horizontal {
+  margin-top: 0;
+  margin-bottom: 0;
+  margin-left: var(--scrollbar-inset);
+  margin-right: var(--scrollbar-inset);
+}
+
+.bodo-sidebar .overflow-y-auto::-webkit-scrollbar-track,
+.bodo-queue-card .overflow-y-auto::-webkit-scrollbar-track {
+  margin-top: 4px;
+  margin-bottom: var(--scrollbar-inset);
+}
+
+.bodo-modal::-webkit-scrollbar-track {
+  margin-top: 16px;
+  margin-bottom: 16px;
+}
+
+.bodo-modal .overflow-y-auto::-webkit-scrollbar-track {
+  margin-top: 10px;
+  margin-bottom: 10px;
+}
+
+.bodo-expanded-queue-scroll::-webkit-scrollbar-track,
+.bodo-expanded-panel .overflow-y-auto::-webkit-scrollbar-track {
+  margin-top: var(--scrollbar-inset);
+  margin-bottom: var(--scrollbar-inset);
+}
+
+/* ====== Modo Pantalla Extendida (adaptado a cada diseño) ====== */
+.bodo-expanded {
+  background-color: var(--bodo-bg);
+}
+.bodo-expanded-bg {
+  transition: opacity 260ms ease;
+}
+.bodo-expanded-art-glow {
+  opacity: 0.34;
+}
+.bodo-expanded-scrim {
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.35) 0%,
+    color-mix(in srgb, var(--bodo-bg) 72%, transparent) 55%,
+    var(--bodo-bg) 100%
+  );
+}
+.bodo-expanded-pill {
+  background-color: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.bodo-expanded-pill:hover {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+.bodo-expanded-seg {
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.bodo-expanded-seg-btn.is-active {
+  background-color: var(--sc-accent);
+  color: var(--sc-accent-fg, #ffffff);
+  box-shadow: 0 4px 14px -4px rgba(var(--sc-accent-rgb), 0.55);
+}
+.bodo-expanded-player-card {
+  border-radius: var(--card-radius);
+}
+.bodo-expanded-art {
+  border-radius: var(--card-radius);
+  box-shadow: 0 26px 60px -18px rgba(0, 0, 0, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.bodo-expanded-panel {
+  background-color: color-mix(in srgb, var(--bodo-surface) 88%, transparent);
+  border-radius: var(--card-radius);
+  border: 1px solid var(--divider-color);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.bodo-expanded-play-btn {
+  background-color: #ffffff;
+  color: #09090b;
+}
+.bodo-expanded-mini {
+  background-color: color-mix(in srgb, var(--bodo-player) 94%, transparent);
+  border-top: 1px solid var(--divider-color);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+/* Tema Bodo: estudio oscuro con aura radial de acento */
+html[data-theme="bodo"] .bodo-expanded-scrim {
+  background:
+    radial-gradient(900px 480px at 50% 8%, rgba(var(--sc-accent-rgb), 0.16), transparent 65%),
+    linear-gradient(180deg, rgba(11, 12, 16, 0.42) 0%, rgba(11, 12, 16, 0.8) 58%, #0b0c10 100%);
+}
+html[data-theme="bodo"] .bodo-expanded-player-card {
+  background-color: color-mix(in srgb, var(--bodo-surface) 58%, transparent);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.045),
+    0 24px 60px -24px rgba(0, 0, 0, 0.7);
+}
+
+/* Tema Greenify: bloque oscuro plano con degradado vertical de portada/acento */
+html[data-theme="greenify"] .bodo-expanded-art-glow {
+  opacity: 0.22;
+}
+html[data-theme="greenify"] .bodo-expanded-scrim {
+  background: linear-gradient(
+    180deg,
+    rgba(var(--sc-accent-rgb), 0.34) 0%,
+    rgba(18, 18, 18, 0.92) 56%,
+    #000000 100%
+  );
+}
+html[data-theme="greenify"] .bodo-expanded-pill,
+html[data-theme="greenify"] .bodo-expanded-seg {
+  background-color: rgba(18, 18, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+html[data-theme="greenify"] .bodo-expanded-seg-btn.is-active {
+  background-color: #ffffff;
+  color: #000000;
+  box-shadow: none;
+}
+html[data-theme="greenify"] .bodo-expanded-player-card {
+  background-color: color-mix(in srgb, var(--bodo-surface) 88%, #000000);
+  border-radius: var(--panel-radius);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+html[data-theme="greenify"] .bodo-expanded-panel {
+  background-color: var(--bodo-surface);
+  border-radius: var(--panel-radius);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  box-shadow: none;
+}
+
+/* Tema Liquid Glass (WWDC25): vidrio óptico translúcido sobre fondo animado */
+html[data-theme="liquid-glass"] .bodo-expanded {
+  background-color: transparent;
+}
+html[data-theme="liquid-glass"] .bodo-expanded-art-glow {
+  opacity: 0.42;
+}
+html[data-theme="liquid-glass"] .bodo-expanded-scrim {
+  background: linear-gradient(
+    180deg,
+    rgba(6, 10, 22, 0.16) 0%,
+    rgba(6, 10, 22, 0.28) 100%
+  );
+}
+html[data-theme="liquid-glass"] .bodo-expanded-pill {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(255, 255, 255, 0.08) 100%
+  );
+  backdrop-filter: blur(22px) saturate(200%);
+  -webkit-backdrop-filter: blur(22px) saturate(200%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12),
+    0 10px 24px -10px rgba(0, 0, 0, 0.45);
+}
+html[data-theme="liquid-glass"] .bodo-expanded-seg {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.06) 100%
+  );
+  backdrop-filter: blur(24px) saturate(210%);
+  -webkit-backdrop-filter: blur(24px) saturate(210%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.44),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12);
+}
+html[data-theme="liquid-glass"] .bodo-expanded-seg-btn.is-active {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.28) 0%,
+    rgba(255, 255, 255, 0.14) 100%
+  );
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    0 4px 14px -4px rgba(0, 0, 0, 0.35);
+}
+html[data-theme="liquid-glass"] .bodo-expanded-player-card,
+html[data-theme="liquid-glass"] .bodo-expanded-panel {
+  border-radius: var(--panel-radius);
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.12) 0%,
+    rgba(255, 255, 255, 0.04) 55%,
+    rgba(255, 255, 255, 0.08) 100%
+  );
+  backdrop-filter: blur(26px) saturate(210%) brightness(1.06);
+  -webkit-backdrop-filter: blur(26px) saturate(210%) brightness(1.06);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.14),
+    0 22px 48px -18px rgba(0, 0, 0, 0.52);
+}
+html[data-theme="liquid-glass"] .bodo-expanded-art {
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+html[data-theme="liquid-glass"] .bodo-expanded-mini {
+  margin: 0 8px calc(8px + env(safe-area-inset-bottom, 0px)) 8px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.07) 100%
+  );
+}
+html[data-theme="liquid-glass"] .bodo-expanded h1,
+html[data-theme="liquid-glass"] .bodo-expanded p,
+html[data-theme="liquid-glass"] .bodo-expanded span {
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.36);
+}
+html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-expanded-bg {
+  opacity: 0;
+}
+html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-expanded-seg,
+html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-expanded-player-card,
+html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-expanded-panel,
+html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-expanded-mini {
+  background: transparent !important;
+  background-color: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
 }
 
 /* Sliders suaves con acento dinámico */

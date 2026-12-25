@@ -15,11 +15,14 @@
     Shuffle,
     SkipBack,
     SkipForward,
+    Volume1,
+    Volume2,
+    VolumeX,
     X,
   } from "@lucide/svelte";
   import { t } from "../i18n/i18n.svelte";
-  import { safeCssUrl } from "../services/colorUtils";
   import { usesYouTubePlayback } from "../services/audioEngine";
+  import { safeCssUrl } from "../services/colorUtils";
   import {
     formatDuration,
     formatLocalAudioQuality,
@@ -40,6 +43,11 @@
   let heartKey = $state(0);
   let panel = $state<OverlayPanel>("player");
 
+  // Smooth crossfade for main artwork and ambient backdrop
+  let prevArt = $state<string | undefined>(undefined);
+  let currArt = $state<string | undefined>(undefined);
+  let artVisible = $state(true);
+
   const currentTrack = $derived(player.currentTrack);
   const isLiked = $derived(
     currentTrack
@@ -47,14 +55,48 @@
       : false,
   );
   const RepeatIcon = $derived(player.repeatMode === "one" ? Repeat1 : Repeat);
-  const art = $derived(resolveMediaSrc(currentTrack?.artworkUrl));
-  const glowArtCss = $derived(
-    safeCssUrl(resolveThumbnailSrc(currentTrack?.artworkUrl) ?? art),
+  const VolumeIcon = $derived(
+    player.volume === 0 ? VolumeX : player.volume < 0.45 ? Volume1 : Volume2,
   );
+  const art = $derived(resolveMediaSrc(currentTrack?.artworkUrl));
+  const glowArtCss = $derived(safeCssUrl(art));
   const showingSidePanel = $derived(panel !== "player");
   const hasOnlinePeer = $derived(
     Object.values(player.peerLiveStates).some((p) => p.online),
   );
+
+  $effect(() => {
+    const next = art;
+    if (next === currArt) return;
+    if (currArt) prevArt = currArt;
+    currArt = next;
+    if (!next) {
+      artVisible = false;
+      return;
+    }
+    artVisible = false;
+    const raf = requestAnimationFrame(() => {
+      artVisible = true;
+    });
+    return () => cancelAnimationFrame(raf);
+  });
+
+  // Notify WebGL2 Liquid Glass engine across open/tab transitions (~360ms)
+  $effect(() => {
+    void panel;
+    void player.isExpandedPlayerOpen;
+    if (!player.isExpandedPlayerOpen) return;
+    let rafId = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      window.dispatchEvent(new CustomEvent("bodo:liquid-remeasure"));
+      if (now - start < 360) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  });
 
   const activeIdx = $derived.by(() => {
     if (!currentTrack) return -1;
@@ -84,6 +126,12 @@
       originalIndex,
     }));
   });
+
+  const modeTabs: { id: OverlayPanel; labelKey: "player.playingNow" | "player.lyrics" | "player.queue" }[] = [
+    { id: "player", labelKey: "player.playingNow" },
+    { id: "lyrics", labelKey: "player.lyrics" },
+    { id: "queue", labelKey: "player.queue" },
+  ];
 </script>
 
 <svelte:window
@@ -96,42 +144,73 @@
 
 {#if player.isExpandedPlayerOpen && currentTrack}
   <div
-    class="animate-overlay-up fixed right-0 bottom-0 left-0 z-40 flex flex-col overflow-hidden {player
+    data-liquid-expanded="true"
+    class="bodo-expanded animate-overlay-up fixed right-0 bottom-0 left-0 z-40 flex flex-col overflow-hidden {player
       .settings.customTitleBar
       ? 'top-0 md:top-8'
       : 'top-0'}"
-    style="background-color: var(--bodo-bg);"
   >
-    {#if glowArtCss}
-      <div
-        class="pointer-events-none absolute inset-0 scale-110 bg-cover bg-center opacity-28 blur-3xl transition-opacity duration-700"
-        style="background-image: {glowArtCss};"
-      ></div>
-    {/if}
-    <div class="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/45 via-black/65 to-[var(--bodo-bg)]"></div>
+    <!-- Fondo temático (se oculta automáticamente en Liquid Glass con WebGL2 activo) -->
+    <div class="bodo-expanded-bg pointer-events-none absolute inset-0 overflow-hidden">
+      {#if glowArtCss}
+        <div
+          class="bodo-expanded-art-glow absolute -inset-12 scale-110 bg-cover bg-center blur-3xl transition-opacity duration-700"
+          style="background-image: {glowArtCss};"
+        ></div>
+      {/if}
+      <div class="bodo-expanded-scrim absolute inset-0"></div>
+    </div>
 
-    <!-- Barra superior compacta -->
-    <div class="relative z-10 flex shrink-0 items-center justify-between gap-2 px-4 py-3.5 sm:px-6 sm:py-5">
-      <button
-        type="button"
-        onclick={() => player.setExpandedPlayerOpen(false)}
-        aria-label={t("player.minimizePlayer")}
-        class="inline-flex h-9 sm:h-auto items-center justify-center gap-1.5 rounded-full bg-white/[0.09] px-2.5 sm:px-3.5 sm:py-1.5 text-[12.5px] font-medium text-white transition hover:bg-white/[0.15] active:scale-95"
+    <!-- Barra superior equilibrada de 3 columnas -->
+    <header class="relative z-20 grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-3 sm:px-6 sm:py-4">
+      <div class="flex items-center justify-start">
+        <button
+          type="button"
+          onclick={() => player.setExpandedPlayerOpen(false)}
+          aria-label={t("player.minimizePlayer")}
+          class="bodo-expanded-pill inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-3 sm:px-3.5 text-[12.5px] font-medium text-zinc-100 transition hover:text-white active:scale-95"
+        >
+          <ChevronDown class="h-4.5 w-4.5 sm:h-4 sm:w-4" />
+          <span class="hidden sm:inline">{t("player.minimize")}</span>
+        </button>
+      </div>
+
+      <!-- Selector central segmentado -->
+      <nav
+        data-liquid-panel="expanded-nav"
+        aria-label={t("player.playingNow")}
+        class="bodo-expanded-seg inline-flex h-9 items-center gap-0.5 rounded-full p-1"
       >
-        <ChevronDown class="h-4.5 w-4.5 sm:h-4 sm:w-4" />
-        <span class="hidden sm:inline">{t("player.minimize")}</span>
-      </button>
+        {#each modeTabs as tab (tab.id)}
+          {@const active = panel === tab.id}
+          <button
+            type="button"
+            onclick={() => (panel = tab.id)}
+            aria-label={t(tab.labelKey)}
+            class="bodo-expanded-seg-btn inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 sm:px-3.5 text-[12px] font-semibold transition-all active:scale-95 {active
+              ? 'is-active'
+              : 'text-zinc-300/85 hover:text-white'}"
+          >
+            {#if tab.id === "player"}
+              <Disc3 class="h-3.5 w-3.5 shrink-0" />
+            {:else if tab.id === "lyrics"}
+              <MicVocal class="h-3.5 w-3.5 shrink-0" />
+            {:else}
+              <ListMusic class="h-3.5 w-3.5 shrink-0" />
+            {/if}
+            <span class="hidden sm:inline">{t(tab.labelKey)}</span>
+            {#if tab.id === "queue" && upcomingEntries.length > 0}
+              <span class="hidden md:inline text-[10.5px] tabular-nums opacity-70">
+                {upcomingEntries.length}
+              </span>
+            {/if}
+          </button>
+        {/each}
+      </nav>
 
-      <span class="truncate text-[10.5px] sm:text-[11px] font-bold tracking-[0.18em] text-zinc-300 uppercase">
-        {panel === "lyrics"
-          ? t("player.lyrics")
-          : panel === "queue"
-            ? `${t("player.queue")} (${player.queue.length})`
-            : t("player.playingNow")}
-      </span>
-
-      <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
-        <div class="inline-flex h-9 items-center rounded-full bg-white/[0.09] px-1">
+      <!-- Acciones derechas compactas (solo íconos, consistentes con PlayerBar) -->
+      <div class="flex shrink-0 items-center justify-end gap-1.5">
+        <div class="bodo-expanded-pill inline-flex h-9 w-9 items-center justify-center rounded-full">
           <SleepTimerMenu placement="bottom" compact />
         </div>
 
@@ -140,12 +219,14 @@
           onclick={() => player.setConnectModalOpen(true)}
           title={t("player.devicesTooltip")}
           aria-label={t("player.devicesTooltip")}
-          class="relative inline-flex h-9 sm:h-auto items-center justify-center gap-1.5 rounded-full px-2.5 sm:px-3 sm:py-1.5 text-[12.5px] font-medium transition active:scale-95 {hasOnlinePeer
-            ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-500/25'
-            : 'bg-white/[0.09] text-white hover:bg-white/[0.15]'}"
+          class="bodo-expanded-pill relative inline-flex h-9 w-9 items-center justify-center rounded-full transition active:scale-95 {hasOnlinePeer
+            ? 'text-emerald-400'
+            : 'text-zinc-200 hover:text-white'}"
         >
-          <MonitorSmartphone class="h-4 w-4" />
-          <span class="hidden sm:inline">{t("player.devices")}</span>
+          <MonitorSmartphone class="h-[17px] w-[17px]" />
+          {#if hasOnlinePeer}
+            <span class="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
+          {/if}
         </button>
 
         {#if usesYouTubePlayback(currentTrack)}
@@ -156,83 +237,84 @@
               ? t("player.versionSaved")
               : t("player.versionChoose")}
             aria-label={t("player.versionChoose")}
-            class="relative inline-flex h-9 sm:h-auto items-center justify-center gap-1.5 rounded-full bg-white/[0.09] px-2.5 sm:px-3 sm:py-1.5 text-[12.5px] font-medium text-white transition hover:bg-white/[0.15] active:scale-95"
+            class="bodo-expanded-pill relative inline-flex h-9 w-9 items-center justify-center rounded-full transition active:scale-95 {player.pinnedYouTubeVersions[currentTrack.id]
+              ? 'text-emerald-400'
+              : 'text-zinc-200 hover:text-white'}"
           >
-            <AudioLines class="h-4 w-4" />
-            <span class="hidden sm:inline">{t("player.version")}</span>
+            <AudioLines class="h-[17px] w-[17px]" />
             {#if player.pinnedYouTubeVersions[currentTrack.id]}
-              <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
+              <span class="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
             {/if}
           </button>
         {/if}
-
-        <button
-          type="button"
-          onclick={() => (panel = panel === "lyrics" ? "player" : "lyrics")}
-          aria-label={t("player.lyrics")}
-          class="inline-flex h-9 sm:h-auto items-center justify-center gap-1.5 rounded-full px-2.5 sm:px-3.5 sm:py-1.5 text-[12.5px] font-medium transition active:scale-95 {panel ===
-          'lyrics'
-            ? 'bg-white text-zinc-900'
-            : 'bg-white/[0.09] text-white hover:bg-white/[0.15]'}"
-        >
-          <MicVocal class="h-4 w-4" />
-          <span class="hidden sm:inline">{t("player.lyrics")}</span>
-        </button>
-
-        <button
-          type="button"
-          onclick={() => (panel = panel === "queue" ? "player" : "queue")}
-          aria-label={t("player.queue")}
-          class="inline-flex h-9 sm:h-auto items-center justify-center gap-1.5 rounded-full px-2.5 sm:px-3.5 sm:py-1.5 text-[12.5px] font-medium transition active:scale-95 {panel ===
-          'queue'
-            ? 'bg-white text-zinc-900'
-            : 'bg-white/[0.09] text-white hover:bg-white/[0.15]'}"
-        >
-          <ListMusic class="h-4 w-4" />
-          <span class="hidden sm:inline">{t("player.queue")}</span>
-        </button>
       </div>
-    </div>
+    </header>
 
-    <!-- Cuerpo principal -->
-    <div class="relative z-10 flex min-h-0 flex-1 items-center justify-center gap-10 lg:gap-14 px-5 sm:px-6 pb-4 sm:pb-8">
+    <!-- Cuerpo principal adaptativo -->
+    <div
+      class="relative z-10 flex min-h-0 flex-1 items-center justify-center px-5 sm:px-8 pb-5 sm:pb-8 pt-1 {showingSidePanel
+        ? 'gap-6 lg:gap-10 xl:gap-14'
+        : ''}"
+    >
+      <!-- Columna izquierda / reproductor central -->
       <div
-        class="flex flex-col items-center justify-center {showingSidePanel
-          ? 'hidden w-[380px] shrink-0 lg:flex'
-          : 'w-full max-w-[440px]'}"
+        data-liquid-panel={showingSidePanel ? "expanded-player" : "expanded-solo"}
+        class="bodo-expanded-player-card flex flex-col items-center justify-center transition-all duration-300 {showingSidePanel
+          ? 'hidden w-[356px] xl:w-[392px] shrink-0 p-5 xl:p-6 lg:flex'
+          : 'w-full max-w-[460px] p-5 sm:p-7'}"
       >
+        <!-- Carátula con crossfade suave entre pistas -->
         <div
-          class="aspect-square w-full max-w-[min(74vw,300px)] sm:max-w-[340px] overflow-hidden rounded-2xl bg-zinc-900 shadow-2xl ring-1 ring-white/10 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {player.isPlaying
+          class="bodo-expanded-art relative aspect-square w-full overflow-hidden shadow-2xl transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] {showingSidePanel
+            ? 'max-w-[320px] xl:max-w-[344px]'
+            : 'max-w-[min(76vw,340px)] sm:max-w-[384px]'} {player.isPlaying
             ? 'scale-100'
-            : 'scale-[0.95]'}"
+            : 'scale-[0.94]'}"
         >
-          {#if art}
+          {#if prevArt}
             <img
-              src={art}
-              alt={currentTrack.title}
-              class="h-full w-full object-cover"
+              src={prevArt}
+              alt=""
+              aria-hidden="true"
+              class="absolute inset-0 h-full w-full object-cover transition-opacity duration-500"
+              style="opacity: {artVisible || !currArt ? 0 : 1};"
             />
+          {/if}
+          {#if currArt}
+            {#key currArt}
+              <img
+                src={currArt}
+                alt={currentTrack.title}
+                class="absolute inset-0 h-full w-full object-cover transition-opacity duration-500"
+                style="opacity: {artVisible ? 1 : 0};"
+              />
+            {/key}
           {:else}
-            <div class="flex h-full w-full items-center justify-center text-zinc-600">
+            <div class="flex h-full w-full items-center justify-center bg-zinc-900/70 text-zinc-500">
               <Disc3 class="h-20 w-20" />
             </div>
           {/if}
         </div>
 
-        <div class="mt-6 sm:mt-7 flex w-full items-center justify-between gap-3">
+        <!-- Metadatos y Like -->
+        <div class="mt-6 flex w-full items-center justify-between gap-3">
           <div class="min-w-0">
-            <h1 class="truncate text-[20px] sm:text-2xl font-extrabold text-white">
+            <h1
+              class="truncate font-extrabold tracking-tight text-white {showingSidePanel
+                ? 'text-[20px] xl:text-[22px]'
+                : 'text-[22px] sm:text-[26px]'}"
+            >
               {currentTrack.title}
             </h1>
             <div class="mt-1 flex flex-wrap items-center gap-2">
-              <p class="truncate text-[13.5px] sm:text-[14px] text-zinc-300">
+              <p class="truncate text-[13.5px] sm:text-[14.5px] text-zinc-200/80">
                 {currentTrack.artist}
               </p>
               {#if currentTrack.isLocal}
                 {@const quality = formatLocalAudioQuality(currentTrack)}
                 <span
                   title={formatLocalAudioTooltip(currentTrack)}
-                  class="inline-flex shrink-0 items-center rounded-md px-2 py-0.5 text-[10.5px] font-semibold tracking-wide uppercase {getAudioBadgeClasses(
+                  class="inline-flex shrink-0 items-center rounded-md px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase {getAudioBadgeClasses(
                     currentTrack,
                   )}"
                 >
@@ -243,6 +325,7 @@
               {/if}
             </div>
           </div>
+
           {#key heartKey}
             <button
               type="button"
@@ -251,16 +334,17 @@
                 player.toggleLikeTrack(currentTrack);
               }}
               aria-label={isLiked ? t("player.likeRemove") : t("player.likeAdd")}
-              class="shrink-0 rounded-full p-2 transition {isLiked
+              class="shrink-0 rounded-full p-2 transition hover:bg-white/[0.08] {isLiked
                 ? 'text-accent animate-heart-pop'
-                : 'text-zinc-400 hover:text-white'}"
+                : 'text-zinc-300/80 hover:text-white'}"
             >
-              <Heart class="h-6 w-6" fill={isLiked ? "currentColor" : "none"} />
+              <Heart class="h-5.5 w-5.5" fill={isLiked ? "currentColor" : "none"} />
             </button>
           {/key}
         </div>
 
-        <div class="mt-5 sm:mt-6 w-full">
+        <!-- Barra de progreso -->
+        <div class="mt-5 w-full">
           <SmoothSlider
             value={player.progress}
             min={0}
@@ -270,36 +354,39 @@
             formatTooltip={(val) => formatDuration(val * player.durationMs)}
             onChange={player.seekTo}
           />
-          <div class="mt-1.5 flex justify-between text-[12px] tabular-nums text-zinc-400">
+          <div class="mt-1.5 flex justify-between text-[11.5px] font-medium tabular-nums text-zinc-300/75">
             <span>{formatDuration(player.elapsedMs)}</span>
             <span>{formatDuration(player.durationMs)}</span>
           </div>
         </div>
 
-        <div class="mt-5 sm:mt-6 flex w-full items-center justify-between px-1 sm:justify-center sm:gap-7">
+        <!-- Controles principales -->
+        <div class="mt-4 sm:mt-5 flex w-full items-center justify-between px-1 sm:justify-center sm:gap-6">
           <button
             type="button"
             onclick={player.toggleShuffle}
             aria-label={t("player.shuffle")}
-            class="p-2 transition active:scale-90 {player.isShuffled
+            class="rounded-full p-2 transition hover:bg-white/[0.08] active:scale-90 {player.isShuffled
               ? 'text-accent'
-              : 'text-zinc-400 hover:text-white'}"
+              : 'text-zinc-300/85 hover:text-white'}"
           >
-            <Shuffle class="h-5 w-5" />
+            <Shuffle class="h-4.5 w-4.5" />
           </button>
+
           <button
             type="button"
             onclick={player.playPrevious}
             aria-label={t("player.previous")}
-            class="p-2 text-zinc-200 transition hover:text-white active:scale-90"
+            class="rounded-full p-2 text-zinc-100 transition hover:bg-white/[0.08] hover:text-white active:scale-90"
           >
-            <SkipBack class="h-6 w-6 fill-current" />
+            <SkipBack class="h-5.5 w-5.5 fill-current" />
           </button>
+
           <button
             type="button"
             onclick={player.togglePlay}
             aria-label={player.isPlaying ? t("player.pause") : t("player.play")}
-            class="flex h-15 w-15 sm:h-14 sm:w-14 items-center justify-center rounded-full bg-white text-zinc-950 shadow-xl transition hover:scale-105 active:scale-95"
+            class="bodo-expanded-play-btn flex h-14 w-14 items-center justify-center rounded-full shadow-xl transition hover:scale-105 active:scale-95"
           >
             {#if player.audioStatus === "loading"}
               <Loader2 class="h-6 w-6 animate-spin" />
@@ -309,42 +396,75 @@
               <Play class="h-6 w-6 translate-x-0.5 fill-current" />
             {/if}
           </button>
+
           <button
             type="button"
             onclick={() => player.playNext(false)}
             aria-label={t("player.next")}
-            class="p-2 text-zinc-200 transition hover:text-white active:scale-90"
+            class="rounded-full p-2 text-zinc-100 transition hover:bg-white/[0.08] hover:text-white active:scale-90"
           >
-            <SkipForward class="h-6 w-6 fill-current" />
+            <SkipForward class="h-5.5 w-5.5 fill-current" />
           </button>
+
           <button
             type="button"
             onclick={player.cycleRepeat}
             aria-label={t("player.repeat")}
-            class="p-2 transition active:scale-90 {player.repeatMode !== 'off'
+            class="rounded-full p-2 transition hover:bg-white/[0.08] active:scale-90 {player.repeatMode !== 'off'
               ? 'text-accent'
-              : 'text-zinc-400 hover:text-white'}"
+              : 'text-zinc-300/85 hover:text-white'}"
           >
-            <RepeatIcon class="h-5 w-5" />
+            <RepeatIcon class="h-4.5 w-4.5" />
           </button>
+        </div>
+
+        <!-- Control de volumen integrado (escritorio / tablet) -->
+        <div class="mt-5 hidden sm:flex w-full max-w-[260px] items-center gap-2.5 text-zinc-300/80">
+          <button
+            type="button"
+            onclick={player.toggleMute}
+            aria-label={player.volume === 0 ? t("player.unmute") : t("player.mute")}
+            class="rounded-full p-1 transition hover:bg-white/[0.08] hover:text-white"
+          >
+            <VolumeIcon class="h-4 w-4" />
+          </button>
+          <SmoothSlider
+            value={player.volume}
+            min={0}
+            max={1}
+            step={0.01}
+            fillColor="#ffffff"
+            hideThumbUntilHover
+            allowWheel
+            ariaLabel={t("player.volume")}
+            formatTooltip={(val) => `${Math.round(val * 100)}%`}
+            onChange={player.setVolume}
+            class="flex-1"
+          />
         </div>
       </div>
 
       <!-- Panel de Letras -->
       {#if panel === "lyrics"}
-        <div class="h-full min-h-0 w-full max-w-[640px] flex-1 lg:flex-none">
+        <div
+          data-liquid-panel="expanded-lyrics"
+          class="bodo-expanded-panel animate-view-enter flex h-full min-h-0 w-full max-w-[700px] flex-1 flex-col overflow-hidden"
+        >
           <LyricsView variant="full" />
         </div>
       {/if}
 
       <!-- Panel de Cola -->
       {#if panel === "queue"}
-        <div class="flex h-full min-h-0 w-full max-w-[540px] flex-1 flex-col overflow-hidden rounded-2xl bg-black/25 ring-1 ring-white/[0.08] lg:flex-none">
-          <div class="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-            <p class="mb-1.5 px-2 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+        <div
+          data-liquid-panel="expanded-queue"
+          class="bodo-expanded-panel animate-view-enter flex h-full min-h-0 w-full max-w-[520px] flex-1 flex-col overflow-hidden lg:flex-none"
+        >
+          <div class="bodo-expanded-queue-scroll min-h-0 flex-1 overflow-y-auto px-3.5 py-3.5 sm:px-4 sm:py-4">
+            <p class="mb-2 px-2 text-[10.5px] font-bold tracking-[0.14em] text-zinc-300/75 uppercase">
               {t("player.playingNowFull")}
             </p>
-            <div class="queue-active-row mb-4 flex items-center gap-3 rounded-xl px-2.5 py-2">
+            <div class="queue-active-row mb-5 flex items-center gap-3 rounded-xl px-3 py-2.5">
               <div class="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/10">
                 {#if art}
                   <img
@@ -365,16 +485,16 @@
                 <p class="truncate text-[13.5px] font-semibold text-white">
                   {currentTrack.title}
                 </p>
-                <p class="truncate text-[12px] text-zinc-300/80">
+                <p class="truncate text-[12px] text-zinc-200/80">
                   {currentTrack.artist}
                 </p>
               </div>
-              <span class="shrink-0 text-[11.5px] tabular-nums text-zinc-300">
+              <span class="shrink-0 text-[11.5px] tabular-nums text-zinc-200/80">
                 {formatDuration(currentTrack.durationMs)}
               </span>
             </div>
 
-            <p class="mb-1.5 px-2 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+            <p class="mb-2 px-2 text-[10.5px] font-bold tracking-[0.14em] text-zinc-400 uppercase">
               {t("player.upNext", { count: upcomingEntries.length })}
             </p>
 
@@ -386,14 +506,14 @@
               <ul class="flex flex-col gap-0.5">
                 {#each upcomingEntries.slice(0, 120) as entry (`${entry.track.id}-${entry.originalIndex}`)}
                   {@const thumb = resolveThumbnailSrc(entry.track.artworkUrl)}
-                  <li class="flex items-center gap-2 rounded-xl px-2 py-1.5 active:bg-white/10">
+                  <li class="group flex items-center gap-2 rounded-xl px-2 py-1.5 transition hover:bg-white/[0.06] active:bg-white/10">
                     <button
                       type="button"
                       onclick={() =>
                         player.jumpToQueueIndex(entry.originalIndex)}
                       class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                     >
-                      <div class="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800 ring-1 ring-white/[0.07]">
+                      <div class="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800/90 ring-1 ring-white/[0.08]">
                         {#if thumb}
                           <img
                             src={thumb}
@@ -406,14 +526,14 @@
                         {/if}
                       </div>
                       <div class="min-w-0 flex-1">
-                        <p class="truncate text-[13px] font-medium text-zinc-100">
+                        <p class="truncate text-[13px] font-medium text-zinc-100 group-hover:text-white">
                           {entry.track.title}
                         </p>
                         <p class="truncate text-[11.5px] text-zinc-400">
                           {entry.track.artist}
                         </p>
                       </div>
-                      <span class="shrink-0 text-[11px] tabular-nums text-zinc-500">
+                      <span class="shrink-0 text-[11px] tabular-nums text-zinc-400/90">
                         {formatDuration(entry.track.durationMs)}
                       </span>
                     </button>
@@ -421,7 +541,7 @@
                       type="button"
                       onclick={() => player.removeFromQueue(entry.originalIndex)}
                       aria-label={t("player.removeFromQueue")}
-                      class="rounded-full p-1.5 text-zinc-500 active:bg-white/10 active:text-white"
+                      class="rounded-full p-1.5 text-zinc-400 opacity-70 transition hover:bg-white/10 hover:text-white hover:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
                     >
                       <X class="h-3.5 w-3.5" />
                     </button>
@@ -436,7 +556,10 @@
 
     <!-- Mini barra de controles en móvil cuando estás viendo Letras o Cola -->
     {#if showingSidePanel}
-      <div class="relative z-10 flex lg:hidden shrink-0 items-center justify-between gap-3 border-t border-white/[0.08] bg-black/45 px-4 py-3 backdrop-blur-xl">
+      <div
+        data-liquid-panel="expanded-mini"
+        class="bodo-expanded-mini relative z-20 flex lg:hidden shrink-0 items-center justify-between gap-3 px-4 py-3"
+      >
         <button
           type="button"
           onclick={() => (panel = "player")}
@@ -459,7 +582,7 @@
             <p class="truncate text-[13px] font-semibold text-white">
               {currentTrack.title}
             </p>
-            <p class="truncate text-[11.5px] text-zinc-400">
+            <p class="truncate text-[11.5px] text-zinc-300/80">
               {currentTrack.artist}
             </p>
           </div>
@@ -470,7 +593,7 @@
             type="button"
             onclick={player.togglePlay}
             aria-label={player.isPlaying ? t("player.pause") : t("player.play")}
-            class="flex h-9 w-9 items-center justify-center rounded-full bg-white text-zinc-950 shadow active:scale-95"
+            class="bodo-expanded-play-btn flex h-9 w-9 items-center justify-center rounded-full shadow active:scale-95"
           >
             {#if player.audioStatus === "loading"}
               <Loader2 class="h-4 w-4 animate-spin" />
@@ -484,7 +607,7 @@
             type="button"
             onclick={() => player.playNext(false)}
             aria-label={t("player.next")}
-            class="rounded-full p-2 text-zinc-200 active:scale-90"
+            class="rounded-full p-2 text-zinc-100 active:scale-90"
           >
             <SkipForward class="h-4 w-4 fill-current" />
           </button>

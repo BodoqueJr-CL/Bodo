@@ -299,7 +299,11 @@
   {/if}
   <TitleBar />
 
-  <div class="bodo-workspace relative z-10 flex min-h-0 flex-1 flex-col md:flex-row">
+  <div
+    class="bodo-workspace relative z-10 flex min-h-0 flex-1 flex-col md:flex-row transition-opacity duration-200 {player.isExpandedPlayerOpen
+      ? 'pointer-events-none opacity-0'
+      : 'opacity-100'}"
+  >
     <Sidebar />
 
     <div class="bodo-content-col flex min-h-0 min-w-0 flex-1 flex-col">
@@ -311,7 +315,11 @@
     </div>
   </div>
 
-  <div class="relative z-10">
+  <div
+    class="relative z-10 transition-opacity duration-200 {player.isExpandedPlayerOpen
+      ? 'pointer-events-none opacity-0'
+      : 'opacity-100'}"
+  >
     <PlayerBar />
     <MobileBottomNav />
   </div>

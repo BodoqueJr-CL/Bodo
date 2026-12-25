@@ -4,8 +4,32 @@
     LiquidGlassEngine,
     type LiquidGlassPanelRect,
   } from "../services/liquidGlassEngine";
-  import { fetchImageDataUrl, resolveThumbnailSrc } from "../services/soundcloud";
+  import { fetchImageDataUrl, resolveMediaSrc } from "../services/soundcloud";
   import { player } from "../stores/player.svelte";
+
+  function buildBackdropArtworkCandidates(rawUrl: string): string[] {
+    const out: string[] = [];
+    const push = (u: string) => {
+      if (u && !out.includes(u)) out.push(u);
+    };
+
+    if (/^https?:\/\/i\.scdn\.co\/image\/ab67616d0000(1e02|4851)/i.test(rawUrl)) {
+      push(rawUrl.replace(/ab67616d0000(1e02|4851)/i, "ab67616d0000b273"));
+    } else if (/^https?:\/\/i[0-9]*\.sndcdn\.com\/.*-(large|t200x200|t300x300)\./i.test(rawUrl)) {
+      push(rawUrl.replace(/-(large|t200x200|t300x300)\./i, "-t500x500."));
+    } else if (/^https?:\/\/(lh3\.googleusercontent\.com|yt3\.ggpht\.com)\//i.test(rawUrl)) {
+      if (/=w\d+-h\d+/i.test(rawUrl)) {
+        push(rawUrl.replace(/=w\d+-h\d+/i, "=w1080-h1080"));
+      } else if (/=s\d+/i.test(rawUrl)) {
+        push(rawUrl.replace(/=s\d+/i, "=s1080"));
+      }
+    } else if (/^https?:\/\/i\.ytimg\.com\/vi\/([^/]+)\/(mqdefault|hqdefault)\.jpg/i.test(rawUrl)) {
+      push(rawUrl.replace(/\/(mqdefault|hqdefault)\.jpg/i, "/maxresdefault.jpg"));
+      push(rawUrl.replace(/\/(mqdefault|hqdefault)\.jpg/i, "/sddefault.jpg"));
+    }
+    push(rawUrl);
+    return out;
+  }
 
   const MAX_ART_CACHE = 3;
   const artworkImageCache = new Map<string, HTMLImageElement | null>();
@@ -28,7 +52,11 @@
   }
 
   function measureLiquidPanels(): LiquidGlassPanelRect[] {
-    const nodes = document.querySelectorAll<HTMLElement>("[data-liquid-panel]");
+    const expandedRoot = document.querySelector<HTMLElement>(
+      '[data-liquid-expanded="true"]',
+    );
+    const scopeRoot = expandedRoot ?? document;
+    const nodes = scopeRoot.querySelectorAll<HTMLElement>("[data-liquid-panel]");
     const rects: LiquidGlassPanelRect[] = [];
     for (const el of nodes) {
       const r = el.getBoundingClientRect();
@@ -75,7 +103,7 @@
   const fallbackPrevCss = $derived(safeCssUrl(fallbackPrevArt));
   const fallbackCurrCss = $derived(safeCssUrl(fallbackCurrArt));
   const fallbackArt = $derived(
-    webglFailed ? resolveThumbnailSrc(player.currentTrack?.artworkUrl) : undefined,
+    webglFailed ? resolveMediaSrc(player.currentTrack?.artworkUrl) : undefined,
   );
 
   // Dual-layer smooth crossfade for CSS WebGL-fallback mode
@@ -154,6 +182,7 @@
 
     syncAll();
     window.addEventListener("resize", syncAll);
+    window.addEventListener("bodo:liquid-remeasure", syncAll);
     window.addEventListener("pointermove", handlePointerMove, { passive: true });
     document.addEventListener("visibilitychange", handleVisibilityChange);
     canvas.addEventListener("webglcontextlost", handleContextLost);
@@ -166,6 +195,7 @@
       }
       ro.disconnect();
       window.removeEventListener("resize", syncAll);
+      window.removeEventListener("bodo:liquid-remeasure", syncAll);
       window.removeEventListener("pointermove", handlePointerMove);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       canvas.removeEventListener("webglcontextlost", handleContextLost);
@@ -204,6 +234,7 @@
   $effect(() => {
     void player.isQueueOpen;
     void player.activeView;
+    void player.isExpandedPlayerOpen;
     void player.settings.density;
     if (!engine) return;
 
@@ -243,20 +274,24 @@
 
     let cancelled = false;
     void (async () => {
-      try {
-        const dataUrl = rawUrl.startsWith("data:")
-          ? rawUrl
-          : await fetchImageDataUrl(rawUrl);
-        const img = await decodeImage(dataUrl);
-        rememberArtworkImage(rawUrl, img);
-        if (!cancelled) {
-          engine?.setArtworkImage(img);
+      const candidates = rawUrl.startsWith("data:")
+        ? [rawUrl]
+        : buildBackdropArtworkCandidates(rawUrl);
+      let loaded: HTMLImageElement | null = null;
+      for (const candidate of candidates) {
+        try {
+          const dataUrl = candidate.startsWith("data:")
+            ? candidate
+            : await fetchImageDataUrl(candidate);
+          loaded = await decodeImage(dataUrl);
+          break;
+        } catch {
+          // Try next lower-res fallback candidate
         }
-      } catch {
-        rememberArtworkImage(rawUrl, null);
-        if (!cancelled) {
-          engine?.setArtworkImage(null);
-        }
+      }
+      rememberArtworkImage(rawUrl, loaded);
+      if (!cancelled) {
+        engine?.setArtworkImage(loaded);
       }
     })();
 

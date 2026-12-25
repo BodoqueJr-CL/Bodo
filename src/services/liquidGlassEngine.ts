@@ -23,8 +23,8 @@ export interface LiquidGlassParams {
 
 const MAX_PANELS = 8;
 const MAX_BLUR_RADIUS = 36;
-const SOURCE_BG_WIDTH = 640;
-const SOURCE_BG_HEIGHT = 360;
+const SOURCE_BG_WIDTH = 1280;
+const SOURCE_BG_HEIGHT = 720;
 const BASE_GLARE_ANGLE = -Math.PI / 4; // -45 deg
 const ART_FADE_DURATION_MS = 950;
 const AMBIENT_FRAME_MIN_MS = 32; // ~30 fps cap during idle ambient drift
@@ -844,7 +844,11 @@ export class LiquidGlassEngine {
           throw new Error("Could not create WebGL2 texture");
         }
         gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(
+          gl.TEXTURE_2D,
+          gl.TEXTURE_MIN_FILTER,
+          init1x1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR,
+        );
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -860,6 +864,7 @@ export class LiquidGlassEngine {
             gl.UNSIGNED_BYTE,
             new Uint8Array([0, 0, 0, 255]),
           );
+          gl.generateMipmap(gl.TEXTURE_2D);
         }
         gl.bindTexture(gl.TEXTURE_2D, null);
         return tex;
@@ -887,9 +892,10 @@ export class LiquidGlassEngine {
     if (!this.gl || this.destroyed) return;
     const w = Math.max(1, Math.round(cssWidth));
     const h = Math.max(1, Math.round(cssHeight));
-    const dpr = clamp(rawDpr || 1, 1, 1.25);
-    const bgScale = 0.5;
-    const blurScale = 0.25;
+    const isCompactViewport = w < 768;
+    const dpr = clamp(rawDpr || 1, 1, isCompactViewport ? 1.15 : 1.5);
+    const bgScale = isCompactViewport ? 0.75 : 1.0;
+    const blurScale = isCompactViewport ? 0.25 : 0.35;
 
     const bw = Math.max(1, Math.round(w * dpr));
     const bh = Math.max(1, Math.round(h * dpr));
@@ -1020,6 +1026,7 @@ export class LiquidGlassEngine {
             gl.UNSIGNED_BYTE,
             img,
           );
+          gl.generateMipmap(gl.TEXTURE_2D);
           gl.bindTexture(gl.TEXTURE_2D, null);
           this.hasCurrArt = true;
           this.artCurrSize = [img.naturalWidth, img.naturalHeight];
@@ -1134,24 +1141,19 @@ export class LiquidGlassEngine {
       this.glareAngleCurrent = this.glareAngleTarget;
     }
 
-    // Advance ambient clock gently when motion is enabled
-    const hasImmediateWork =
-      this.paletteDirty ||
-      this.bgDirty ||
-      this.mainDirty ||
-      fadingArtwork ||
-      animatingGlare;
-
+    // Advance ambient clock independently of pointer glare so moving the mouse never freezes the backdrop
     if (!this.reducedMotion) {
       this.animTime += dt;
-      if (!hasImmediateWork) {
-        // Throttle idle ambient drift to ~30 fps for low GPU usage
-        if (now - this.lastAmbientRenderTs < AMBIENT_FRAME_MIN_MS) {
-          this.rafId = requestAnimationFrame(this.tick);
-          return;
-        }
+      if (fadingArtwork || now - this.lastAmbientRenderTs >= AMBIENT_FRAME_MIN_MS) {
         this.bgDirty = true;
       }
+    }
+
+    if (!this.paletteDirty && !this.bgDirty && !this.mainDirty) {
+      if (!this.reducedMotion || fadingArtwork || animatingGlare) {
+        this.rafId = requestAnimationFrame(this.tick);
+      }
+      return;
     }
 
     if (this.paletteDirty) {
@@ -1268,10 +1270,10 @@ export class LiquidGlassEngine {
       ribCtx.stroke();
     };
 
-    drawRibbon(h * 0.76, h * 0.16, h * 0.94, h * 0.22, 84, coolCyan, 0.3);
-    drawRibbon(h * 0.22, h * 0.78, h * 0.06, h * 0.68, 66, accentGlow, 0.24);
-    drawRibbon(h * 0.74, h * 0.15, h * 0.92, h * 0.2, 14, "#ffffff", 0.24);
-    drawRibbon(h * 0.24, h * 0.76, h * 0.08, h * 0.66, 10, iceBlue, 0.22);
+    drawRibbon(h * 0.76, h * 0.16, h * 0.94, h * 0.22, 168, coolCyan, 0.3);
+    drawRibbon(h * 0.22, h * 0.78, h * 0.06, h * 0.68, 132, accentGlow, 0.24);
+    drawRibbon(h * 0.74, h * 0.15, h * 0.92, h * 0.2, 28, "#ffffff", 0.24);
+    drawRibbon(h * 0.24, h * 0.76, h * 0.08, h * 0.66, 20, iceBlue, 0.22);
     ribCtx.restore();
 
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
