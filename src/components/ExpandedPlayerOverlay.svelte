@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import {
     AudioLines,
     ChevronDown,
@@ -67,18 +68,34 @@
 
   $effect(() => {
     const next = art;
-    if (next === currArt) return;
-    if (currArt) prevArt = currArt;
-    currArt = next;
-    if (!next) {
+    const current = untrack(() => currArt);
+    if (next === current) return;
+
+    untrack(() => {
+      if (!current) {
+        prevArt = undefined;
+        currArt = next;
+        artVisible = Boolean(next);
+        return;
+      }
+      prevArt = current;
+      currArt = next;
       artVisible = false;
-      return;
-    }
-    artVisible = false;
-    const raf = requestAnimationFrame(() => {
-      artVisible = true;
     });
-    return () => cancelAnimationFrame(raf);
+
+    if (!next || !current) return;
+
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        artVisible = true;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
   });
 
   // Notify WebGL2 Liquid Glass engine across open/tab transitions (~360ms)
@@ -210,7 +227,7 @@
 
       <!-- Acciones derechas compactas (solo íconos, consistentes con PlayerBar) -->
       <div class="flex shrink-0 items-center justify-end gap-1.5">
-        <div class="bodo-expanded-pill inline-flex h-9 w-9 items-center justify-center rounded-full">
+        <div class="bodo-expanded-pill inline-flex h-9 min-w-9 items-center justify-center rounded-full">
           <SleepTimerMenu placement="bottom" compact />
         </div>
 

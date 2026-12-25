@@ -163,13 +163,14 @@
   </div>
 
   <span
-    class="pointer-events-none absolute h-3 w-3 -translate-x-1/2 rounded-full bg-white shadow-md shadow-black/60 transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] {showThumb
+    data-dragging={isDragging ? "true" : "false"}
+    class="bodo-slider-thumb pointer-events-none absolute h-3 w-3 -translate-x-1/2 rounded-full bg-white shadow-md shadow-black/60 {showThumb
       ? isDragging
         ? 'opacity-100 scale-125'
         : isHovered
           ? 'opacity-100 scale-110'
           : 'opacity-100 scale-100'
       : 'opacity-0 scale-50'}"
-    style="left: {safeRatio * 100}%; transition: {transitionStyle}, opacity 150ms ease"
+    style="left: {safeRatio * 100}%;"
   ></span>
 </div>

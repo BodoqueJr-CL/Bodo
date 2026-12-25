@@ -355,7 +355,7 @@
             <div
               role="listbox"
               aria-label={t("main.sortLabel")}
-              class="bodo-modal animate-view-enter absolute top-full left-0 z-40 mt-2 w-48 overflow-hidden rounded-2xl border border-white/[0.12] p-1.5 shadow-2xl"
+              class="bodo-modal animate-menu-pop absolute top-full left-0 z-40 mt-2 w-48 overflow-hidden rounded-2xl border border-white/[0.12] p-1.5 shadow-2xl"
             >
               {#each sortOptions as opt (opt.id)}
                 {@const selected = sortMode === opt.id}

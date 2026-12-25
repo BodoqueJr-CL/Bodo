@@ -94,10 +94,29 @@ fn current_platform() -> &'static str {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum VersionStage {
+    Alpha,
+    Beta,
+    Rc,
+    Release,
+    Hotfix,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ParsedVersion {
+    major: u64,
+    minor: u64,
+    patch: u64,
+    stage: VersionStage,
+    stage_nums: Vec<u64>,
+    stage_label: String,
+}
+
 pub fn normalize_version(raw: &str) -> String {
     raw.trim()
         .trim_start_matches(['v', 'V'])
-        .split(['-', '+'])
+        .split('+')
         .next()
         .unwrap_or("")
         .trim()
@@ -105,19 +124,83 @@ pub fn normalize_version(raw: &str) -> String {
 }
 
 pub fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64)> {
-    let clean = normalize_version(raw);
-    if clean.is_empty() {
+    let core = normalize_version(raw);
+    let core = core.split('-').next().unwrap_or("").trim();
+    if core.is_empty() {
         return None;
     }
-    let mut parts = clean.split('.');
+    let mut parts = core.split('.');
     let major = parts.next()?.parse::<u64>().ok()?;
     let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
     let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
     Some((major, minor, patch))
 }
 
+fn extract_numeric_parts(suffix: &str) -> Vec<u64> {
+    let mut nums = Vec::new();
+    let mut cur = String::new();
+    for ch in suffix.chars() {
+        if ch.is_ascii_digit() {
+            cur.push(ch);
+        } else if !cur.is_empty() {
+            if let Ok(n) = cur.parse::<u64>() {
+                nums.push(n);
+            }
+            cur.clear();
+        }
+    }
+    if !cur.is_empty() {
+        if let Ok(n) = cur.parse::<u64>() {
+            nums.push(n);
+        }
+    }
+    if nums.is_empty() {
+        nums.push(0);
+    }
+    nums
+}
+
+fn parse_full_version(raw: &str) -> Option<ParsedVersion> {
+    let normalized = normalize_version(raw);
+    if normalized.is_empty() {
+        return None;
+    }
+    let (core, suffix_opt) = match normalized.split_once('-') {
+        Some((c, s)) => (c.trim(), Some(s.trim().to_ascii_lowercase())),
+        None => (normalized.as_str(), None),
+    };
+    let (major, minor, patch) = parse_semver_tuple(core)?;
+    let (stage, stage_nums, stage_label) = match suffix_opt {
+        None => (VersionStage::Release, Vec::new(), String::new()),
+        Some(suf) => {
+            let label = suf
+                .split(['.', '-', '_'])
+                .next()
+                .unwrap_or("")
+                .trim_end_matches(|c: char| c.is_ascii_digit())
+                .to_string();
+            let stage = match label.as_str() {
+                "hotfix" | "hf" | "patch" | "fix" => VersionStage::Hotfix,
+                "rc" => VersionStage::Rc,
+                "beta" | "b" => VersionStage::Beta,
+                _ => VersionStage::Alpha,
+            };
+            let nums = extract_numeric_parts(&suf);
+            (stage, nums, label)
+        }
+    };
+    Some(ParsedVersion {
+        major,
+        minor,
+        patch,
+        stage,
+        stage_nums,
+        stage_label,
+    })
+}
+
 pub fn is_newer_version(current: &str, latest: &str) -> bool {
-    match (parse_semver_tuple(current), parse_semver_tuple(latest)) {
+    match (parse_full_version(current), parse_full_version(latest)) {
         (Some(c), Some(l)) => l > c,
         _ => false,
     }
@@ -627,9 +710,21 @@ mod tests {
         assert!(is_newer_version("1.0.2", "1.0.10"));
         assert!(is_newer_version("1.0.0", "v1.1.0"));
         assert!(is_newer_version("1.0.0", "1.0.1-hotfix.1"));
+        assert!(is_newer_version("1.4.1", "1.4.1-hotfix.1"));
+        assert!(is_newer_version("1.4.1", "v1.4.1-hotfix"));
+        assert!(is_newer_version("1.4.1", "1.4.1-hf.2"));
+        assert!(is_newer_version("1.4.1-hotfix.1", "1.4.1-hotfix.2"));
+        assert!(is_newer_version("1.4.1-hotfix.2", "1.4.1-hotfix.10"));
+        assert!(is_newer_version("1.4.1-hotfix.10", "1.4.2"));
+        assert!(is_newer_version("1.4.2-alpha.1", "1.4.2-beta.1"));
+        assert!(is_newer_version("1.4.2-beta.1", "1.4.2-rc.1"));
+        assert!(is_newer_version("1.4.2-rc.1", "1.4.2"));
+        assert!(!is_newer_version("1.4.1-hotfix.2", "1.4.1-hotfix.1"));
+        assert!(!is_newer_version("1.4.1-hotfix.1", "1.4.1"));
         assert!(!is_newer_version("1.0.0", "1.0.0"));
         assert!(!is_newer_version("1.2.0", "1.1.9"));
         assert!(!is_newer_version("1.0.0", "invalid"));
+        assert_eq!(normalize_version("v1.4.1-hotfix.2+build.9"), "1.4.1-hotfix.2");
     }
 
     #[test]

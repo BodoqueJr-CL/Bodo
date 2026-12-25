@@ -21,6 +21,9 @@
   --divider-color: rgba(255, 255, 255, 0.065);
   --surface-hover: rgba(255, 255, 255, 0.05);
   --sc-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --sc-spring: cubic-bezier(0.34, 1.48, 0.64, 1);
+  --lg-spring: cubic-bezier(0.26, 1.38, 0.38, 1);
+  --lg-morph: cubic-bezier(0.2, 1.18, 0.32, 1);
   --track-row-py: 0.5rem;
   font-family:
     "Inter",
@@ -999,6 +1002,312 @@ html[data-hidden="true"] .lg-fallback-drift {
   animation-play-state: paused !important;
 }
 
+/* ====== Interruptores (Toggles) adaptados a cada diseño ====== */
+.bodo-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 44px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  padding: 2px;
+  cursor: pointer;
+  background-color: rgba(255, 255, 255, 0.14);
+  transition:
+    background-color 220ms var(--sc-ease-out),
+    box-shadow 260ms var(--sc-ease-out),
+    border-color 220ms ease,
+    transform 180ms var(--sc-spring);
+}
+.bodo-switch:hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.21);
+}
+.bodo-switch[data-checked="true"] {
+  background-color: var(--sc-accent);
+  box-shadow: 0 0 0 1px rgba(var(--sc-accent-rgb), 0.35), 0 4px 14px -4px rgba(var(--sc-accent-rgb), 0.55);
+}
+.bodo-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.bodo-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  transform: translateX(0);
+  transform-origin: left center;
+  transition:
+    transform 240ms var(--sc-spring),
+    width 200ms var(--sc-ease-out),
+    background 200ms ease,
+    box-shadow 220ms ease;
+}
+.bodo-switch[data-checked="true"] .bodo-switch-thumb {
+  transform: translateX(20px);
+  transform-origin: right center;
+}
+/* Estiramiento táctil sutil al presionar */
+.bodo-switch:active:not(:disabled) .bodo-switch-thumb {
+  width: 25px;
+}
+.bodo-switch[data-checked="true"]:active:not(:disabled) .bodo-switch-thumb {
+  transform: translateX(15px);
+}
+
+/* Greenify: interruptor firme y rápido estilo Spotify */
+html[data-theme="greenify"] .bodo-switch {
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+html[data-theme="greenify"] .bodo-switch[data-checked="true"] {
+  box-shadow: none;
+}
+html[data-theme="greenify"] .bodo-switch-thumb {
+  transition: transform 160ms var(--sc-ease-out), width 130ms ease;
+}
+html[data-theme="greenify"] .bodo-switch:active:not(:disabled) .bodo-switch-thumb {
+  width: 22px;
+}
+html[data-theme="greenify"] .bodo-switch[data-checked="true"]:active:not(:disabled) .bodo-switch-thumb {
+  transform: translateX(18px);
+}
+
+/* Liquid Glass (iOS 26 / macOS Tahoe): gota de cristal con resorte elástico */
+html[data-theme="liquid-glass"] .bodo-switch {
+  width: 50px;
+  height: 28px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.08) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.25),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.14);
+  transition:
+    background 260ms var(--lg-morph),
+    box-shadow 300ms var(--lg-morph),
+    border-color 240ms ease,
+    transform 260ms var(--lg-spring);
+}
+html[data-theme="liquid-glass"] .bodo-switch:active:not(:disabled) {
+  transform: scale(1.035);
+}
+html[data-theme="liquid-glass"] .bodo-switch[data-checked="true"] {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--sc-accent) 92%, #ffffff) 0%,
+    var(--sc-accent) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.16),
+    0 6px 18px -6px rgba(var(--sc-accent-rgb), 0.7);
+}
+html[data-theme="liquid-glass"] .bodo-switch-thumb {
+  top: 2px;
+  left: 2px;
+  width: 24px;
+  height: 22px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(240, 244, 255, 0.88) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 3px 10px rgba(0, 0, 0, 0.34);
+  transition:
+    transform 380ms var(--lg-spring),
+    width 240ms var(--lg-morph),
+    height 220ms var(--lg-morph),
+    top 220ms var(--lg-morph),
+    background 180ms ease,
+    border-color 180ms ease,
+    box-shadow 220ms ease;
+}
+html[data-theme="liquid-glass"] .bodo-switch[data-checked="true"] .bodo-switch-thumb {
+  transform: translateX(20px);
+}
+/* Al presionar se vuelve lente de vidrio líquido estirado (como iOS 26) */
+html[data-theme="liquid-glass"] .bodo-switch:active:not(:disabled) .bodo-switch-thumb {
+  top: -1px;
+  width: 31px;
+  height: 28px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.48) 0%,
+    rgba(255, 255, 255, 0.22) 100%
+  );
+  backdrop-filter: blur(8px) saturate(180%);
+  -webkit-backdrop-filter: blur(8px) saturate(180%);
+  border-color: rgba(255, 255, 255, 0.82);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.9),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.35),
+    0 6px 16px rgba(0, 0, 0, 0.38);
+}
+html[data-theme="liquid-glass"] .bodo-switch[data-checked="true"]:active:not(:disabled) .bodo-switch-thumb {
+  transform: translateX(13px);
+}
+
+/* ====== Micro-interacciones elásticas de botones, sliders y tarjetas ====== */
+html[data-theme="liquid-glass"] button.bodo-expanded-pill,
+html[data-theme="liquid-glass"] .bodo-expanded-seg-btn,
+html[data-theme="liquid-glass"] .bodo-expanded-play-btn,
+html[data-theme="liquid-glass"] .bodo-sidebar button,
+html[data-theme="liquid-glass"] .bodo-player button,
+html[data-theme="liquid-glass"] .bodo-topbar button,
+html[data-theme="liquid-glass"] button.bg-accent {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform 340ms var(--lg-spring),
+    background-color 220ms ease,
+    color 200ms ease,
+    box-shadow 280ms var(--lg-morph),
+    border-color 220ms ease;
+}
+html[data-theme="liquid-glass"] button.bodo-expanded-pill:active:not(:disabled),
+html[data-theme="liquid-glass"] .bodo-expanded-seg-btn:active:not(:disabled),
+html[data-theme="liquid-glass"] .bodo-sidebar button:active:not(:disabled),
+html[data-theme="liquid-glass"] .bodo-player button:active:not(:disabled),
+html[data-theme="liquid-glass"] .bodo-topbar button:active:not(:disabled),
+html[data-theme="liquid-glass"] button.bg-accent:active:not(:disabled) {
+  transform: scale(0.945);
+}
+html[data-theme="liquid-glass"] .bodo-expanded-play-btn:hover:not(:disabled),
+html[data-theme="liquid-glass"] .bodo-player button.bg-white:hover:not(:disabled) {
+  transform: scale(1.08);
+  box-shadow: 0 10px 26px -6px rgba(255, 255, 255, 0.35), 0 8px 20px -8px rgba(0, 0, 0, 0.55);
+}
+html[data-theme="liquid-glass"] .bodo-expanded-play-btn:active:not(:disabled),
+html[data-theme="liquid-glass"] .bodo-player button.bg-white:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+/* Destello especular sutil al pasar sobre botones principales y pills en Liquid Glass */
+html[data-theme="liquid-glass"] button.bodo-expanded-pill::after,
+html[data-theme="liquid-glass"] button.bg-accent::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.28) 50%,
+    transparent 80%
+  );
+  transform: translateX(-120%);
+  transition: transform 520ms var(--lg-morph);
+}
+html[data-theme="liquid-glass"] button.bodo-expanded-pill:hover::after,
+html[data-theme="liquid-glass"] button.bg-accent:hover:not(:disabled)::after {
+  transform: translateX(120%);
+}
+
+html[data-theme="liquid-glass"] .bodo-playlist-card {
+  transition:
+    transform 360ms var(--lg-spring),
+    background-color 240ms ease,
+    box-shadow 300ms var(--lg-morph),
+    border-radius 260ms ease;
+}
+html[data-theme="liquid-glass"] .bodo-playlist-card:hover {
+  transform: translateY(-4px) scale(1.012);
+}
+html[data-theme="liquid-glass"] .bodo-playlist-card:active {
+  transform: translateY(-1px) scale(0.985);
+}
+
+/* Thumb de SmoothSlider: suave en todos los diseños y cápsula de vidrio líquido en Liquid Glass */
+.bodo-slider-thumb {
+  transition:
+    left 200ms var(--sc-ease-out),
+    transform 160ms var(--sc-ease-out),
+    opacity 150ms ease;
+}
+.bodo-slider-thumb[data-dragging="true"] {
+  transition:
+    left 45ms linear,
+    transform 140ms var(--sc-ease-out),
+    opacity 120ms ease;
+}
+html[data-theme="liquid-glass"] .bodo-slider-thumb {
+  transition:
+    left 220ms var(--sc-ease-out),
+    width 220ms var(--lg-morph),
+    height 220ms var(--lg-morph),
+    background 180ms ease,
+    box-shadow 220ms ease,
+    opacity 150ms ease,
+    transform 280ms var(--lg-spring);
+}
+html[data-theme="liquid-glass"] .bodo-slider-thumb[data-dragging="true"] {
+  width: 22px;
+  height: 15px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(255, 255, 255, 0.26) 100%
+  );
+  backdrop-filter: blur(8px) saturate(180%);
+  -webkit-backdrop-filter: blur(8px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 4px 12px rgba(0, 0, 0, 0.4);
+  transition:
+    left 45ms linear,
+    width 200ms var(--lg-morph),
+    height 200ms var(--lg-morph),
+    background 160ms ease,
+    box-shadow 180ms ease,
+    opacity 120ms ease,
+    transform 220ms var(--lg-spring);
+}
+
+/* Bodo: táctil de estudio equilibrado */
+html[data-theme="bodo"] button.bg-accent,
+html[data-theme="bodo"] .bodo-expanded-pill,
+html[data-theme="bodo"] .bodo-expanded-seg-btn {
+  transition:
+    transform 200ms var(--sc-spring),
+    background-color 180ms ease,
+    color 160ms ease,
+    box-shadow 200ms ease;
+}
+html[data-theme="bodo"] button.bg-accent:active:not(:disabled),
+html[data-theme="bodo"] .bodo-expanded-pill:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+/* Greenify: respuesta rápida y firme */
+html[data-theme="greenify"] button.bg-accent,
+html[data-theme="greenify"] .bodo-playlist-card,
+html[data-theme="greenify"] .bodo-expanded-pill,
+html[data-theme="greenify"] .bodo-expanded-seg-btn {
+  transition:
+    transform 150ms var(--sc-ease-out),
+    background-color 150ms ease,
+    color 140ms ease;
+}
+html[data-theme="greenify"] .bodo-playlist-card:hover {
+  transform: translateY(-2px);
+}
+html[data-theme="greenify"] button.bg-accent:active:not(:disabled) {
+  transform: scale(0.965);
+}
+
 /* Animaciones GPU fluidas */
 @keyframes viewEnter {
   from {
@@ -1008,6 +1317,17 @@ html[data-hidden="true"] .lg-fallback-drift {
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes viewEnterLiquid {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }
 
@@ -1033,6 +1353,47 @@ html[data-hidden="true"] .lg-fallback-drift {
   }
 }
 
+@keyframes modalPopLiquid {
+  0% {
+    opacity: 0;
+    transform: scale(0.9) translateY(16px);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.015) translateY(-2px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes menuPop {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes menuPopLiquid {
+  0% {
+    opacity: 0;
+    transform: scale(0.88) translateY(-8px);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.02) translateY(1px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
 @keyframes backdropFade {
   from {
     opacity: 0;
@@ -1053,6 +1414,17 @@ html[data-hidden="true"] .lg-fallback-drift {
   }
 }
 
+@keyframes overlaySlideUpLiquid {
+  0% {
+    opacity: 0;
+    transform: translateY(34px) scale(0.972);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 @keyframes toastSlideIn {
   from {
     opacity: 0;
@@ -1061,6 +1433,36 @@ html[data-hidden="true"] .lg-fallback-drift {
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toastSlideInLiquid {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.88);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes liquidPillPop {
+  0% {
+    transform: scale(0.94);
+    opacity: 0.72;
+  }
+  65% {
+    transform: scale(1.02);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
   }
 }
 
@@ -1077,16 +1479,47 @@ html[data-hidden="true"] .lg-fallback-drift {
 }
 
 .animate-view-enter {
-  animation: viewEnter 260ms var(--sc-ease-out) both;
+  animation: viewEnter 240ms var(--sc-ease-out) both;
+}
+html[data-theme="liquid-glass"] .animate-view-enter {
+  animation: viewEnterLiquid 360ms var(--lg-morph) both;
+}
+html[data-theme="greenify"] .animate-view-enter {
+  animation: viewEnter 170ms var(--sc-ease-out) both;
 }
 
 .animate-card-enter {
   animation: cardEnter 320ms var(--sc-ease-out) both;
   animation-delay: calc(var(--stagger, 0) * 38ms);
 }
+html[data-theme="liquid-glass"] .animate-card-enter {
+  animation: viewEnterLiquid 420ms var(--lg-spring) both;
+  animation-delay: calc(var(--stagger, 0) * 34ms);
+}
+html[data-theme="greenify"] .animate-card-enter {
+  animation: cardEnter 210ms var(--sc-ease-out) both;
+  animation-delay: calc(var(--stagger, 0) * 26ms);
+}
 
 .animate-modal-pop {
   animation: modalPop 230ms var(--sc-ease-out) both;
+}
+html[data-theme="liquid-glass"] .animate-modal-pop {
+  animation: modalPopLiquid 360ms var(--lg-morph) both;
+}
+html[data-theme="greenify"] .animate-modal-pop {
+  animation: modalPop 180ms var(--sc-ease-out) both;
+}
+
+.animate-menu-pop {
+  transform-origin: top center;
+  animation: menuPop 180ms var(--sc-ease-out) both;
+}
+html[data-theme="liquid-glass"] .animate-menu-pop {
+  animation: menuPopLiquid 300ms var(--lg-spring) both;
+}
+html[data-theme="greenify"] .animate-menu-pop {
+  animation: menuPop 140ms var(--sc-ease-out) both;
 }
 
 .animate-backdrop-fade {
@@ -1096,13 +1529,33 @@ html[data-hidden="true"] .lg-fallback-drift {
 .animate-overlay-up {
   animation: overlaySlideUp 290ms var(--sc-ease-out) both;
 }
+html[data-theme="liquid-glass"] .animate-overlay-up {
+  animation: overlaySlideUpLiquid 420ms var(--lg-spring) both;
+}
+html[data-theme="greenify"] .animate-overlay-up {
+  animation: overlaySlideUp 210ms var(--sc-ease-out) both;
+}
 
 .animate-toast-in {
   animation: toastSlideIn 220ms var(--sc-ease-out) both;
 }
+html[data-theme="liquid-glass"] .animate-toast-in {
+  animation: toastSlideInLiquid 340ms var(--lg-spring) both;
+}
+
+html[data-theme="liquid-glass"] .nav-active-pill {
+  animation: liquidPillPop 300ms var(--lg-spring) both;
+}
+
+html[data-theme="liquid-glass"] .bodo-expanded-seg-btn.is-active {
+  animation: liquidPillPop 320ms var(--lg-spring) both;
+}
 
 .animate-heart-pop {
   animation: heartPop 320ms var(--sc-ease-out);
+}
+html[data-theme="liquid-glass"] .animate-heart-pop {
+  animation: heartPop 420ms var(--lg-spring);
 }
 
 .skeleton-shimmer {

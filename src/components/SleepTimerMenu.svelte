@@ -55,9 +55,13 @@
     onclick={() => (open = !open)}
     title={titleText}
     aria-label={t("sleepTimer.title")}
-    class="inline-flex items-center gap-1 rounded-md p-1.5 transition {isActive
-      ? 'text-accent bg-white/[0.08]'
-      : 'text-zinc-400 hover:bg-white/[0.06] hover:text-white'}"
+    class="inline-flex items-center justify-center gap-1 transition {compact
+      ? isActive
+        ? 'h-9 min-w-9 rounded-full px-2 text-accent'
+        : 'h-9 w-9 rounded-full text-zinc-100 hover:text-white'
+      : isActive
+        ? 'rounded-md p-1.5 text-accent bg-white/[0.08]'
+        : 'rounded-md p-1.5 text-zinc-400 hover:bg-white/[0.06] hover:text-white'}"
   >
     <Moon class={compact ? "h-4 w-4" : "h-[18px] w-[18px]"} />
     {#if badgeText}
@@ -70,7 +74,7 @@
   {#if open}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div
-      class="bodo-modal animate-view-enter absolute right-0 z-50 w-56 overflow-hidden rounded-2xl border border-white/[0.12] p-1.5 shadow-2xl {placement ===
+      class="bodo-modal animate-menu-pop absolute right-0 z-50 w-56 overflow-hidden rounded-2xl border border-white/[0.12] p-1.5 shadow-2xl {placement ===
       'top'
         ? 'bottom-full mb-2.5'
         : 'top-full mt-2'}"

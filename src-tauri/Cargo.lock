@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "bodo"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "getrandom 0.2.17",
  "lofty",

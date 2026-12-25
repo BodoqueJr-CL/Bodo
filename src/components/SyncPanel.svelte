@@ -347,17 +347,12 @@
       type="button"
       role="switch"
       aria-checked={checked}
+      data-checked={checked ? "true" : "false"}
       aria-label={label}
       onclick={() => onChange(!checked)}
-      class="relative h-6 w-11 shrink-0 rounded-full transition-colors duration-200 {checked
-        ? 'bg-accent'
-        : 'bg-white/[0.14] hover:bg-white/[0.2]'}"
+      class="bodo-switch"
     >
-      <span
-        class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] {checked
-          ? 'translate-x-5'
-          : 'translate-x-0'}"
-      ></span>
+      <span class="bodo-switch-thumb"></span>
     </button>
   </div>
 {/snippet}

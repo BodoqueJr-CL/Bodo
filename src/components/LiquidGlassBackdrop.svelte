@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { APP_THEME_PRESETS, normalizeHex, safeCssUrl } from "../services/colorUtils";
   import {
     LiquidGlassEngine,
@@ -109,20 +110,34 @@
   // Dual-layer smooth crossfade for CSS WebGL-fallback mode
   $effect(() => {
     const next = fallbackArt;
-    if (next === fallbackCurrArt) return;
-    if (fallbackCurrArt) {
-      fallbackPrevArt = fallbackCurrArt;
-    }
-    fallbackCurrArt = next;
-    if (!next) {
+    const current = untrack(() => fallbackCurrArt);
+    if (next === current) return;
+
+    untrack(() => {
+      if (!current) {
+        fallbackPrevArt = undefined;
+        fallbackCurrArt = next;
+        fallbackArtVisible = Boolean(next);
+        return;
+      }
+      fallbackPrevArt = current;
+      fallbackCurrArt = next;
       fallbackArtVisible = false;
-      return;
-    }
-    fallbackArtVisible = false;
-    const raf = requestAnimationFrame(() => {
-      fallbackArtVisible = true;
     });
-    return () => cancelAnimationFrame(raf);
+
+    if (!next || !current) return;
+
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        fallbackArtVisible = true;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
   });
 
   // Initialize WebGL2 engine once while mounted (re-run on context restore)

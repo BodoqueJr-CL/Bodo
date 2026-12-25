@@ -83,7 +83,8 @@
     const total = tracks.length;
     const stride = rowStride;
     if (!shouldVirtualize || !listBodyEl || !containerEl) return;
-    const scrollParent = containerEl.closest("main");
+    const scrollParent =
+      containerEl.closest(".bodo-main-scroll") ?? containerEl.closest("main");
     if (!scrollParent) return;
 
     let rafId: number | null = null;
