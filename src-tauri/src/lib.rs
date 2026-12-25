@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use std::time::Duration;
 
-use external_import::{ExternalImportState, SpotifyCredentialsStatus};
+use external_import::ExternalImportState;
 use serde::Serialize;
 use soundcloud::{
     HomeFeed, ResolvedResource, SearchResults, SoundCloudState, StreamResult, TrackPayload,
@@ -179,27 +179,6 @@ async fn clear_audio_cache(
     ytdlp_state: tauri::State<'_, Arc<YtDlpState>>,
 ) -> Result<AudioCacheInfo, String> {
     ytdlp_state.clear_audio_cache(&app).await
-}
-
-#[tauri::command]
-async fn get_spotify_credentials_status(
-    app: tauri::AppHandle,
-    ext_state: tauri::State<'_, Arc<ExternalImportState>>,
-) -> Result<SpotifyCredentialsStatus, String> {
-    Ok(ext_state.get_status(&app).await)
-}
-
-#[tauri::command]
-async fn set_spotify_credentials(
-    app: tauri::AppHandle,
-    sc_state: tauri::State<'_, Arc<SoundCloudState>>,
-    ext_state: tauri::State<'_, Arc<ExternalImportState>>,
-    client_id: String,
-    client_secret: String,
-) -> Result<SpotifyCredentialsStatus, String> {
-    ext_state
-        .set_credentials(&app, sc_state.http_client(), client_id, client_secret)
-        .await
 }
 
 #[tauri::command]
@@ -883,8 +862,6 @@ pub fn run() {
             sync_windows_audio_session,
             get_audio_cache_info,
             clear_audio_cache,
-            get_spotify_credentials_status,
-            set_spotify_credentials,
             resolve_track_stream,
             import_local_audio,
             get_track_lyrics,

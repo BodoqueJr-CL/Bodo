@@ -14,7 +14,6 @@ import {
   getAudioCacheInfo,
   getHomeFeed,
   getLaunchAtStartup,
-  getSpotifyCredentialsStatus,
   getStorageInfo,
   getTrackLyrics,
   getYtDlpStatus,
@@ -28,7 +27,6 @@ import {
   searchSoundCloud,
   setCloseToTray,
   setLaunchAtStartup,
-  setSpotifyCredentials,
   setTrayLabels,
   setWindowDecorations,
 } from "../services/soundcloud";
@@ -99,7 +97,6 @@ import {
   type RepeatMode,
   type SearchResults,
   type SettingsTab,
-  type SpotifyCredentialsStatus,
   type StorageInfo,
   type SyncConfig,
   type SyncIncomingEvent,
@@ -135,8 +132,6 @@ interface PlayerState {
   settings: AppSettings;
   dynamicAccentColor: string | null;
   appInfo: AppInfo | null;
-  spotifyApiStatus: SpotifyCredentialsStatus | null;
-  isSavingSpotifyApi: boolean;
   isYouTubeIframeActive: boolean;
   ytDlpStatus: YtDlpStatus | null;
   isUpdatingYtDlp: boolean;
@@ -297,7 +292,6 @@ interface PlayerState {
   toggleLaunchAtStartup: (enabled: boolean) => Promise<void>;
   resetSettings: () => void;
   clearHistory: () => void;
-  saveSpotifyCredentials: (clientId: string, clientSecret: string) => Promise<boolean>;
   refreshYtDlpStatus: () => Promise<void>;
   installOrUpdateYtDlp: () => Promise<void>;
   refreshAudioCacheInfo: () => Promise<void>;
@@ -674,8 +668,6 @@ export const usePlayerStore = create<PlayerState>()(
       settings: { ...DEFAULT_SETTINGS },
       dynamicAccentColor: null,
       appInfo: null,
-      spotifyApiStatus: null,
-      isSavingSpotifyApi: false,
       isYouTubeIframeActive: false,
       ytDlpStatus: null,
       isUpdatingYtDlp: false,
@@ -2226,10 +2218,6 @@ export const usePlayerStore = create<PlayerState>()(
           }, 6000);
         }
 
-        void getSpotifyCredentialsStatus()
-          .then((status) => set({ spotifyApiStatus: status }))
-          .catch(() => {});
-
         void getYtDlpStatus()
           .then((status) => set({ ytDlpStatus: status }))
           .catch(() => {});
@@ -2332,28 +2320,6 @@ export const usePlayerStore = create<PlayerState>()(
         const lang = resolveLanguage(get().settings.language);
         set({ history: [] });
         get().showToast(translate(lang, "toast.historyCleared"), "info");
-      },
-
-      saveSpotifyCredentials: async (clientId, clientSecret) => {
-        set({ isSavingSpotifyApi: true });
-        try {
-          const status = await setSpotifyCredentials(clientId, clientSecret);
-          set({ spotifyApiStatus: status, isSavingSpotifyApi: false });
-          get().showToast(
-            status.configured
-              ? "Spotify API conectada · playlists completas (+100) habilitadas"
-              : "Credenciales de Spotify eliminadas",
-            "success",
-          );
-          return true;
-        } catch (error) {
-          set({ isSavingSpotifyApi: false });
-          get().showToast(
-            formatErrorMessage(error, "No se pudieron validar las credenciales de Spotify."),
-            "error",
-          );
-          return false;
-        }
       },
 
       refreshYtDlpStatus: async () => {

@@ -10,7 +10,6 @@ import type {
   ResolvedResource,
   SearchResults,
   SkipSegment,
-  SpotifyCredentialsStatus,
   StorageInfo,
   StreamResult,
   Track,
@@ -175,20 +174,6 @@ export async function getAudioCacheInfo(): Promise<AudioCacheInfo> {
 
 export async function clearAudioCache(): Promise<AudioCacheInfo> {
   return invoke<AudioCacheInfo>("clear_audio_cache");
-}
-
-export async function getSpotifyCredentialsStatus(): Promise<SpotifyCredentialsStatus> {
-  return invoke<SpotifyCredentialsStatus>("get_spotify_credentials_status");
-}
-
-export async function setSpotifyCredentials(
-  clientId: string,
-  clientSecret: string,
-): Promise<SpotifyCredentialsStatus> {
-  return invoke<SpotifyCredentialsStatus>("set_spotify_credentials", {
-    clientId,
-    clientSecret,
-  });
 }
 
 export async function importLocalAudio(paths: string[]): Promise<Track[]> {

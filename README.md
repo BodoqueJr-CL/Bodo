@@ -18,6 +18,9 @@
   <img src="https://img.shields.io/badge/Android-ARM64%20APK-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android" />
   <img src="https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20React-24C8DB?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/MCP-AI%20Ready-10b981?style=flat-square" alt="MCP Server" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="GPL-3.0 License" />
+  </a>
 </p>
 
 ---
@@ -162,6 +165,20 @@ Every release publishes **`Bodo-Setup.exe`** (Windows) and **`Bodo-Android.apk`*
 
 ---
 
+## AI-Assisted Development
+
+Bodo is created and maintained with significant assistance from AI coding agents (code generation, architecture, UI polish, debugging, documentation, and test authoring), directed, tested, and reviewed by **[BodoqueJr-CL](https://github.com/BodoqueJr-CL)**.
+
+---
+
+## Credits & Third-Party Licenses
+
+Bodo builds on open-source software and adapts optical Snell's Law refraction math from [iyinchao/liquid-glass-studio](https://github.com/iyinchao/liquid-glass-studio) (MIT). See **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** for full notices and dependency license summaries.
+
+---
+
 ## License
 
-See repository settings / files for licensing details.
+Bodo is free, open-source software licensed under the **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)**.
+
+See **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** for notices regarding third-party dependencies and adapted code (`iyinchao/liquid-glass-studio`, MIT).

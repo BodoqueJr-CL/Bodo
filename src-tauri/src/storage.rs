@@ -68,12 +68,6 @@ fn migrate_legacy_roaming_once(legacy_dir: &Path, new_dir: &Path) {
         }
     }
 
-    let creds_src = legacy_dir.join("spotify_api.json");
-    let creds_dst = new_dir.join("spotify_api.json");
-    if creds_src.exists() && !creds_dst.exists() {
-        let _ = std::fs::copy(&creds_src, &creds_dst);
-    }
-
     let _ = std::fs::write(&marker, b"1");
 }
 

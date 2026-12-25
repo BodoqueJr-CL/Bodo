@@ -76,11 +76,6 @@ export interface ImportProgress {
   title?: string | null;
 }
 
-export interface SpotifyCredentialsStatus {
-  configured: boolean;
-  clientIdPreview?: string | null;
-}
-
 export interface Playlist {
   id: string;
   name: string;

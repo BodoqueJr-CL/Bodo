@@ -2,12 +2,10 @@ import {
   ArrowLeftRight,
   Bot,
   Check,
-  ChevronDown,
   Cpu,
   FolderOpen,
   HardDrive,
   Info,
-  KeyRound,
   Keyboard,
   Languages,
   Loader2,
@@ -385,11 +383,6 @@ export function SettingsView() {
   const loadHomeFeed = usePlayerStore((state) => state.loadHomeFeed);
 
   const appInfo = usePlayerStore((state) => state.appInfo);
-  const spotifyApiStatus = usePlayerStore((state) => state.spotifyApiStatus);
-  const isSavingSpotifyApi = usePlayerStore((state) => state.isSavingSpotifyApi);
-  const saveSpotifyCredentials = usePlayerStore(
-    (state) => state.saveSpotifyCredentials,
-  );
   const ytDlpStatus = usePlayerStore((state) => state.ytDlpStatus);
   const isUpdatingYtDlp = usePlayerStore((state) => state.isUpdatingYtDlp);
   const installOrUpdateYtDlp = usePlayerStore(
@@ -419,11 +412,6 @@ export function SettingsView() {
   const checkForAppUpdates = usePlayerStore((state) => state.checkForAppUpdates);
   const openUpdateModal = usePlayerStore((state) => state.openUpdateModal);
 
-  const [spotifyClientId, setSpotifyClientId] = useState("");
-  const [spotifyClientSecret, setSpotifyClientSecret] = useState("");
-  const [showSpotifyBackup, setShowSpotifyBackup] = useState(
-    Boolean(spotifyApiStatus?.configured),
-  );
   const [colorChannel, setColorChannel] = useState<"accent" | "bg" | "surface">(
     "accent",
   );
@@ -432,21 +420,6 @@ export function SettingsView() {
     void refreshAudioCacheInfo();
     void refreshStorageInfo();
   }, [refreshAudioCacheInfo, refreshStorageInfo]);
-
-  useEffect(() => {
-    if (spotifyApiStatus?.configured) {
-      setShowSpotifyBackup(true);
-    }
-  }, [spotifyApiStatus?.configured]);
-
-  const handleSaveSpotifyApi = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const ok = await saveSpotifyCredentials(spotifyClientId, spotifyClientSecret);
-    if (ok) {
-      setSpotifyClientId("");
-      setSpotifyClientSecret("");
-    }
-  };
 
   const handleBandChange = (index: number, value: number) => {
     const next = [...settings.eqBands] as [number, number, number, number, number];
@@ -1331,98 +1304,6 @@ export function SettingsView() {
                 </div>
               </SettingCard>
 
-              <SettingCard
-                title={t("settings.spotifyBackupTitle")}
-                subtitle={t("settings.spotifyBackupSubtitle")}
-                right={
-                  <button
-                    type="button"
-                    onClick={() => setShowSpotifyBackup((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-full bg-white/[0.06] px-3 py-1.5 text-[11.5px] font-semibold text-zinc-200 transition hover:bg-white/[0.12]"
-                  >
-                    <span>
-                      {showSpotifyBackup ? t("common.hide") : t("common.configure")}
-                    </span>
-                    <ChevronDown
-                      className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                        showSpotifyBackup ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
-                }
-              >
-                <div className="flex items-center gap-2 text-[12.5px]">
-                  <KeyRound
-                    className={`h-4 w-4 ${
-                      spotifyApiStatus?.configured ? "text-emerald-400" : "text-zinc-500"
-                    }`}
-                  />
-                  {spotifyApiStatus?.configured ? (
-                    <span className="font-semibold text-emerald-300">
-                      {t("settings.spotifyConfigured", {
-                        preview: spotifyApiStatus.clientIdPreview ?? "",
-                      })}
-                    </span>
-                  ) : (
-                    <span className="text-zinc-400">
-                      {t("settings.spotifyNotNeeded")}
-                    </span>
-                  )}
-                </div>
-
-                {showSpotifyBackup && (
-                  <form
-                    onSubmit={(e) => void handleSaveSpotifyApi(e)}
-                    className="mt-4 flex flex-col gap-2.5 border-t border-white/[0.06] pt-4"
-                  >
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <input
-                        type="text"
-                        value={spotifyClientId}
-                        onChange={(e) => setSpotifyClientId(e.target.value)}
-                        placeholder={t("settings.spotifyClientId")}
-                        className="h-10 rounded-xl bg-[#0d0e13] px-3.5 text-[12.5px] text-white placeholder-zinc-500 ring-1 ring-white/10 outline-none focus:ring-emerald-500/60"
-                      />
-                      <input
-                        type="password"
-                        value={spotifyClientSecret}
-                        onChange={(e) => setSpotifyClientSecret(e.target.value)}
-                        placeholder={t("settings.spotifyClientSecret")}
-                        className="h-10 rounded-xl bg-[#0d0e13] px-3.5 text-[12.5px] text-white placeholder-zinc-500 ring-1 ring-white/10 outline-none focus:ring-emerald-500/60"
-                      />
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                      <button
-                        type="submit"
-                        disabled={
-                          isSavingSpotifyApi ||
-                          !spotifyClientId.trim() ||
-                          !spotifyClientSecret.trim()
-                        }
-                        className="bg-accent inline-flex items-center gap-2 rounded-full px-4 py-2 text-[12.5px] font-bold text-white transition active:scale-95 disabled:opacity-50"
-                      >
-                        {isSavingSpotifyApi && (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        )}
-                        {t("settings.spotifySaveVerify")}
-                      </button>
-
-                      {spotifyApiStatus?.configured && (
-                        <button
-                          type="button"
-                          disabled={isSavingSpotifyApi}
-                          onClick={() => void saveSpotifyCredentials("", "")}
-                          className="rounded-full bg-white/[0.06] px-4 py-2 text-[12.5px] font-medium text-zinc-300 transition hover:bg-red-500/15 hover:text-red-300"
-                        >
-                          {t("settings.spotifyRemove")}
-                        </button>
-                      )}
-                    </div>
-                  </form>
-                )}
-              </SettingCard>
-
               {!isAndroid && (
                 <SettingCard
                   title={t("settings.shortcutsTitle")}
@@ -1607,12 +1488,15 @@ export function SettingsView() {
                       {appInfo?.os ?? "Windows"}
                     </span>
                   </div>
-                  <div className="flex justify-between">
+                  <div className="flex justify-between border-b border-white/[0.06] pb-2">
                     <span className="text-zinc-400">{t("common.version")}</span>
                     <span className="font-semibold text-white">
-                      {appInfo?.version ?? "1.1.0"}
+                      {appInfo?.version ?? "1.2.0"}
                     </span>
                   </div>
+                  <p className="text-[12px] leading-relaxed text-zinc-400">
+                    {t("settings.aboutAiNote")}
+                  </p>
                 </div>
               </SettingCard>
             </>

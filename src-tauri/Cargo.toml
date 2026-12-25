@@ -2,7 +2,8 @@
 name = "bodo"
 version = "1.2.0"
 description = "Bodo"
-authors = ["you"]
+authors = ["BodoqueJr-CL"]
+license = "GPL-3.0-only"
 edition = "2024"
 default-run = "Bodo"
 
