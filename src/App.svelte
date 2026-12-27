@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Download, X } from "@lucide/svelte";
+  import { Download, Disc3, Heart, ListPlus, Upload, X } from "@lucide/svelte";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
   import type { Component } from "svelte";
   import MainView from "./components/MainView.svelte";
   import MobileBottomNav from "./components/MobileBottomNav.svelte";
@@ -8,10 +9,69 @@
   import Sidebar from "./components/Sidebar.svelte";
   import TitleBar from "./components/TitleBar.svelte";
   import TopBar from "./components/TopBar.svelte";
+  import { t } from "./i18n/i18n.svelte";
+  import { getBodoWindow } from "./services/androidBridge";
   import { extractDominantArtworkColor } from "./services/colorExtractor";
   import { applyVisualTheme } from "./services/colorUtils";
+  import { resolveThumbnailSrc } from "./services/soundcloud";
+  import { dragState } from "./stores/dragState.svelte";
   import { player } from "./stores/player.svelte";
+  import { isTauriRuntime } from "./stores/storeHelpers";
   import { usePlayerStore } from "./stores/usePlayerStore";
+
+  let isOsDragHover = $state(false);
+
+  const dragTargetPlaylistName = $derived(
+    dragState.hoverPlaylistId
+      ? player.playlists.find((p) => p.id === dragState.hoverPlaylistId)?.name ?? null
+      : null,
+  );
+
+  // Tauri v2 OS file & folder drag-drop (.mp3/.flac/.wav/folders + .lrc)
+  $effect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const type = event.payload.type;
+        if (type === "enter" || type === "over") {
+          isOsDragHover = true;
+        } else if (type === "leave") {
+          isOsDragHover = false;
+        } else if (type === "drop") {
+          isOsDragHover = false;
+          const paths = event.payload.paths ?? [];
+          if (paths.length === 0) return;
+
+          const lrcPaths = paths.filter((p) => p.toLowerCase().endsWith(".lrc"));
+          const audioPaths = paths.filter((p) => !p.toLowerCase().endsWith(".lrc"));
+
+          if (lrcPaths.length > 0 && player.currentTrack) {
+            void player.applyDroppedLrcFile(lrcPaths[0]);
+          }
+          if (audioPaths.length > 0) {
+            const activePl =
+              player.activeView === "playlist"
+                ? player.playlists.find((p) => p.id === player.selectedPlaylistId)
+                : null;
+            const targetId = activePl && !activePl.isImported ? activePl.id : null;
+            void player.importDroppedAudioFiles(audioPaths, targetId);
+          }
+        }
+      })
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  });
 
   // Lazy-loaded heavy overlays & modals (cached once imported so reopen is instant)
   let LiquidGlassComp = $state<Component | null>(null);
@@ -117,7 +177,8 @@
 
   // Android native back button & media session bridge
   $effect(() => {
-    const win = window as unknown as { __bodoHandleBack?: () => boolean };
+    const win = getBodoWindow();
+    if (!win) return;
     win.__bodoHandleBack = () => {
       const store = usePlayerStore.getState();
       if (store.isUpdateModalOpen && !store.isInstallingUpdate) {
@@ -158,10 +219,7 @@
       return false;
     };
 
-    const mediaWin = window as unknown as {
-      __bodoMediaAction?: (action: string, arg?: number | string) => void;
-    };
-    mediaWin.__bodoMediaAction = (action: string, arg?: number | string) => {
+    win.__bodoMediaAction = (action: string, arg?: number | string) => {
       const store = usePlayerStore.getState();
       switch (action) {
         case "play":
@@ -201,7 +259,7 @@
 
     return () => {
       delete win.__bodoHandleBack;
-      delete mediaWin.__bodoMediaAction;
+      delete win.__bodoMediaAction;
     };
   });
 
@@ -343,9 +401,58 @@
     <ExpandedOverlayComp />
   {/if}
 
+  <!-- Overlay al arrastrar archivos desde el sistema -->
+  {#if isOsDragHover}
+    <div class="pointer-events-none fixed inset-0 z-[85] flex items-center justify-center bg-black/55 backdrop-blur-md">
+      <div class="accent-border bodo-surface-elevated flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed px-10 py-8 text-center shadow-2xl">
+        <div class="accent-soft-bg text-accent-soft flex h-16 w-16 items-center justify-center rounded-2xl">
+          <Upload class="h-8 w-8" />
+        </div>
+        <h2 class="text-xl font-bold text-white">{t("dnd.dropTitle")}</h2>
+        <p class="max-w-sm text-[13px] text-zinc-300">{t("dnd.dropSubtitle")}</p>
+      </div>
+    </div>
+  {/if}
+
+  <!-- Pill flotante al arrastrar una canción hacia playlists / Me gusta -->
+  {#if dragState.track}
+    {const dTrack = $derived(dragState.track)}
+    {const dArt = $derived(resolveThumbnailSrc(dTrack.artworkUrl))}
+    <div
+      class="pointer-events-none fixed z-[90] flex max-w-[260px] items-center gap-2.5 rounded-2xl border px-3 py-2 shadow-2xl backdrop-blur-2xl transition-colors {dragState.hoverPlaylistId || dragState.hoverLiked
+        ? 'accent-border bg-[rgba(22,22,28,0.95)]'
+        : 'border-white/15 bg-[rgba(18,18,22,0.92)]'}"
+      style="left: {Math.min(window.innerWidth - 270, dragState.pointerX + 16)}px; top: {Math.min(window.innerHeight - 64, dragState.pointerY + 14)}px;"
+    >
+      <div class="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-800">
+        {#if dArt}
+          <img src={dArt} alt="" class="h-full w-full object-cover" />
+        {:else}
+          <Disc3 class="h-4 w-4 text-zinc-500" />
+        {/if}
+      </div>
+      <div class="min-w-0 flex-1">
+        <p class="truncate text-[12px] font-semibold text-white">{dTrack.title}</p>
+        {#if dragTargetPlaylistName}
+          <p class="text-accent-soft flex items-center gap-1 truncate text-[10.5px] font-semibold">
+            <ListPlus class="h-3 w-3 shrink-0" />
+            {t("dnd.dropToPlaylist", { name: dragTargetPlaylistName })}
+          </p>
+        {:else if dragState.hoverLiked}
+          <p class="text-accent-soft flex items-center gap-1 truncate text-[10.5px] font-semibold">
+            <Heart class="h-3 w-3 shrink-0 fill-current" />
+            {t("dnd.dropToLiked")}
+          </p>
+        {:else}
+          <p class="truncate text-[10.5px] text-zinc-400">{dTrack.artist}</p>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
   <!-- Indicador flotante de descarga -->
   {#if player.downloadProgress?.active}
-    {@const dp = player.downloadProgress}
+    {const dp = $derived(player.downloadProgress)}
     <div
       class="bodo-modal fixed right-3 left-3 md:right-5 md:left-auto z-50 flex w-auto md:w-72 flex-col gap-1.5 rounded-xl border border-white/[0.12] px-3.5 py-2.5 shadow-2xl backdrop-blur-xl {player.toast
         ? 'bottom-[190px] md:bottom-[152px]'
@@ -378,7 +485,7 @@
 
   <!-- Notificación toast animada -->
   {#if player.toast}
-    {@const currentToast = player.toast}
+    {const currentToast = $derived(player.toast)}
     {#key currentToast.id}
       <div
         class="animate-toast-in fixed right-3 bottom-[132px] left-3 md:right-5 md:bottom-24 md:left-auto z-50 flex items-center justify-between md:justify-start gap-3 rounded-xl border px-4 py-2.5 text-[13px] font-medium shadow-2xl backdrop-blur-xl {currentToast.tone ===

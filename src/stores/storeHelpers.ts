@@ -1,4 +1,11 @@
-import type { PinnedYouTubeVersion, Track } from "../types/music";
+import { resolveYouTubeAudioStream } from "../services/soundcloud";
+import type {
+  AudioQuality,
+  PinnedYouTubeVersion,
+  Track,
+} from "../types/music";
+
+const prefetchInFlight = new Set<string>();
 
 export interface BackStackEntry {
   track: Track;
@@ -86,4 +93,81 @@ export function formatCountdown(sec: number): string {
     return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   }
   return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+export function prefetchUpcomingTrack(
+  queue: Track[],
+  currentIndex: number,
+  audioQuality: AudioQuality,
+  onResolvedVideoId: (trackId: string, videoId: string) => void,
+) {
+  const upcoming = queue[currentIndex + 1];
+  if (
+    !upcoming ||
+    upcoming.isLocal ||
+    !(
+      upcoming.sourcePlatform === "spotify" ||
+      upcoming.sourcePlatform === "youtube" ||
+      Boolean(upcoming.youtubeVideoId)
+    )
+  ) {
+    return;
+  }
+  const key = `${upcoming.id}:${audioQuality}`;
+  if (prefetchInFlight.has(key)) return;
+  prefetchInFlight.add(key);
+  void resolveYouTubeAudioStream(
+    upcoming.title,
+    upcoming.artist,
+    upcoming.durationMs,
+    upcoming.youtubeVideoId ?? null,
+    audioQuality,
+    false,
+  )
+    .then((result) => {
+      if (result.videoId) {
+        onResolvedVideoId(upcoming.id, result.videoId);
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      prefetchInFlight.delete(key);
+    });
+}
+
+export function preserveCachedYouTubeIds(
+  incoming: Track[],
+  existing?: Track[],
+  pinnedMap?: Record<string, PinnedYouTubeVersion>,
+): Track[] {
+  const cached = new Map<string, { videoId: string; pinned?: boolean }>();
+  if (existing) {
+    for (const t of existing) {
+      if (t.youtubeVideoId) {
+        cached.set(t.id, {
+          videoId: t.youtubeVideoId,
+          pinned: t.youtubeVideoPinned,
+        });
+      }
+    }
+  }
+  return incoming.map((t) => {
+    const pinned = pinnedMap?.[t.id];
+    if (pinned?.videoId) {
+      return {
+        ...t,
+        youtubeVideoId: pinned.videoId,
+        youtubeVideoPinned: true,
+      };
+    }
+    if (t.youtubeVideoId) return t;
+    const entry = cached.get(t.id);
+    return entry
+      ? {
+          ...t,
+          youtubeVideoId: entry.videoId,
+          youtubeVideoPinned: entry.pinned,
+        }
+      : t;
+  });
 }

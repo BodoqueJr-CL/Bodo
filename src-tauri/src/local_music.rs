@@ -146,6 +146,7 @@ pub fn parse_local_audio_file(path: &Path, covers_dir: &Path) -> Result<TrackPay
 
     let mut title = fallback_title;
     let mut artist = fallback_artist;
+    let mut album: Option<String> = None;
     let mut duration_ms: u64 = 0;
     let mut artwork_url: Option<String> = None;
     let mut detected_type: Option<FileType> = None;
@@ -171,8 +172,11 @@ pub fn parse_local_audio_file(path: &Path, covers_dir: &Path) -> Result<TrackPay
             if let Some(a) = tag.artist().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
                 artist = a;
             }
-            if let Some(picture) = tag.pictures().first() {
-                if fs::create_dir_all(covers_dir).is_ok() {
+            if let Some(al) = tag.album().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                album = Some(al);
+            }
+            if let Some(picture) = tag.pictures().first()
+                && fs::create_dir_all(covers_dir).is_ok() {
                     let ext = extension_for_mime(picture.mime_type());
                     let cover_path = covers_dir.join(format!("{id_hash}.{ext}"));
                     if !cover_path.exists() {
@@ -182,7 +186,6 @@ pub fn parse_local_audio_file(path: &Path, covers_dir: &Path) -> Result<TrackPay
                         artwork_url = Some(clean_canonical_path(&cover_path));
                     }
                 }
-            }
         }
     }
 
@@ -199,6 +202,7 @@ pub fn parse_local_audio_file(path: &Path, covers_dir: &Path) -> Result<TrackPay
         id: format!("local-{id_hash}"),
         title,
         artist,
+        album,
         artist_verified: false,
         artwork_url,
         duration_ms,

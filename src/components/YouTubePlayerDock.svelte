@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Maximize2, Minimize2, PlaySquare } from "@lucide/svelte";
+  import { t } from "../i18n/i18n.svelte";
   import { player } from "../stores/player.svelte";
 
   let compact = $state(false);
@@ -17,14 +18,14 @@
       <PlaySquare class="h-3.5 w-3.5 shrink-0 text-red-500" />
       <span class="truncate">
         {player.currentTrack?.sourcePlatform === "spotify"
-          ? "Spotify vía YouTube"
+          ? t("ytDock.spotifyViaYoutube")
           : "YouTube Player"}
       </span>
     </span>
     <button
       type="button"
       onclick={() => (compact = !compact)}
-      title={compact ? "Ampliar mini-reproductor" : "Reducir mini-reproductor"}
+      title={compact ? t("ytDock.expand") : t("ytDock.collapse")}
       class="rounded p-0.5 text-zinc-400 transition hover:bg-white/10 hover:text-white"
     >
       {#if compact}

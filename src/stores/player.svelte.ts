@@ -42,6 +42,20 @@ class PlayerReactiveBridge {
   isSearching = $state.raw(init.isSearching);
   searchError = $state.raw(init.searchError);
 
+  // Discovery & Artist profile
+  activeArtistProfile = $state.raw(init.activeArtistProfile);
+  isLoadingArtist = $state.raw(init.isLoadingArtist);
+  artistError = $state.raw(init.artistError);
+  selectedHomeGenre = $state.raw(init.selectedHomeGenre);
+  homeGenreCache = $state.raw(init.homeGenreCache);
+  isLoadingHomeGenre = $state.raw(init.isLoadingHomeGenre);
+  personalizedSeedArtist = $state.raw(init.personalizedSeedArtist);
+  personalizedResults = $state.raw(init.personalizedResults);
+  isLoadingPersonalized = $state.raw(init.isLoadingPersonalized);
+
+  // Listening Stats
+  listeningStats = $state.raw(init.listeningStats);
+
   // Home feed
   homeSections = $state.raw(init.homeSections);
   isLoadingHome = $state.raw(init.isLoadingHome);
@@ -131,6 +145,7 @@ class PlayerReactiveBridge {
   setTrackLyricOffset = init.setTrackLyricOffset;
   attachCustomLrc = init.attachCustomLrc;
   clearCustomLrc = init.clearCustomLrc;
+  applyDroppedLrcFile = init.applyDroppedLrcFile;
   toggleLyricsPanel = init.toggleLyricsPanel;
   setConnectModalOpen = init.setConnectModalOpen;
   updateSyncConfig = init.updateSyncConfig;
@@ -195,6 +210,13 @@ class PlayerReactiveBridge {
   runSearch = init.runSearch;
   importFromUrl = init.importFromUrl;
   importLocalFilesToLibrary = init.importLocalFilesToLibrary;
+  importDroppedAudioFiles = init.importDroppedAudioFiles;
+  openArtistProfile = init.openArtistProfile;
+  openArtistByName = init.openArtistByName;
+  selectHomeGenre = init.selectHomeGenre;
+  loadPersonalizedDiscovery = init.loadPersonalizedDiscovery;
+  recordListenProgress = init.recordListenProgress;
+  resetListeningStats = init.resetListeningStats;
   removeLocalTrack = init.removeLocalTrack;
   openRemotePlaylistCard = init.openRemotePlaylistCard;
   playRemotePlaylistCard = init.playRemotePlaylistCard;

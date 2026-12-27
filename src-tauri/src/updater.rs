@@ -149,11 +149,10 @@ fn extract_numeric_parts(suffix: &str) -> Vec<u64> {
             cur.clear();
         }
     }
-    if !cur.is_empty() {
-        if let Ok(n) = cur.parse::<u64>() {
+    if !cur.is_empty()
+        && let Ok(n) = cur.parse::<u64>() {
             nums.push(n);
         }
-    }
     if nums.is_empty() {
         nums.push(0);
     }
@@ -383,11 +382,11 @@ fn emit_progress(
     total_bytes: u64,
     message: &str,
 ) {
-    let percent = if total_bytes > 0 {
-        ((downloaded_bytes.saturating_mul(100)) / total_bytes).min(100) as u8
-    } else {
-        0
-    };
+    let percent = downloaded_bytes
+        .saturating_mul(100)
+        .checked_div(total_bytes)
+        .unwrap_or(0)
+        .min(100) as u8;
     let _ = app.emit(
         "update-progress",
         UpdateProgressEvent {
@@ -695,10 +694,10 @@ pub async fn download_and_prepare_update(
             tokio::time::sleep(Duration::from_millis(450)).await;
             app_exit.exit(0);
         });
-        return Ok(UpdateInstallResult {
+        Ok(UpdateInstallResult {
             action: "restart_required".to_string(),
             file_path: final_path.to_string_lossy().into_owned(),
-        });
+        })
     }
 
     #[cfg(not(any(target_os = "android", target_os = "windows")))]

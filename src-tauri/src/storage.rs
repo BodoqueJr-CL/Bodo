@@ -193,7 +193,7 @@ pub fn open_storage_folder(app: &AppHandle) -> Result<(), String> {
             .arg(&clean)
             .spawn()
             .map_err(|e| format!("No se pudo abrir la carpeta: {e}"))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(target_os = "windows"))]
     {

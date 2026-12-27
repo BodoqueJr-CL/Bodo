@@ -95,11 +95,10 @@ impl LyricsState {
 
     async fn put_cached(&self, key: String, val: Option<LyricsResult>) {
         let mut guard = self.cache.write().await;
-        if guard.len() >= MAX_LYRICS_CACHE_ENTRIES && !guard.contains_key(&key) {
-            if let Some(first_key) = guard.keys().next().cloned() {
+        if guard.len() >= MAX_LYRICS_CACHE_ENTRIES && !guard.contains_key(&key)
+            && let Some(first_key) = guard.keys().next().cloned() {
                 guard.remove(&first_key);
             }
-        }
         guard.insert(key, val);
     }
 }
@@ -156,7 +155,9 @@ fn parse_enhanced_words(
     let mut cursor = 0usize;
 
     for cap in ENHANCED_TAG_RE.captures_iter(raw_text) {
-        let m = cap.get(0).unwrap();
+        let Some(m) = cap.get(0) else {
+            continue;
+        };
         let segment = raw_text[cursor..m.start()].trim();
         let next_ts = parse_timestamp(&cap[1]).unwrap_or(current_start);
 
@@ -250,11 +251,10 @@ pub fn parse_lrc(raw: &str) -> (bool, bool, Vec<LyricLine>) {
                 stamps.push(ms);
             } else if is_metadata_tag(tag) {
                 had_metadata = true;
-                if let Some((k, v)) = tag.split_once(':') {
-                    if k.trim().eq_ignore_ascii_case("offset") {
+                if let Some((k, v)) = tag.split_once(':')
+                    && k.trim().eq_ignore_ascii_case("offset") {
                         offset_ms = v.trim().trim_start_matches('+').parse().unwrap_or(0);
                     }
-                }
             } else {
                 break;
             }
@@ -318,18 +318,15 @@ pub fn parse_lrc(raw: &str) -> (bool, bool, Vec<LyricLine>) {
             let len = lines.len();
             for i in 0..len {
                 let next_line_ts = lines[i + 1..].iter().find_map(|l| l.time_ms);
-                if let Some(words) = lines[i].words.as_mut() {
-                    if let Some(last) = words.last_mut() {
-                        if last.end_ms.is_none() {
-                            if let Some(nt) = next_line_ts {
+                if let Some(words) = lines[i].words.as_mut()
+                    && let Some(last) = words.last_mut()
+                        && last.end_ms.is_none()
+                            && let Some(nt) = next_line_ts {
                                 let capped = nt.saturating_sub(100);
                                 if capped > last.time_ms {
                                     last.end_ms = Some(capped.min(last.time_ms + 2600));
                                 }
                             }
-                        }
-                    }
-                }
             }
         }
 
@@ -397,19 +394,18 @@ pub fn find_sidecar(audio_path: &Path) -> Option<PathBuf> {
 fn embedded_lyrics(path: &Path) -> Option<String> {
     let tagged = Probe::open(path).ok()?.read().ok()?;
     for tag in tagged.tags() {
-        if let Some(text) = tag.get_string(&ItemKey::Lyrics) {
-            if !text.trim().is_empty() {
+        if let Some(text) = tag.get_string(&ItemKey::Lyrics)
+            && !text.trim().is_empty() {
                 return Some(text.to_string());
             }
-        }
     }
     None
 }
 
 fn local_lyrics(audio_path: &Path) -> Option<LyricsResult> {
-    if let Some(side) = find_sidecar(audio_path) {
-        if let Some(raw) = read_text_file(&side) {
-            if let Some(res) = build_result(
+    if let Some(side) = find_sidecar(audio_path)
+        && let Some(raw) = read_text_file(&side)
+            && let Some(res) = build_result(
                 &raw,
                 "sidecar",
                 Some(side.to_string_lossy().to_string()),
@@ -419,26 +415,11 @@ fn local_lyrics(audio_path: &Path) -> Option<LyricsResult> {
             ) {
                 return Some(res);
             }
-        }
-    }
     let raw = embedded_lyrics(audio_path)?;
     build_result(&raw, "embedded", None, None, None, None)
 }
 
-fn fold_accents_and_lower(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            'á' | 'à' | 'ä' | 'â' | 'ã' | 'å' | 'Á' | 'À' | 'Ä' | 'Â' | 'Ã' | 'Å' => 'a',
-            'é' | 'è' | 'ë' | 'ê' | 'É' | 'È' | 'Ë' | 'Ê' => 'e',
-            'í' | 'ì' | 'ï' | 'î' | 'Í' | 'Ì' | 'Ï' | 'Î' => 'i',
-            'ó' | 'ò' | 'ö' | 'ô' | 'õ' | 'Ó' | 'Ò' | 'Ö' | 'Ô' | 'Õ' => 'o',
-            'ú' | 'ù' | 'ü' | 'û' | 'Ú' | 'Ù' | 'Ü' | 'Û' => 'u',
-            'ñ' | 'Ñ' => 'n',
-            'ç' | 'Ç' => 'c',
-            _ => c.to_ascii_lowercase(),
-        })
-        .collect()
-}
+use crate::external_import::fold_accents as fold_accents_and_lower;
 
 fn tokenize(s: &str) -> Vec<String> {
     fold_accents_and_lower(s)
@@ -634,11 +615,10 @@ fn lyrics_from_entry(entry: &Value) -> Option<LyricsResult> {
         .and_then(Value::as_str)
         .map(str::to_string);
 
-    if let Some(s) = entry.get("syncedLyrics").and_then(Value::as_str) {
-        if let Some(r) = build_result(s, "online", None, lrclib_id, track_name.clone(), artist_name.clone()) {
+    if let Some(s) = entry.get("syncedLyrics").and_then(Value::as_str)
+        && let Some(r) = build_result(s, "online", None, lrclib_id, track_name.clone(), artist_name.clone()) {
             return Some(r);
         }
-    }
     let plain = entry.get("plainLyrics").and_then(Value::as_str)?;
     build_result(plain, "online", None, lrclib_id, track_name, artist_name)
 }
@@ -851,11 +831,10 @@ async fn online_lyrics(
     if !clean_t.is_empty() && !clean_a.is_empty() {
         pairs.push((clean_a.clone(), clean_t.clone()));
     }
-    if let Some((split_a, split_t)) = split_combined_title(raw_t) {
-        if !pairs.iter().any(|(a, t)| a == &split_a && t == &split_t) {
+    if let Some((split_a, split_t)) = split_combined_title(raw_t)
+        && !pairs.iter().any(|(a, t)| a == &split_a && t == &split_t) {
             pairs.push((split_a, split_t));
         }
-    }
     if !raw_t.is_empty()
         && !raw_a.is_empty()
         && (raw_t != clean_t || raw_a != clean_a)
@@ -866,11 +845,10 @@ async fn online_lyrics(
 
     // 1. Exact endpoint (fastest & highest precision)
     for (a, t) in &pairs {
-        if let Some(value) = lrclib_get_exact(client, t, a, duration_ms).await {
-            if let Some(res) = lyrics_from_entry(&value) {
+        if let Some(value) = lrclib_get_exact(client, t, a, duration_ms).await
+            && let Some(res) = lyrics_from_entry(&value) {
                 return Some(res);
             }
-        }
     }
 
     // 2. Structured search with smart scoring (title + artist + duration + non-instrumental)
@@ -880,22 +858,20 @@ async fn online_lyrics(
             &[("track_name", t.as_str()), ("artist_name", a.as_str())],
         )
         .await;
-        if let Some(best) = pick_best_lrclib_entry(&entries, t, a, duration_ms) {
-            if let Some(res) = lyrics_from_entry(best) {
+        if let Some(best) = pick_best_lrclib_entry(&entries, t, a, duration_ms)
+            && let Some(res) = lyrics_from_entry(best) {
                 return Some(res);
             }
-        }
     }
 
     // 3. Fuzzy combined `q=` fallback (catches accented/reordered names & YouTube metadata)
     for (a, t) in &pairs {
         let combined = format!("{a} {t}");
         let entries = lrclib_search_raw(client, &[("q", combined.as_str())]).await;
-        if let Some(best) = pick_best_lrclib_entry(&entries, t, a, duration_ms) {
-            if let Some(res) = lyrics_from_entry(best) {
+        if let Some(best) = pick_best_lrclib_entry(&entries, t, a, duration_ms)
+            && let Some(res) = lyrics_from_entry(best) {
                 return Some(res);
             }
-        }
     }
 
     None
@@ -935,9 +911,9 @@ pub async fn resolve_lyrics(
         let size_ok = fs::metadata(&p)
             .map(|m| m.is_file() && m.len() <= 2 * 1024 * 1024)
             .unwrap_or(false);
-        if valid_ext && size_ok {
-            if let Some(raw) = read_text_file(&p) {
-                if let Some(res) = build_result(
+        if valid_ext && size_ok
+            && let Some(raw) = read_text_file(&p)
+                && let Some(res) = build_result(
                     &raw,
                     "custom",
                     Some(p.to_string_lossy().to_string()),
@@ -947,8 +923,6 @@ pub async fn resolve_lyrics(
                 ) {
                     return Some(res);
                 }
-            }
-        }
     }
 
     if let Some(local) = local_path.filter(|p| !p.trim().is_empty()) {
@@ -963,11 +937,10 @@ pub async fn resolve_lyrics(
     }
 
     let key = cache_key(&title, &artist, duration_ms, pinned_lrclib_id);
-    if !force_refresh {
-        if let Some(cached) = state.get_cached(&key).await {
+    if !force_refresh
+        && let Some(cached) = state.get_cached(&key).await {
             return cached;
         }
-    }
 
     let fetched = if let Some(id) = pinned_lrclib_id {
         match fetch_lyrics_by_lrclib_id(client, id).await {

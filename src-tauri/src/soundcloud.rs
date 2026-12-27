@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use regex::Regex;
@@ -10,6 +11,13 @@ use tokio::sync::RwLock;
 const USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const API_BASE: &str = "https://api-v2.soundcloud.com";
+
+static SOUNDCLOUD_SCRIPT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"https://a-v2\.sndcdn\.com/assets/[^"]+\.js"#).expect("valid script regex")
+});
+static SOUNDCLOUD_CLIENT_ID_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"client_id:"([a-zA-Z0-9]{20,40})""#).expect("valid client_id regex")
+});
 
 pub struct SoundCloudState {
     client: Client,
@@ -60,12 +68,10 @@ impl SoundCloudState {
             .await
             .map_err(|e| format!("Error leyendo respuesta de SoundCloud: {e}"))?;
 
-        let script_re = Regex::new(r#"https://a-v2\.sndcdn\.com/assets/[^"]+\.js"#)
-            .map_err(|e| e.to_string())?;
-        let client_id_re =
-            Regex::new(r#"client_id:"([a-zA-Z0-9]{20,40})""#).map_err(|e| e.to_string())?;
-
-        let scripts: Vec<&str> = script_re.find_iter(&html).map(|m| m.as_str()).collect();
+        let scripts: Vec<&str> = SOUNDCLOUD_SCRIPT_RE
+            .find_iter(&html)
+            .map(|m| m.as_str())
+            .collect();
         if scripts.is_empty() {
             return Err("No se encontraron scripts públicos de SoundCloud.".to_string());
         }
@@ -77,11 +83,10 @@ impl SoundCloudState {
             let Ok(js) = resp.text().await else {
                 continue;
             };
-            if let Some(caps) = client_id_re.captures(&js) {
-                if let Some(matched) = caps.get(1) {
+            if let Some(caps) = SOUNDCLOUD_CLIENT_ID_RE.captures(&js)
+                && let Some(matched) = caps.get(1) {
                     return Ok(matched.as_str().to_string());
                 }
-            }
         }
 
         Err("No se pudo obtener el client_id público de SoundCloud.".to_string())
@@ -135,8 +140,7 @@ impl SoundCloudState {
                 &[("limit", "8".to_string())],
             )
             .await
-        {
-            if let Some(collection) = json.get("collection").and_then(Value::as_array) {
+            && let Some(collection) = json.get("collection").and_then(Value::as_array) {
                 for (idx, entry) in collection.iter().enumerate() {
                     let raw_title = entry
                         .get("title")
@@ -169,7 +173,6 @@ impl SoundCloudState {
                     }
                 }
             }
-        }
 
         if sections.len() < 2 {
             let fallbacks = [
@@ -180,15 +183,14 @@ impl SoundCloudState {
                 if sections.len() >= 2 {
                     break;
                 }
-                if let Ok(playlists) = self.search_playlists(query, 10).await {
-                    if playlists.len() >= 3 {
+                if let Ok(playlists) = self.search_playlists(query, 10).await
+                    && playlists.len() >= 3 {
                         sections.push(HomeSection {
                             id: id.to_string(),
                             title: title.to_string(),
                             items: playlists,
                         });
                     }
-                }
             }
         }
 
@@ -233,33 +235,175 @@ impl SoundCloudState {
         Ok(playlists)
     }
 
+    pub async fn search_users(&self, query: &str, limit: u32) -> Result<Vec<ArtistSummary>, String> {
+        let json = self
+            .get_json_with_auth(
+                &format!("{API_BASE}/search/users"),
+                &[("q", query.to_string()), ("limit", limit.to_string())],
+            )
+            .await?;
+
+        let artists = json
+            .get("collection")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(parse_artist_summary).collect::<Vec<_>>())
+            .unwrap_or_default();
+
+        Ok(artists)
+    }
+
+    pub async fn fetch_artist_profile(
+        &self,
+        artist_id: Option<&str>,
+        permalink_url: Option<&str>,
+        query_name: Option<&str>,
+    ) -> Result<ArtistProfile, String> {
+        let clean_id = artist_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()));
+
+        let user_json = if let Some(id) = clean_id {
+            self.get_json_with_auth(&format!("{API_BASE}/users/{id}"), &[])
+                .await?
+        } else if let Some(raw_url) = permalink_url.map(str::trim).filter(|s| !s.is_empty()) {
+            let canonical = clean_soundcloud_url(raw_url)?;
+            let resolved = self
+                .get_json_with_auth(
+                    &format!("{API_BASE}/resolve"),
+                    &[("url", canonical)],
+                )
+                .await?;
+            let kind = resolved.get("kind").and_then(Value::as_str).unwrap_or("");
+            if kind != "user" {
+                return Err("El enlace no corresponde a un perfil de artista.".to_string());
+            }
+            resolved
+        } else if let Some(name) = query_name.map(str::trim).filter(|s| !s.is_empty()) {
+            let candidates = self.search_users(name, 8).await?;
+            let needle = name.to_lowercase();
+            let best = candidates
+                .iter()
+                .max_by_key(|a| {
+                    let exact_name = a.name.to_lowercase() == needle;
+                    let exact_user = a.username.to_lowercase() == needle;
+                    let contains = a.name.to_lowercase().contains(&needle)
+                        || a.username.to_lowercase().contains(&needle);
+                    let score: u64 = if exact_name || exact_user {
+                        1_000_000_000
+                    } else if contains {
+                        100_000_000
+                    } else {
+                        0
+                    };
+                    let verified_bonus: u64 = if a.verified { 10_000_000 } else { 0 };
+                    let followers = a.followers_count.unwrap_or(0).min(9_999_999);
+                    score + verified_bonus + followers
+                })
+                .ok_or_else(|| format!("No se encontró al artista \"{name}\" en SoundCloud."))?;
+            self.get_json_with_auth(&format!("{API_BASE}/users/{}", best.id), &[])
+                .await?
+        } else {
+            return Err("Falta información para abrir el perfil del artista.".to_string());
+        };
+
+        let artist = parse_artist_summary(&user_json)
+            .ok_or_else(|| "No se pudo leer el perfil del artista.".to_string())?;
+        let description = user_json
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let banner_url = upgrade_artwork_url(
+            user_json
+                .pointer("/visuals/visuals/0/visual_url")
+                .and_then(Value::as_str),
+        );
+
+        let top_url = format!("{API_BASE}/users/{}/toptracks", artist.id);
+        let top_q = [("limit", "15".to_string())];
+        let recent_url = format!("{API_BASE}/users/{}/tracks", artist.id);
+        let recent_q = [("limit", "25".to_string())];
+        let pl_url = format!("{API_BASE}/users/{}/playlists_without_albums", artist.id);
+        let pl_q = [("limit", "12".to_string())];
+
+        let (top_res, recent_res, pl_res) = tokio::join!(
+            self.get_json_with_auth(&top_url, &top_q),
+            self.get_json_with_auth(&recent_url, &recent_q),
+            self.get_json_with_auth(&pl_url, &pl_q),
+        );
+
+        let top_tracks: Vec<TrackPayload> = top_res
+            .ok()
+            .and_then(|j| {
+                j.get("collection")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(parse_track).collect())
+            })
+            .unwrap_or_default();
+
+        let tracks: Vec<TrackPayload> = recent_res
+            .ok()
+            .and_then(|j| {
+                j.get("collection")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(parse_track).collect())
+            })
+            .unwrap_or_default();
+
+        let playlists: Vec<HomePlaylistCard> = pl_res
+            .ok()
+            .and_then(|j| {
+                j.get("collection")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(parse_playlist_card).collect())
+            })
+            .unwrap_or_default();
+
+        Ok(ArtistProfile {
+            artist,
+            description,
+            banner_url,
+            top_tracks,
+            tracks,
+            playlists,
+        })
+    }
+
     pub async fn search(&self, query: &str, limit: u32) -> Result<SearchResults, String> {
         let trimmed = query.trim();
         if trimmed.is_empty() {
             return Ok(SearchResults {
                 tracks: Vec::new(),
                 playlists: Vec::new(),
+                artists: Vec::new(),
             });
         }
 
         let safe_limit = limit.clamp(1, 30);
-        let (tracks_res, playlists_res) = tokio::join!(
+        let (tracks_res, playlists_res, artists_res) = tokio::join!(
             self.search_tracks(trimmed, safe_limit),
             self.search_playlists(trimmed, safe_limit.min(12)),
+            self.search_users(trimmed, safe_limit.min(12)),
         );
 
         let tracks = tracks_res?;
         let playlists = playlists_res.unwrap_or_default();
+        let artists = artists_res.unwrap_or_default();
 
-        Ok(SearchResults { tracks, playlists })
+        Ok(SearchResults {
+            tracks,
+            playlists,
+            artists,
+        })
     }
 
     pub async fn resolve_url(&self, raw_url: &str) -> Result<ResolvedResource, String> {
         let mut canonical = clean_soundcloud_url(raw_url)?;
 
-        if let Ok(parsed) = Url::parse(&canonical) {
-            if let Some(host) = parsed.host_str() {
-                if host == "on.soundcloud.com" || host == "m.soundcloud.com" {
+        if let Ok(parsed) = Url::parse(&canonical)
+            && let Some(host) = parsed.host_str()
+                && (host == "on.soundcloud.com" || host == "m.soundcloud.com") {
                     let resp = self
                         .client
                         .get(&canonical)
@@ -268,8 +412,6 @@ impl SoundCloudState {
                         .map_err(|e| format!("No se pudo expandir el enlace de SoundCloud: {e}"))?;
                     canonical = clean_soundcloud_url(resp.url().as_str())?;
                 }
-            }
-        }
 
         let json = self
             .get_json_with_auth(
@@ -424,14 +566,13 @@ impl SoundCloudState {
         preferred_quality: Option<String>,
     ) -> Result<StreamResult, String> {
         let quality = preferred_quality.as_deref();
-        if !transcodings.is_empty() {
-            if let Ok(stream) = self
+        if !transcodings.is_empty()
+            && let Ok(stream) = self
                 .try_transcodings(&transcodings, track_authorization.as_deref(), quality)
                 .await
             {
                 return Ok(stream);
             }
-        }
 
         let fresh = self
             .get_json_with_auth(
@@ -470,23 +611,21 @@ impl SoundCloudState {
         let mut last_err = String::from("No se encontró un formato de audio compatible.");
         for tc in ordered {
             let mut query: Vec<(&str, String)> = Vec::new();
-            if let Some(auth) = track_authorization {
-                if !auth.is_empty() {
+            if let Some(auth) = track_authorization
+                && !auth.is_empty() {
                     query.push(("track_authorization", auth.to_string()));
                 }
-            }
 
             match self.get_json_with_auth(&tc.url, &query).await {
                 Ok(json) => {
-                    if let Some(stream_url) = json.get("url").and_then(Value::as_str) {
-                        if !stream_url.is_empty() {
+                    if let Some(stream_url) = json.get("url").and_then(Value::as_str)
+                        && !stream_url.is_empty() {
                             return Ok(StreamResult {
                                 url: stream_url.to_string(),
                                 protocol: tc.protocol.clone(),
                                 mime_type: tc.mime_type.clone(),
                             });
                         }
-                    }
                     last_err = "SoundCloud devolvió una URL de audio vacía.".to_string();
                 }
                 Err(e) => {
@@ -515,6 +654,8 @@ pub struct TrackPayload {
     pub id: String,
     pub title: String,
     pub artist: String,
+    #[serde(default)]
+    pub album: Option<String>,
     pub artist_verified: bool,
     pub artwork_url: Option<String>,
     pub duration_ms: u64,
@@ -590,9 +731,37 @@ pub struct HomeFeed {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ArtistSummary {
+    pub id: String,
+    pub name: String,
+    pub username: String,
+    pub verified: bool,
+    pub avatar_url: Option<String>,
+    pub permalink_url: String,
+    pub followers_count: Option<u64>,
+    pub track_count: Option<u64>,
+    pub city: Option<String>,
+    pub country: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtistProfile {
+    pub artist: ArtistSummary,
+    pub description: Option<String>,
+    pub banner_url: Option<String>,
+    pub top_tracks: Vec<TrackPayload>,
+    pub tracks: Vec<TrackPayload>,
+    pub playlists: Vec<HomePlaylistCard>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SearchResults {
     pub tracks: Vec<TrackPayload>,
     pub playlists: Vec<HomePlaylistCard>,
+    #[serde(default)]
+    pub artists: Vec<ArtistSummary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -759,6 +928,12 @@ fn parse_track(value: &Value) -> Option<TrackPayload> {
         .and_then(|u| u.get("verified"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let album = value
+        .pointer("/publisher_metadata/album_title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
     let artwork_url = upgrade_artwork_url(value.get("artwork_url").and_then(Value::as_str))
         .or_else(|| {
@@ -810,6 +985,7 @@ fn parse_track(value: &Value) -> Option<TrackPayload> {
         id,
         title: title.to_string(),
         artist,
+        album,
         artist_verified,
         artwork_url,
         duration_ms,
@@ -825,6 +1001,60 @@ fn parse_track(value: &Value) -> Option<TrackPayload> {
         bitrate_kbps: None,
         sample_rate_hz: None,
         bit_depth: None,
+    })
+}
+
+pub fn parse_artist_summary(value: &Value) -> Option<ArtistSummary> {
+    let id = extract_string_id(value.get("id"))?;
+    let username = value
+        .get("username")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let permalink_url = value
+        .get("permalink_url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let full_name = value
+        .get("full_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let name = full_name.unwrap_or(&username).to_string();
+    let verified = value
+        .get("verified")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let avatar_url = upgrade_artwork_url(value.get("avatar_url").and_then(Value::as_str));
+    let followers_count = value.get("followers_count").and_then(Value::as_u64);
+    let track_count = value.get("track_count").and_then(Value::as_u64);
+    let city = value
+        .get("city")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let country = value
+        .get("country_code")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    Some(ArtistSummary {
+        id,
+        name,
+        username,
+        verified,
+        avatar_url,
+        permalink_url,
+        followers_count,
+        track_count,
+        city,
+        country,
     })
 }
 
@@ -904,19 +1134,16 @@ pub fn merge_hydrated_tracks(
 ) -> Vec<TrackPayload> {
     let mut result = Vec::with_capacity(raw_tracks.len());
     for raw in raw_tracks {
-        if let Some(parsed) = parse_track(raw) {
-            if !parsed.transcodings.is_empty() {
+        if let Some(parsed) = parse_track(raw)
+            && !parsed.transcodings.is_empty() {
                 result.push(parsed);
                 continue;
             }
-        }
-        if let Some(id) = raw.get("id").and_then(Value::as_u64) {
-            if let Some(hydrated) = hydrated_map.get(&id) {
-                if let Some(parsed) = parse_track(hydrated) {
+        if let Some(id) = raw.get("id").and_then(Value::as_u64)
+            && let Some(hydrated) = hydrated_map.get(&id)
+                && let Some(parsed) = parse_track(hydrated) {
                     result.push(parsed);
                 }
-            }
-        }
     }
     result
 }
@@ -1051,5 +1278,45 @@ mod tests {
         let merged = merge_hydrated_tracks(&raw_tracks, &hydrated);
         let ids: Vec<&str> = merged.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, vec!["1", "2", "3"]);
+    }
+
+    #[test]
+    fn parses_artist_summary_and_upgrades_avatar() {
+        let raw = json!({
+            "id": 424242,
+            "username": "fredagain",
+            "full_name": "Fred again..",
+            "verified": true,
+            "avatar_url": "http://i1.sndcdn.com/avatars-xyz-large.jpg",
+            "permalink_url": "https://soundcloud.com/fredagain",
+            "followers_count": 1250000,
+            "track_count": 58,
+            "city": "London",
+            "country_code": "GB"
+        });
+        let artist = parse_artist_summary(&raw).expect("artist parsed");
+        assert_eq!(artist.id, "424242");
+        assert_eq!(artist.name, "Fred again..");
+        assert_eq!(artist.username, "fredagain");
+        assert!(artist.verified);
+        assert_eq!(
+            artist.avatar_url.as_deref(),
+            Some("https://i1.sndcdn.com/avatars-xyz-t500x500.jpg")
+        );
+        assert_eq!(artist.followers_count, Some(1_250_000));
+        assert_eq!(artist.track_count, Some(58));
+        assert_eq!(artist.city.as_deref(), Some("London"));
+        assert_eq!(artist.country.as_deref(), Some("GB"));
+
+        // Falls back to username when full_name is blank
+        let fallback = json!({
+            "id": "99",
+            "username": "IndieMaker",
+            "full_name": "   ",
+            "permalink_url": "https://soundcloud.com/indiemaker"
+        });
+        let parsed_fb = parse_artist_summary(&fallback).expect("fallback parsed");
+        assert_eq!(parsed_fb.name, "IndieMaker");
+        assert!(!parsed_fb.verified);
     }
 }

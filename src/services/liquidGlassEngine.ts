@@ -1,3 +1,4 @@
+import { clamp } from "../utils/format";
 import { hexToRgb, mixHex } from "./colorUtils";
 
 export interface LiquidGlassPanelRect {
@@ -516,10 +517,6 @@ void main() {
   fragColor = vec4(mix(bgPixel.rgb, outColor.rgb, insideMask), 1.0);
 }
 `;
-
-function clamp(n: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, n));
-}
 
 function compileShader(
   gl: WebGL2RenderingContext,

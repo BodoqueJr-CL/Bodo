@@ -1,7 +1,6 @@
 <script lang="ts">
   import { Disc3, Play } from "@lucide/svelte";
-  import { t } from "../i18n/i18n.svelte";
-  import { formatPlayCount, formatTrackCount } from "../services/soundcloud";
+  import { formatPlayCount, formatTrackCount, t } from "../i18n/i18n.svelte";
   import type { HomePlaylistCard } from "../types/music";
   import VerifiedBadge from "./VerifiedBadge.svelte";
 
@@ -20,7 +19,7 @@
   );
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <article
   onclick={() => onOpen(card)}
   style="--stagger: {Math.min(index, 6)}"

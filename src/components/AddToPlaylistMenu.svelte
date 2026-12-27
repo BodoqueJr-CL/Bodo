@@ -32,7 +32,7 @@
   });
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div bind:this={containerEl} class="relative" onclick={(e) => e.stopPropagation()}>
   <button
     type="button"
@@ -64,7 +64,7 @@
       {#if player.playlists.length > 0}
         <ul class="flex max-h-48 flex-col gap-0.5 overflow-y-auto">
           {#each player.playlists as pl (pl.id)}
-            {@const alreadyIn = pl.tracks.some((tr) => tr.id === track.id)}
+            {const alreadyIn = $derived(pl.tracks.some((tr) => tr.id === track.id))}
             <li>
               <button
                 type="button"

@@ -20,18 +20,20 @@
   import { t } from "../i18n/i18n.svelte";
   import { usesYouTubePlayback } from "../services/audioEngine";
   import {
+    formatCompactNumber,
     formatDuration,
     formatLocalAudioQuality,
     formatLocalAudioTooltip,
-    formatPlayCount,
     getAudioBadgeClasses,
     getTrackAudioFormat,
     resolveMediaSrc,
     resolveThumbnailSrc,
   } from "../services/soundcloud";
   import { player } from "../stores/player.svelte";
+  import { dragState } from "../stores/dragState.svelte";
   import type { Track } from "../types/music";
   import AddToPlaylistMenu from "./AddToPlaylistMenu.svelte";
+  import { portal } from "./attachments";
   import EqualizerBars from "./EqualizerBars.svelte";
   import VerifiedBadge from "./VerifiedBadge.svelte";
 
@@ -51,22 +53,15 @@
     onReorder,
   }: Props = $props();
 
-  function portal(node: HTMLElement) {
-    document.body.appendChild(node);
-    return {
-      destroy() {
-        node.remove();
-      },
-    };
-  }
-
   // Mobile bottom action sheet state
   let sheetTrack = $state<Track | null>(null);
   let sheetPickPlaylist = $state(false);
 
-  // Pointer-based Drag & Drop state
+  // Pointer-based Drag & Drop state (supports reorder + drop onto Sidebar playlists / Liked)
   let dragFromIdx = $state<number | null>(null);
   let dragOverIdx = $state<number | null>(null);
+  let pendingDragIdx = $state<number | null>(null);
+  let pendingDragStart = { x: 0, y: 0 };
   let containerEl = $state<HTMLDivElement | null>(null);
   let listBodyEl = $state<HTMLDivElement | null>(null);
 
@@ -122,32 +117,89 @@
   });
 
   $effect(() => {
-    if (dragFromIdx === null || !onReorder) return;
+    if (dragFromIdx === null && pendingDragIdx === null) return;
 
     const handleMove = (event: PointerEvent) => {
-      if (!containerEl) return;
-      const rows = Array.from(
-        containerEl.querySelectorAll<HTMLElement>("[data-track-idx]"),
-      );
-      let target: number | null = null;
-      for (const el of rows) {
-        const rect = el.getBoundingClientRect();
-        if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
-          target = Number(el.dataset.trackIdx);
-          break;
+      if (dragFromIdx === null && pendingDragIdx !== null) {
+        const dist = Math.hypot(
+          event.clientX - pendingDragStart.x,
+          event.clientY - pendingDragStart.y,
+        );
+        if (dist < 8) return;
+        const tr = tracks[pendingDragIdx];
+        if (!tr) {
+          pendingDragIdx = null;
+          return;
         }
+        dragFromIdx = pendingDragIdx;
+        dragOverIdx = pendingDragIdx;
+        pendingDragIdx = null;
+        dragState.start(tr, event.clientX, event.clientY);
       }
-      if (target !== null && target !== dragOverIdx) {
-        dragOverIdx = target;
+
+      if (dragFromIdx === null) return;
+      const draggedTrack = tracks[dragFromIdx];
+      if (draggedTrack) {
+        dragState.update(event.clientX, event.clientY);
+      }
+
+      if (!containerEl || dragState.hoverPlaylistId || dragState.hoverLiked) {
+        return;
+      }
+
+      // Edge auto-scroll when reordering inside a scrollable playlist
+      if (onReorder) {
+        const scrollParent =
+          containerEl.closest<HTMLElement>(".bodo-main-scroll") ??
+          containerEl.closest<HTMLElement>("main");
+        if (scrollParent) {
+          const sr = scrollParent.getBoundingClientRect();
+          if (event.clientY < sr.top + 48) {
+            scrollParent.scrollTop -= 12;
+          } else if (event.clientY > sr.bottom - 48) {
+            scrollParent.scrollTop += 12;
+          }
+        }
+
+        const rows = Array.from(
+          containerEl.querySelectorAll<HTMLElement>("[data-track-idx]"),
+        );
+        let target: number | null = null;
+        for (const el of rows) {
+          const rect = el.getBoundingClientRect();
+          if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
+            target = Number(el.dataset.trackIdx);
+            break;
+          }
+        }
+        if (target !== null && target !== dragOverIdx) {
+          dragOverIdx = target;
+        }
       }
     };
 
     const handleEnd = () => {
       const from = dragFromIdx;
       const to = dragOverIdx;
-      if (from !== null && to !== null && from !== to) {
+      const hoverPl = dragState.hoverPlaylistId;
+      const hoverLiked = dragState.hoverLiked;
+      const draggedTrack = from !== null ? tracks[from] : null;
+
+      if (draggedTrack && hoverPl) {
+        player.addTrackToPlaylist(hoverPl, draggedTrack);
+      } else if (draggedTrack && hoverLiked) {
+        const alreadyLiked = player.likedTracks.some(
+          (t) => t.id === draggedTrack.id,
+        );
+        if (!alreadyLiked) {
+          player.toggleLikeTrack(draggedTrack);
+        }
+      } else if (onReorder && from !== null && to !== null && from !== to) {
         onReorder(from, to);
       }
+
+      dragState.clear();
+      pendingDragIdx = null;
       dragFromIdx = null;
       dragOverIdx = null;
     };
@@ -221,23 +273,33 @@
       : undefined}
   >
     {#each renderedTracks as track, offset (`${track.id}-${startIdx + offset}`)}
-      {@const idx = startIdx + offset}
-      {@const isCurrent = player.currentTrack?.id === track.id}
-      {@const isLiked = player.likedTracks.some((tr) => tr.id === track.id)}
-      {@const isDownloaded = Boolean(
+      {const idx = $derived(startIdx + offset)}
+      {const isCurrent = $derived(player.currentTrack?.id === track.id)}
+      {const isLiked = $derived(player.likedTracks.some((tr) => tr.id === track.id))}
+      {const isDownloaded = $derived(
+        Boolean(
         !track.isLocal && player.downloadedTracks[track.id],
+      ),
       )}
-      {@const thumbArt = resolveThumbnailSrc(track.artworkUrl)}
-      {@const fullArt = resolveMediaSrc(track.artworkUrl)}
-      {@const isDraggingThis = dragFromIdx === idx}
-      {@const isDropTarget =
-        dragOverIdx === idx && dragFromIdx !== null && dragFromIdx !== idx}
-      {@const insertAfter =
-        isDropTarget && dragFromIdx !== null && dragFromIdx < idx}
+      {const thumbArt = $derived(resolveThumbnailSrc(track.artworkUrl))}
+      {const fullArt = $derived(resolveMediaSrc(track.artworkUrl))}
+      {const isDraggingThis = $derived(dragFromIdx === idx)}
+      {const isDropTarget = $derived(dragOverIdx === idx && dragFromIdx !== null && dragFromIdx !== idx)}
+      {const insertAfter = $derived(isDropTarget && dragFromIdx !== null && dragFromIdx < idx)}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div
         data-track-idx={idx}
-        onclick={() => onPlayTrack(track, idx)}
+        onpointerdown={(e) => {
+          if (e.button !== 0 || e.pointerType !== "mouse") return;
+          const target = e.target as HTMLElement;
+          if (target.closest("button, a, input")) return;
+          pendingDragIdx = idx;
+          pendingDragStart = { x: e.clientX, y: e.clientY };
+        }}
+        onclick={() => {
+          if (dragFromIdx !== null) return;
+          onPlayTrack(track, idx);
+        }}
         style={shouldVirtualize ? `height: ${rowHeight}px;` : undefined}
         class="group relative flex cursor-pointer items-center gap-2.5 sm:gap-3 rounded-xl px-2 sm:px-3 transition-all duration-150 {shouldVirtualize
           ? 'py-0'
@@ -260,6 +322,7 @@
               e.stopPropagation();
               dragFromIdx = idx;
               dragOverIdx = idx;
+              dragState.start(track, e.clientX, e.clientY);
             }}
             title={t("main.dragReorder")}
             class="hidden sm:flex h-6 w-4 shrink-0 cursor-grab items-center justify-center text-zinc-600 opacity-0 transition hover:text-zinc-200 group-hover:opacity-100 active:cursor-grabbing"
@@ -342,7 +405,21 @@
             {/if}
           </div>
           <div class="flex items-center gap-1.5">
-            <p class="truncate text-[12px] text-zinc-400">{track.artist}</p>
+            {#if !track.isLocal}
+              <button
+                type="button"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  void player.openArtistByName(track.artist);
+                }}
+                title={t("artist.openProfile", { artist: track.artist })}
+                class="truncate text-left text-[12px] text-zinc-400 transition hover:text-white hover:underline"
+              >
+                {track.artist}
+              </button>
+            {:else}
+              <p class="truncate text-[12px] text-zinc-400">{track.artist}</p>
+            {/if}
             {#if track.artistVerified}
               <VerifiedBadge class="h-3 w-3 shrink-0" />
             {/if}
@@ -356,7 +433,7 @@
           {track.isLocal
             ? formatLocalAudioQuality(track) || "Original"
             : track.playbackCount
-              ? formatPlayCount(track.playbackCount).replace(" reproducciones", "")
+              ? formatCompactNumber(track.playbackCount)
               : "—"}
         </span>
 
@@ -503,13 +580,13 @@
 
 <!-- Hoja de acciones táctil para móvil (portal a document.body) -->
 {#if sheetTrack}
-  {@const st = sheetTrack}
-  {@const sheetLiked = player.likedTracks.some((tr) => tr.id === st.id)}
-  {@const sheetArt = resolveThumbnailSrc(st.artworkUrl)}
-  {@const sheetPinned = Boolean(player.pinnedYouTubeVersions[st.id])}
+  {const st = $derived(sheetTrack)}
+  {const sheetLiked = $derived(player.likedTracks.some((tr) => tr.id === st.id))}
+  {const sheetArt = $derived(resolveThumbnailSrc(st.artworkUrl))}
+  {const sheetPinned = $derived(Boolean(player.pinnedYouTubeVersions[st.id]))}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div
-    use:portal
+    {@attach portal}
     data-bodo-track-sheet="open"
     class="animate-backdrop-fade fixed inset-0 z-[120] flex items-end justify-center bg-black/70 backdrop-blur-sm sm:hidden"
     onclick={closeSheet}
@@ -565,7 +642,7 @@
           </div>
           <div class="max-h-52 overflow-y-auto">
             {#each player.playlists as pl (pl.id)}
-              {@const alreadyIn = pl.tracks.some((tr) => tr.id === st.id)}
+              {const alreadyIn = $derived(pl.tracks.some((tr) => tr.id === st.id))}
               <button
                 type="button"
                 onclick={() => {

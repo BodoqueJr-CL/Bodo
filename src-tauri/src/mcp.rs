@@ -206,11 +206,10 @@ impl McpState {
 
     pub async fn stop_server(&self) -> McpServerInfo {
         let mut guard = self.running.lock().await;
-        if let Some(mut prev) = guard.take() {
-            if let Some(tx) = prev.shutdown_tx.take() {
+        if let Some(mut prev) = guard.take()
+            && let Some(tx) = prev.shutdown_tx.take() {
                 let _ = tx.send(());
             }
-        }
         drop(guard);
         self.status().await
     }

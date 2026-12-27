@@ -1,25 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { tRuntime } from "../i18n";
 import type {
   DownloadResult,
   IntegrationsStatus,
   Track,
 } from "../types/music";
 
-interface AndroidDownloadBridge {
-  pickDownloadFolder?: () => void;
-  exportDownloadedAudio?: (
-    srcPath: string,
-    displayName: string,
-    mimeType: string,
-    treeUriStr: string,
-  ) => string;
-}
-
-function getAndroidBridge(): AndroidDownloadBridge | undefined {
-  if (typeof window === "undefined") return undefined;
-  return (window as unknown as { BodoNative?: AndroidDownloadBridge }).BodoNative;
-}
+import { getBodoNative, getBodoWindow } from "./androidBridge";
 
 export async function getIntegrationsStatus(): Promise<IntegrationsStatus> {
   return invoke<IntegrationsStatus>("get_integrations_status");
@@ -85,12 +73,10 @@ export async function pickDownloadDestination(
   isAndroid: boolean,
 ): Promise<{ path: string; label: string } | null> {
   if (isAndroid) {
-    const bridge = getAndroidBridge();
-    if (!bridge?.pickDownloadFolder) return null;
+    const bridge = getBodoNative();
+    const win = getBodoWindow();
+    if (!bridge?.pickDownloadFolder || !win) return null;
     return new Promise((resolve) => {
-      const win = window as unknown as {
-        __bodoOnDownloadFolderPicked?: (json: string) => void;
-      };
       win.__bodoOnDownloadFolderPicked = (json: string) => {
         delete win.__bodoOnDownloadFolderPicked;
         try {
@@ -117,7 +103,7 @@ export async function pickDownloadDestination(
   const selected = await open({
     multiple: false,
     directory: true,
-    title: "Elegir carpeta de descargas",
+    title: tRuntime("dialog.pickDownloadFolder"),
   });
   if (!selected || Array.isArray(selected)) return null;
   return { path: selected, label: selected };
@@ -150,7 +136,7 @@ export async function downloadSingleTrack(
   });
 
   if (isAndroid && !result.skipped) {
-    const bridge = getAndroidBridge();
+    const bridge = getBodoNative();
     if (bridge?.exportDownloadedAudio) {
       const treeUri =
         destinationDir && destinationDir.startsWith("content://")

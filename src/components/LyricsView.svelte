@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import {
     ArrowDown,
     Check,
@@ -69,7 +70,13 @@
     const words = line.text.split(/\s+/).filter(Boolean);
     if (words.length === 0) return [];
 
-    const next = lines.slice(idx + 1).find((l) => l.timeMs !== null);
+    let next: LyricLine | undefined;
+    for (let i = idx + 1; i < lines.length; i += 1) {
+      if (lines[i].timeMs !== null) {
+        next = lines[i];
+        break;
+      }
+    }
     const gap = next?.timeMs != null ? next.timeMs - line.timeMs : 4500;
     const sungFor = Math.min(
       Math.max(gap - 120, 480),
@@ -262,7 +269,6 @@
   $effect(() => {
     const currentLyrics = lyrics;
     const playing = player.isPlaying;
-    const elapsed = player.elapsedMs;
     const offset = offsetMs;
 
     if (!currentLyrics?.synced) {
@@ -271,9 +277,9 @@
       return;
     }
 
-    const tick = () => {
+    const update = (fallbackElapsedMs: number) => {
       const liveSec = audioEngine.getCurrentTimeSec();
-      const baseMs = liveSec > 0 ? liveSec * 1000 : elapsed;
+      const baseMs = liveSec > 0 ? liveSec * 1000 : fallbackElapsedMs;
       const effectiveMs = baseMs + offset + 90;
       const nextIdx = findActiveLineIndex(currentLyrics.lines, effectiveMs);
       if (nextIdx !== activeIdxRaw) {
@@ -283,13 +289,19 @@
       syncWordFillsDom(nextIdx, effectiveMs);
     };
 
-    tick();
+    if (!playing) {
+      // Subscribe to elapsedMs while paused so manual seeks refresh immediately
+      update(player.elapsedMs);
+      return;
+    }
 
-    if (!playing) return;
+    update(untrack(() => player.elapsedMs));
 
     let rafId = 0;
     const loop = () => {
-      if (!document.hidden) tick();
+      if (!document.hidden) {
+        update(untrack(() => player.elapsedMs));
+      }
       rafId = requestAnimationFrame(loop);
     };
     rafId = requestAnimationFrame(loop);
@@ -467,12 +479,13 @@
         {:else}
           <ul class="flex flex-col gap-1.5">
             {#each candidates as cand (cand.id)}
-              {@const isActive = lyrics?.lrclibId === cand.id}
-              {@const durMatch =
+              {const isActive = $derived(lyrics?.lrclibId === cand.id)}
+              {const durMatch = $derived(
                 currentTrack &&
                 currentTrack.durationMs > 0 &&
                 cand.durationMs > 0 &&
-                Math.abs(cand.durationMs - currentTrack.durationMs) <= 5000}
+                Math.abs(cand.durationMs - currentTrack.durationMs) <= 5000,
+              )}
               <li>
                 <button
                   type="button"
@@ -536,6 +549,7 @@
     </div>
   {:else}
     <!-- Lienzo principal de letras con scroll suave y máscara -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       bind:this={containerEl}
       onwheel={startReading}
@@ -605,10 +619,12 @@
           {/if}
 
           {#each lyrics.lines as line, i (i)}
-            {@const isGap = !line.text}
-            {@const sizeClass = full
+            {const isGap = $derived(!line.text)}
+            {const sizeClass = $derived(
+              full
               ? "text-[clamp(22px,6vw,42px)] leading-[1.22]"
-              : "text-[18.5px] leading-[1.28]"}
+              : "text-[18.5px] leading-[1.28]",
+            )}
             {#if !lyrics.synced || line.timeMs === null}
               <p
                 bind:this={lineRefs[i]}
@@ -617,17 +633,18 @@
                 {line.text}
               </p>
             {:else}
-              {@const active = i === activeIdx}
-              {@const isPast = activeIdx >= 0 && i < activeIdx}
-              {@const dist = activeIdx < 0 ? i + 1 : Math.abs(i - activeIdx)}
-              {@const blurPx =
-                reading || active || dist > 4 ? 0 : Math.min(dist, 4) * 0.75}
-              {@const opacity = active
+              {const active = $derived(i === activeIdx)}
+              {const isPast = $derived(activeIdx >= 0 && i < activeIdx)}
+              {const dist = $derived(activeIdx < 0 ? i + 1 : Math.abs(i - activeIdx))}
+              {const blurPx = $derived(reading || active || dist > 4 ? 0 : Math.min(dist, 4) * 0.75)}
+              {const opacity = $derived(
+                active
                 ? 1
                 : isPast
                   ? Math.max(0.18, 0.42 - dist * 0.08)
-                  : Math.max(0.22, 0.62 - dist * 0.1)}
-              {@const activeWords = active && !isGap ? getLineWords(line) : null}
+                  : Math.max(0.22, 0.62 - dist * 0.1),
+              )}
+              {const activeWords = $derived(active && !isGap ? getLineWords(line) : null)}
               <button
                 type="button"
                 bind:this={lineRefs[i]}

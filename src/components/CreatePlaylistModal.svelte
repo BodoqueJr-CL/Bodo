@@ -21,6 +21,7 @@
   } from "../services/soundcloud";
   import { player } from "../stores/player.svelte";
   import type { PlaylistCreateMode } from "../types/music";
+  import { autofocus } from "./attachments";
 
   const PLATFORM_PILLS = [
     {
@@ -159,10 +160,6 @@
       artworkUrl: coverPath,
     });
     if (ok) resetForm();
-  }
-
-  function autofocus(node: HTMLInputElement) {
-    queueMicrotask(() => node.focus());
   }
 </script>
 
@@ -305,7 +302,7 @@
         <form onsubmit={(e) => void handleImportSubmit(e)} class="mt-4 flex flex-col gap-3">
           <div class="flex items-center gap-2">
             {#each PLATFORM_PILLS as pill (pill.id)}
-              {@const isMatched = detected === pill.id}
+              {const isMatched = $derived(detected === pill.id)}
               <span
                 class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 transition-all duration-200 {isMatched
                   ? `${pill.activeClass} scale-105`
@@ -319,7 +316,7 @@
           <div class="relative flex items-center">
             <input
               type="text"
-              use:autofocus
+              {@attach autofocus}
               bind:value={url}
               disabled={player.isImporting}
               placeholder={t("create.urlPlaceholder")}
@@ -341,7 +338,7 @@
           </p>
 
           {#if player.isImporting && player.importProgress}
-            {@const ip = player.importProgress}
+            {const ip = $derived(player.importProgress)}
             <div class="animate-view-enter rounded-xl bg-black/30 p-3 ring-1 ring-white/[0.07]">
               <div class="flex items-center justify-between gap-2 text-[11.5px]">
                 <span class="truncate font-medium text-zinc-200">
@@ -591,7 +588,7 @@
             <div class="flex min-w-0 flex-1 flex-col gap-2">
               <input
                 type="text"
-                use:autofocus
+                {@attach autofocus}
                 bind:value={name}
                 placeholder={t("create.namePlaceholderExample")}
                 class="h-10 w-full rounded-xl bodo-input px-3.5 text-[13px] text-white placeholder-zinc-500 ring-1 ring-white/[0.1] outline-none transition focus:ring-[var(--sc-accent)]/70"

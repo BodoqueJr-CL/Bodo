@@ -158,11 +158,19 @@
     webglFailed = false;
     document.documentElement.dataset.liquidWebgl = "on";
 
+    let resizeRaf: number | null = null;
     const syncAll = () => {
       const mobileCap =
         window.innerWidth < 768 ? 1 : window.devicePixelRatio || 1;
       instance.resize(window.innerWidth, window.innerHeight, mobileCap);
       instance.setPanels(measureLiquidPanels());
+    };
+    const scheduleSyncAll = () => {
+      if (resizeRaf !== null) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = null;
+        syncAll();
+      });
     };
 
     const handlePointerMove = (e: PointerEvent) => {
@@ -187,7 +195,7 @@
 
     instance.setHidden(document.hidden);
 
-    const ro = new ResizeObserver(() => syncAll());
+    const ro = new ResizeObserver(() => scheduleSyncAll());
     ro.observe(document.body);
     const workspace = document.querySelector<HTMLElement>(".bodo-workspace");
     if (workspace) ro.observe(workspace);
@@ -196,21 +204,25 @@
     });
 
     syncAll();
-    window.addEventListener("resize", syncAll);
-    window.addEventListener("bodo:liquid-remeasure", syncAll);
+    window.addEventListener("resize", scheduleSyncAll);
+    window.addEventListener("bodo:liquid-remeasure", scheduleSyncAll);
     window.addEventListener("pointermove", handlePointerMove, { passive: true });
     document.addEventListener("visibilitychange", handleVisibilityChange);
     canvas.addEventListener("webglcontextlost", handleContextLost);
     canvas.addEventListener("webglcontextrestored", handleContextRestored);
 
     return () => {
+      if (resizeRaf !== null) {
+        cancelAnimationFrame(resizeRaf);
+        resizeRaf = null;
+      }
       if (transitionRaf !== null) {
         cancelAnimationFrame(transitionRaf);
         transitionRaf = null;
       }
       ro.disconnect();
-      window.removeEventListener("resize", syncAll);
-      window.removeEventListener("bodo:liquid-remeasure", syncAll);
+      window.removeEventListener("resize", scheduleSyncAll);
+      window.removeEventListener("bodo:liquid-remeasure", scheduleSyncAll);
       window.removeEventListener("pointermove", handlePointerMove);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       canvas.removeEventListener("webglcontextlost", handleContextLost);
@@ -251,7 +263,7 @@
     void player.activeView;
     void player.isExpandedPlayerOpen;
     void player.settings.density;
-    if (!engine) return;
+    if (!engine || document.hidden) return;
 
     if (transitionRaf !== null) {
       cancelAnimationFrame(transitionRaf);
@@ -271,6 +283,12 @@
     };
 
     transitionRaf = requestAnimationFrame(sample);
+    return () => {
+      if (transitionRaf !== null) {
+        cancelAnimationFrame(transitionRaf);
+        transitionRaf = null;
+      }
+    };
   });
 
   // Load album artwork CORS-free via Rust command for WebGL2 texture upload

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { t } from "../i18n/i18n.svelte";
   import {
     hexToRgb,
     hsvToRgb,
@@ -20,12 +21,31 @@
   const safeHex = $derived(normalizeHex(value, "#ff4b33"));
 
   function makeInitialHsv() {
-    const rgb = hexToRgb(normalizeHex(value, "#ff4b33"));
+    const rgb = hexToRgb(normalizeHex(untrack(() => value), "#ff4b33"));
     return rgbToHsv(rgb.r, rgb.g, rgb.b);
   }
 
   let hsv = $state(makeInitialHsv());
-  let hexInput = $state(normalizeHex(value, "#ff4b33"));
+  let hexInput = $state(normalizeHex(untrack(() => value), "#ff4b33"));
+
+  function capturePointer(e: PointerEvent) {
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // ignore capture error on synthetic/ended pointers
+    }
+  }
+
+  function releasePointer(e: PointerEvent) {
+    const el = e.currentTarget as HTMLElement;
+    try {
+      if (el.hasPointerCapture(e.pointerId)) {
+        el.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+  }
   let padEl = $state<HTMLDivElement | null>(null);
   let hueEl = $state<HTMLDivElement | null>(null);
   let draggingPad = false;
@@ -101,11 +121,7 @@
     onpointerdown={(e) => {
       if (disabled) return;
       draggingPad = true;
-      try {
-        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-      } catch {
-        // ignore capture error on synthetic/ended pointers
-      }
+      capturePointer(e);
       updatePadFromEvent(e.clientX, e.clientY);
     }}
     onpointermove={(e) => {
@@ -114,14 +130,7 @@
     }}
     onpointerup={(e) => {
       draggingPad = false;
-      const el = e.currentTarget as HTMLElement;
-      try {
-        if (el.hasPointerCapture(e.pointerId)) {
-          el.releasePointerCapture(e.pointerId);
-        }
-      } catch {
-        // ignore
-      }
+      releasePointer(e);
     }}
     onpointercancel={() => {
       draggingPad = false;
@@ -145,11 +154,7 @@
     onpointerdown={(e) => {
       if (disabled) return;
       draggingHue = true;
-      try {
-        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-      } catch {
-        // ignore capture error on synthetic/ended pointers
-      }
+      capturePointer(e);
       updateHueFromEvent(e.clientX);
     }}
     onpointermove={(e) => {
@@ -158,14 +163,7 @@
     }}
     onpointerup={(e) => {
       draggingHue = false;
-      const el = e.currentTarget as HTMLElement;
-      try {
-        if (el.hasPointerCapture(e.pointerId)) {
-          el.releasePointerCapture(e.pointerId);
-        }
-      } catch {
-        // ignore
-      }
+      releasePointer(e);
     }}
     onpointercancel={() => {
       draggingHue = false;
@@ -196,11 +194,11 @@
       spellcheck={false}
       maxlength={7}
       placeholder="#ff4b33"
-      aria-label="Código hexadecimal de color"
+      aria-label={t("colorPicker.hexAria")}
       class="bodo-input h-9 w-28 rounded-lg px-3 font-mono text-[12.5px] uppercase text-white ring-1 ring-white/10 outline-none focus:ring-[var(--sc-accent)]/60"
     />
     <span class="text-[11.5px] text-zinc-400">
-      Arrastra o escribe cualquier código HEX
+      {t("colorPicker.hexHint")}
     </span>
   </div>
 </div>

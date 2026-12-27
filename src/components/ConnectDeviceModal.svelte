@@ -117,12 +117,12 @@
         {:else}
           <div class="flex flex-col gap-3">
             {#each player.pairedDevices as dev (dev.deviceId)}
-              {@const live = player.peerLiveStates[dev.deviceId]}
-              {@const isOnline = Boolean(live?.online)}
-              {@const pb = live?.playback ?? null}
-              {@const track = pb?.track ?? null}
-              {@const thumb = resolveThumbnailSrc(track?.artworkUrl)}
-              {@const busy = player.handoffBusyDeviceId === dev.deviceId}
+              {const live = $derived(player.peerLiveStates[dev.deviceId])}
+              {const isOnline = $derived(Boolean(live?.online))}
+              {const pb = $derived(live?.playback ?? null)}
+              {const track = $derived(pb?.track ?? null)}
+              {const thumb = $derived(resolveThumbnailSrc(track?.artworkUrl))}
+              {const busy = $derived(player.handoffBusyDeviceId === dev.deviceId)}
               <div
                 class="rounded-2xl p-3.5 ring-1 {isOnline
                   ? 'bg-white/[0.04] ring-emerald-500/30'

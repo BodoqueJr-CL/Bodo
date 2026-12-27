@@ -118,9 +118,54 @@ export interface HomeFeed {
   sections: HomeSection[];
 }
 
+export interface ArtistSummary {
+  id: string;
+  name: string;
+  username: string;
+  verified: boolean;
+  avatarUrl?: string | null;
+  permalinkUrl: string;
+  followersCount?: number | null;
+  trackCount?: number | null;
+  city?: string | null;
+  country?: string | null;
+}
+
+export interface ArtistProfile {
+  artist: ArtistSummary;
+  description?: string | null;
+  bannerUrl?: string | null;
+  topTracks: Track[];
+  tracks: Track[];
+  playlists: HomePlaylistCard[];
+}
+
+export type VisualizerStyle = "bars" | "mirror" | "wave";
+
+export interface TrackListenStat {
+  trackId: string;
+  title: string;
+  artist: string;
+  artworkUrl?: string | null;
+  sourcePlatform?: PlaylistSourcePlatform | null;
+  playCount: number;
+  totalListenMs: number;
+  lastPlayedAt: number;
+}
+
+export interface ListeningStats {
+  totalListenMs: number;
+  totalPlays: number;
+  tracks: Record<string, TrackListenStat>;
+  dailyMs: Record<string, number>;
+  hourlyPlays: number[];
+  firstRecordedAt: number | null;
+}
+
 export interface SearchResults {
   tracks: Track[];
   playlists: HomePlaylistCard[];
+  artists?: ArtistSummary[];
 }
 
 export interface ResolvedPlaylistPayload {
@@ -280,6 +325,9 @@ export interface AppSettings {
   downloadFolder: string | null;
   downloadFolderLabel: string | null;
   downloadMp3Bitrate: 192 | 256 | 320;
+  audioOutputDeviceId: string;
+  visualizerEnabled: boolean;
+  visualizerStyle: VisualizerStyle;
   glassBlur: number;
   glassRefraction: number;
   glassDispersion: number;
@@ -327,6 +375,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   downloadFolder: null,
   downloadFolderLabel: null,
   downloadMp3Bitrate: 320,
+  audioOutputDeviceId: "default",
+  visualizerEnabled: true,
+  visualizerStyle: "bars",
   glassBlur: 15,
   glassRefraction: 100,
   glassDispersion: 50,
@@ -336,7 +387,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
 export type RepeatMode = "off" | "all" | "one";
 
-export type ActiveView = "home" | "search" | "library" | "liked" | "playlist" | "settings";
+export type ActiveView =
+  | "home"
+  | "search"
+  | "library"
+  | "liked"
+  | "playlist"
+  | "settings"
+  | "stats"
+  | "artist";
 
 export type LibraryTab = "playlists" | "local";
 

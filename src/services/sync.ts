@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { tRuntime } from "../i18n";
 import type {
   AppSettings,
   DiscoveredPeer,
@@ -860,14 +861,14 @@ export function parseBackupJson(rawText: string): SyncPayload {
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    throw new Error("El archivo no es un respaldo válido de Bodo (.bodo.json).");
+    throw new Error(tRuntime("sync.backupInvalidFile"));
   }
   if (!parsed || typeof parsed !== "object") {
-    throw new Error("Formato de respaldo inválido.");
+    throw new Error(tRuntime("sync.backupInvalidFormat"));
   }
   const obj = parsed as Partial<SyncPayload>;
   if (!Array.isArray(obj.playlists) && !Array.isArray(obj.likedTracks)) {
-    throw new Error("El archivo no contiene playlists ni canciones de Bodo.");
+    throw new Error(tRuntime("sync.backupEmpty"));
   }
   return {
     schemaVersion: obj.schemaVersion ?? 1,

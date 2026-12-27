@@ -35,6 +35,11 @@
 
   let portDraft = $state(String(player.mcpConfig.port));
   let copiedId = $state<string | null>(null);
+  let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
+
+  $effect(() => () => {
+    if (copyResetTimer) clearTimeout(copyResetTimer);
+  });
 
   $effect(() => {
     portDraft = String(player.mcpConfig.port);
@@ -96,8 +101,10 @@
     try {
       await navigator.clipboard.writeText(value);
       copiedId = id;
-      setTimeout(() => {
+      if (copyResetTimer) clearTimeout(copyResetTimer);
+      copyResetTimer = setTimeout(() => {
         if (copiedId === id) copiedId = null;
+        copyResetTimer = null;
       }, 1600);
     } catch {
       // ignore clipboard errors

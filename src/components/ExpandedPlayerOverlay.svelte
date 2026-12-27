@@ -1,9 +1,11 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import {
+    Activity,
     AudioLines,
     ChevronDown,
     Disc3,
+    GripVertical,
     Heart,
     ListMusic,
     Loader2,
@@ -34,10 +36,57 @@
     resolveThumbnailSrc,
   } from "../services/soundcloud";
   import { player } from "../stores/player.svelte";
+  import type { VisualizerStyle } from "../types/music";
+  import AudioVisualizer from "./AudioVisualizer.svelte";
   import EqualizerBars from "./EqualizerBars.svelte";
   import LyricsView from "./LyricsView.svelte";
   import SleepTimerMenu from "./SleepTimerMenu.svelte";
   import SmoothSlider from "./SmoothSlider.svelte";
+
+  const VISUALIZER_STYLES: VisualizerStyle[] = ["bars", "mirror", "wave"];
+  function cycleVisualizerStyle() {
+    const idx = VISUALIZER_STYLES.indexOf(player.settings.visualizerStyle || "bars");
+    const next = VISUALIZER_STYLES[(idx + 1) % VISUALIZER_STYLES.length];
+    player.updateSettings({ visualizerStyle: next });
+  }
+
+  let qDragFromIdx = $state<number | null>(null);
+  let qDragOverIdx = $state<number | null>(null);
+  let qListEl = $state<HTMLUListElement | null>(null);
+
+  $effect(() => {
+    if (qDragFromIdx === null) return;
+    const handleMove = (event: PointerEvent) => {
+      if (!qListEl) return;
+      const items = Array.from(
+        qListEl.querySelectorAll<HTMLElement>("[data-exp-queue-idx]"),
+      );
+      for (const el of items) {
+        const rect = el.getBoundingClientRect();
+        if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
+          qDragOverIdx = Number(el.dataset.expQueueIdx);
+          break;
+        }
+      }
+    };
+    const handleEnd = () => {
+      const from = qDragFromIdx;
+      const to = qDragOverIdx;
+      if (from !== null && to !== null && from !== to) {
+        player.reorderQueue(from, to);
+      }
+      qDragFromIdx = null;
+      qDragOverIdx = null;
+    };
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleEnd);
+    window.addEventListener("pointercancel", handleEnd);
+    return () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleEnd);
+      window.removeEventListener("pointercancel", handleEnd);
+    };
+  });
 
   type OverlayPanel = "player" | "lyrics" | "queue";
 
@@ -199,7 +248,7 @@
         class="bodo-expanded-seg inline-flex h-9 items-center gap-0.5 rounded-full p-1"
       >
         {#each modeTabs as tab (tab.id)}
-          {@const active = panel === tab.id}
+          {const active = $derived(panel === tab.id)}
           <button
             type="button"
             onclick={() => (panel = tab.id)}
@@ -324,11 +373,22 @@
               {currentTrack.title}
             </h1>
             <div class="mt-1 flex flex-wrap items-center gap-2">
-              <p class="truncate text-[13.5px] sm:text-[14.5px] text-zinc-200/80">
-                {currentTrack.artist}
-              </p>
+              {#if !currentTrack.isLocal}
+                <button
+                  type="button"
+                  onclick={() => void player.openArtistByName(currentTrack.artist)}
+                  title={t("artist.openProfile", { artist: currentTrack.artist })}
+                  class="truncate text-left text-[13.5px] sm:text-[14.5px] text-zinc-200/80 transition hover:text-white hover:underline"
+                >
+                  {currentTrack.artist}
+                </button>
+              {:else}
+                <p class="truncate text-[13.5px] sm:text-[14.5px] text-zinc-200/80">
+                  {currentTrack.artist}
+                </p>
+              {/if}
               {#if currentTrack.isLocal}
-                {@const quality = formatLocalAudioQuality(currentTrack)}
+                {const quality = $derived(formatLocalAudioQuality(currentTrack))}
                 <span
                   title={formatLocalAudioTooltip(currentTrack)}
                   class="inline-flex shrink-0 items-center rounded-md px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase {getAudioBadgeClasses(
@@ -359,6 +419,32 @@
             </button>
           {/key}
         </div>
+
+        <!-- Visualizador en tiempo real -->
+        {#if player.settings.visualizerEnabled}
+          <div class="group/vis relative mt-3.5 w-full px-1">
+            <AudioVisualizer
+              playing={player.isPlaying}
+              style={player.settings.visualizerStyle || "bars"}
+              height={showingSidePanel ? 34 : 42}
+              barCount={showingSidePanel ? 30 : 38}
+            />
+            <button
+              type="button"
+              onclick={cycleVisualizerStyle}
+              title={t("visualizer.cycleStyle")}
+              aria-label={t("visualizer.cycleStyle")}
+              class="absolute top-0 right-1 inline-flex items-center gap-1 rounded-full bg-black/50 px-2 py-0.5 text-[10px] font-semibold text-zinc-200 opacity-0 ring-1 ring-white/10 transition hover:text-white group-hover/vis:opacity-100"
+            >
+              <Activity class="h-3 w-3" />
+              {player.settings.visualizerStyle === "mirror"
+                ? t("visualizer.styleMirror")
+                : player.settings.visualizerStyle === "wave"
+                  ? t("visualizer.styleWave")
+                  : t("visualizer.styleBars")}
+            </button>
+          </div>
+        {/if}
 
         <!-- Barra de progreso -->
         <div class="mt-5 w-full">
@@ -520,10 +606,27 @@
                 {t("player.noMoreInQueue")}
               </div>
             {:else}
-              <ul class="flex flex-col gap-0.5">
+              <ul bind:this={qListEl} class="flex flex-col gap-0.5">
                 {#each upcomingEntries.slice(0, 120) as entry (`${entry.track.id}-${entry.originalIndex}`)}
-                  {@const thumb = resolveThumbnailSrc(entry.track.artworkUrl)}
-                  <li class="group flex items-center gap-2 rounded-xl px-2 py-1.5 transition hover:bg-white/[0.06] active:bg-white/10">
+                  {const thumb = $derived(resolveThumbnailSrc(entry.track.artworkUrl))}
+                  {const isDragging = $derived(qDragFromIdx === entry.originalIndex)}
+                  {const isDragTarget = $derived(qDragOverIdx === entry.originalIndex && qDragFromIdx !== null && qDragFromIdx !== entry.originalIndex)}
+                  <li
+                    data-exp-queue-idx={entry.originalIndex}
+                    class="group flex items-center gap-1.5 rounded-xl px-2 py-1.5 transition hover:bg-white/[0.06] active:bg-white/10 {isDragging ? 'opacity-45' : ''} {isDragTarget ? 'ring-1 ring-[var(--sc-accent)]/70 bg-white/[0.08]' : ''}"
+                  >
+                    <button
+                      type="button"
+                      aria-label={t("dnd.dragTrackHint")}
+                      onpointerdown={(e) => {
+                        e.preventDefault();
+                        qDragFromIdx = entry.originalIndex;
+                        qDragOverIdx = entry.originalIndex;
+                      }}
+                      class="hidden sm:inline-flex cursor-grab touch-none rounded p-1 text-zinc-500 opacity-0 transition hover:text-zinc-200 active:cursor-grabbing group-hover:opacity-100"
+                    >
+                      <GripVertical class="h-3.5 w-3.5" />
+                    </button>
                     <button
                       type="button"
                       onclick={() =>

@@ -90,6 +90,14 @@
 
     const handleMove = (event: PointerEvent) => {
       if (!listEl) return;
+      if (scrollEl) {
+        const sr = scrollEl.getBoundingClientRect();
+        if (event.clientY < sr.top + 44) {
+          scrollEl.scrollTop -= 10;
+        } else if (event.clientY > sr.bottom - 44) {
+          scrollEl.scrollTop += 10;
+        }
+      }
       const items = Array.from(
         listEl.querySelectorAll<HTMLElement>("[data-queue-idx]"),
       );
@@ -347,19 +355,21 @@
                         </div>
                         <ul class="flex flex-col gap-0.5">
                           {#each manualEntries as entry (`m-${entry.track.id}-${entry.originalIndex}`)}
-                            {@const track = entry.track}
-                            {@const originalIndex = entry.originalIndex}
-                            {@const art = resolveThumbnailSrc(track.artworkUrl)}
-                            {@const fullArt = resolveMediaSrc(track.artworkUrl)}
-                            {@const isDraggingThis = dragFromIdx === originalIndex}
-                            {@const isDropTarget =
+                            {const track = $derived(entry.track)}
+                            {const originalIndex = $derived(entry.originalIndex)}
+                            {const art = $derived(resolveThumbnailSrc(track.artworkUrl))}
+                            {const fullArt = $derived(resolveMediaSrc(track.artworkUrl))}
+                            {const isDraggingThis = $derived(dragFromIdx === originalIndex)}
+                            {const isDropTarget = $derived(
                               dragOverIdx === originalIndex &&
                               dragFromIdx !== null &&
-                              dragFromIdx !== originalIndex}
-                            {@const insertAfter =
+                              dragFromIdx !== originalIndex,
+                            )}
+                            {const insertAfter = $derived(
                               isDropTarget &&
                               dragFromIdx !== null &&
-                              dragFromIdx < originalIndex}
+                              dragFromIdx < originalIndex,
+                            )}
                             <li
                               data-queue-idx={originalIndex}
                               class="group relative rounded-xl transition-opacity {isDraggingThis
@@ -444,10 +454,11 @@
                     {/if}
 
                     {#if contextEntries.length > 0}
-                      {@const renderedContext =
+                      {const renderedContext = $derived(
                         manualEntries.length === 0
                           ? visibleUpcoming
-                          : contextEntries.slice(0, 120)}
+                          : contextEntries.slice(0, 120),
+                      )}
                       <div>
                         <div class="mb-1.5 flex items-center justify-between px-2">
                           <p class="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
@@ -479,19 +490,21 @@
                             : undefined}
                         >
                           {#each renderedContext as entry (`${entry.track.id}-${entry.originalIndex}`)}
-                            {@const track = entry.track}
-                            {@const originalIndex = entry.originalIndex}
-                            {@const art = resolveThumbnailSrc(track.artworkUrl)}
-                            {@const fullArt = resolveMediaSrc(track.artworkUrl)}
-                            {@const isDraggingThis = dragFromIdx === originalIndex}
-                            {@const isDropTarget =
+                            {const track = $derived(entry.track)}
+                            {const originalIndex = $derived(entry.originalIndex)}
+                            {const art = $derived(resolveThumbnailSrc(track.artworkUrl))}
+                            {const fullArt = $derived(resolveMediaSrc(track.artworkUrl))}
+                            {const isDraggingThis = $derived(dragFromIdx === originalIndex)}
+                            {const isDropTarget = $derived(
                               dragOverIdx === originalIndex &&
                               dragFromIdx !== null &&
-                              dragFromIdx !== originalIndex}
-                            {@const insertAfter =
+                              dragFromIdx !== originalIndex,
+                            )}
+                            {const insertAfter = $derived(
                               isDropTarget &&
                               dragFromIdx !== null &&
-                              dragFromIdx < originalIndex}
+                              dragFromIdx < originalIndex,
+                            )}
                             <li
                               data-queue-idx={originalIndex}
                               style={shouldVirtualizeQueue &&
@@ -603,9 +616,9 @@
           {:else}
             <ul class="flex flex-col gap-0.5">
               {#each player.history as track, idx (`${track.id}-${idx}`)}
-                {@const isActive = player.currentTrack?.id === track.id}
-                {@const art = resolveThumbnailSrc(track.artworkUrl)}
-                {@const fullArt = resolveMediaSrc(track.artworkUrl)}
+                {const isActive = $derived(player.currentTrack?.id === track.id)}
+                {const art = $derived(resolveThumbnailSrc(track.artworkUrl))}
+                {const fullArt = $derived(resolveMediaSrc(track.artworkUrl))}
                 <li>
                   <button
                     type="button"

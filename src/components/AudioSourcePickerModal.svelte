@@ -254,16 +254,16 @@
         {:else}
           <ul class="flex flex-col gap-1">
             {#each results as cand (cand.videoId)}
-              {@const isPinnedActive = pinned?.videoId === cand.videoId}
-              {@const isCurrentActive =
-                !pinned && cand.videoId === track.youtubeVideoId}
-              {@const isVerifying = verifyingVideoId === cand.videoId}
-              {@const blockedMsg = blockedErrors[cand.videoId]}
-              {@const badge = SOURCE_BADGES[cand.sourceKind] ?? SOURCE_BADGES.other}
-              {@const durMatch =
+              {const isPinnedActive = $derived(pinned?.videoId === cand.videoId)}
+              {const isCurrentActive = $derived(!pinned && cand.videoId === track.youtubeVideoId)}
+              {const isVerifying = $derived(verifyingVideoId === cand.videoId)}
+              {const blockedMsg = $derived(blockedErrors[cand.videoId])}
+              {const badge = $derived(SOURCE_BADGES[cand.sourceKind] ?? SOURCE_BADGES.other)}
+              {const durMatch = $derived(
                 track.durationMs > 0 &&
                 cand.durationMs > 0 &&
-                Math.abs(cand.durationMs - track.durationMs) <= 5_000}
+                Math.abs(cand.durationMs - track.durationMs) <= 5_000,
+              )}
               <li>
                 <button
                   type="button"

@@ -1,5 +1,6 @@
 use std::net::IpAddr;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use reqwest::Url;
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
@@ -8,6 +9,13 @@ use ring::hkdf::{HKDF_SHA256, Salt};
 use ring::rand::SystemRandom;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+
+pub fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 
 /// Fills `out` using the OS cryptographic RNG. Fails loudly if unavailable.
 pub fn csprng_bytes(out: &mut [u8]) -> Result<(), String> {
@@ -83,7 +91,7 @@ pub fn hex_encode(bytes: &[u8]) -> String {
 
 pub fn hex_decode(raw: &str) -> Result<Vec<u8>, String> {
     let s = raw.trim();
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return Err("Longitud hexadecimal inválida.".to_string());
     }
     let mut out = Vec::with_capacity(s.len() / 2);
@@ -138,7 +146,7 @@ pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
     if clean.is_empty() {
         return Ok(Vec::new());
     }
-    if clean.len() % 4 != 0 {
+    if !clean.len().is_multiple_of(4) {
         return Err("Longitud Base64 inválida.".to_string());
     }
     let val = |b: u8| -> Result<u8, String> {
@@ -494,5 +502,14 @@ mod tests {
             Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
         );
         assert!(parse_sha256sums_for_asset(sample, "other.exe").is_none());
+    }
+
+    #[test]
+    fn encodes_base64_rfc4648_vectors() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
     }
 }

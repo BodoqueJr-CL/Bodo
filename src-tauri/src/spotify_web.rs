@@ -36,11 +36,13 @@ const EMBEDDED_SECRETS: &[(u32, &[u8])] = &[
     (59, br#"{iOFn;4}<1PFYKPV?5{%u14]M>/V0hDH"#),
 ];
 
+type CachedRemoteSecrets = Option<(HashMap<u32, Vec<u8>>, Instant)>;
+
 pub struct SpotifyWebClient {
     cached_token: RwLock<Option<(String, Instant)>>,
     cached_secret: RwLock<Option<(u32, Vec<u8>)>>,
     failed_versions: RwLock<HashSet<u32>>,
-    remote_secrets: RwLock<Option<(HashMap<u32, Vec<u8>>, Instant)>>,
+    remote_secrets: RwLock<CachedRemoteSecrets>,
     token_lock: Mutex<()>,
 }
 
@@ -73,22 +75,20 @@ impl SpotifyWebClient {
     async fn get_access_token(&self, client: &Client, force_refresh: bool) -> Result<String, String> {
         if !force_refresh {
             let guard = self.cached_token.read().await;
-            if let Some((token, expires_at)) = guard.as_ref() {
-                if *expires_at > Instant::now() + Duration::from_secs(60) {
+            if let Some((token, expires_at)) = guard.as_ref()
+                && *expires_at > Instant::now() + Duration::from_secs(60) {
                     return Ok(token.clone());
                 }
-            }
         }
 
         let _lock = self.token_lock.lock().await;
 
         if !force_refresh {
             let guard = self.cached_token.read().await;
-            if let Some((token, expires_at)) = guard.as_ref() {
-                if *expires_at > Instant::now() + Duration::from_secs(60) {
+            if let Some((token, expires_at)) = guard.as_ref()
+                && *expires_at > Instant::now() + Duration::from_secs(60) {
                     return Ok(token.clone());
                 }
-            }
         } else {
             if let Some((ver, _)) = *self.cached_secret.read().await {
                 self.failed_versions.write().await.insert(ver);
@@ -162,11 +162,10 @@ impl SpotifyWebClient {
     async fn pick_valid_secret(&self, client: &Client) -> Result<(u32, Vec<u8>), String> {
         let failed = self.failed_versions.read().await.clone();
 
-        if let Some((ver, ref bytes)) = *self.cached_secret.read().await {
-            if !failed.contains(&ver) {
+        if let Some((ver, ref bytes)) = *self.cached_secret.read().await
+            && !failed.contains(&ver) {
                 return Ok((ver, bytes.clone()));
             }
-        }
 
         for &(ver, raw) in EMBEDDED_SECRETS {
             if !failed.contains(&ver) {
@@ -197,11 +196,10 @@ impl SpotifyWebClient {
     async fn get_remote_secrets(&self, client: &Client) -> Result<HashMap<u32, Vec<u8>>, String> {
         {
             let guard = self.remote_secrets.read().await;
-            if let Some((map, fetched_at)) = guard.as_ref() {
-                if fetched_at.elapsed() < REMOTE_SECRETS_TTL {
+            if let Some((map, fetched_at)) = guard.as_ref()
+                && fetched_at.elapsed() < REMOTE_SECRETS_TTL {
                     return Ok(map.clone());
                 }
-            }
         }
 
         let resp = client
@@ -482,14 +480,14 @@ impl SpotifyWebClient {
         let creator = album
             .pointer("/artists/items")
             .and_then(Value::as_array)
-            .map(join_pathfinder_artists)
+            .map(|items| join_pathfinder_artists(items))
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "Spotify".to_string());
 
         let artwork_url = album
             .pointer("/coverArt/sources")
             .and_then(Value::as_array)
-            .and_then(pick_artwork_url);
+            .and_then(|sources| pick_artwork_url(sources));
 
         let total_count = album
             .pointer("/tracksV2/totalCount")
@@ -503,7 +501,7 @@ impl SpotifyWebClient {
             .unwrap_or_default();
 
         let (mut tracks, mut offset) =
-            parse_pathfinder_album_items(&first_items, artwork_url.as_deref());
+            parse_pathfinder_album_items(&first_items, artwork_url.as_deref(), Some(&title));
 
         let _ = app.emit(
             "import-progress",
@@ -542,7 +540,7 @@ impl SpotifyWebClient {
             }
 
             let (page_tracks, raw_count) =
-                parse_pathfinder_album_items(&items, artwork_url.as_deref());
+                parse_pathfinder_album_items(&items, artwork_url.as_deref(), Some(&title));
             if raw_count == 0 {
                 break;
             }
@@ -629,12 +627,7 @@ fn now_unix_secs() -> u64 {
         .as_secs()
 }
 
-fn now_unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
+use crate::security::now_unix_ms;
 
 pub fn parse_pathfinder_playlist_items(
     items: &[Value],
@@ -655,7 +648,7 @@ pub fn parse_pathfinder_playlist_items(
             continue;
         }
 
-        if let Some(track) = parse_pathfinder_track(track_data, fallback_artwork) {
+        if let Some(track) = parse_pathfinder_track(track_data, fallback_artwork, None) {
             tracks.push(track);
         }
     }
@@ -666,6 +659,7 @@ pub fn parse_pathfinder_playlist_items(
 fn parse_pathfinder_album_items(
     items: &[Value],
     fallback_artwork: Option<&str>,
+    fallback_album: Option<&str>,
 ) -> (Vec<TrackPayload>, usize) {
     let raw_count = items.len();
     let mut tracks = Vec::new();
@@ -674,7 +668,7 @@ fn parse_pathfinder_album_items(
         let Some(track_data) = entry.get("track") else {
             continue;
         };
-        if let Some(track) = parse_pathfinder_track(track_data, fallback_artwork) {
+        if let Some(track) = parse_pathfinder_track(track_data, fallback_artwork, fallback_album) {
             tracks.push(track);
         }
     }
@@ -682,7 +676,11 @@ fn parse_pathfinder_album_items(
     (tracks, raw_count)
 }
 
-fn parse_pathfinder_track(obj: &Value, fallback_artwork: Option<&str>) -> Option<TrackPayload> {
+fn parse_pathfinder_track(
+    obj: &Value,
+    fallback_artwork: Option<&str>,
+    fallback_album: Option<&str>,
+) -> Option<TrackPayload> {
     let title = obj
         .get("name")
         .and_then(Value::as_str)?
@@ -706,7 +704,7 @@ fn parse_pathfinder_track(obj: &Value, fallback_artwork: Option<&str>) -> Option
     let artist = obj
         .pointer("/artists/items")
         .and_then(Value::as_array)
-        .map(join_pathfinder_artists)
+        .map(|items| join_pathfinder_artists(items))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "Artista desconocido".to_string());
 
@@ -724,13 +722,21 @@ fn parse_pathfinder_track(obj: &Value, fallback_artwork: Option<&str>) -> Option
     let artwork_url = obj
         .pointer("/albumOfTrack/coverArt/sources")
         .and_then(Value::as_array)
-        .and_then(pick_artwork_url)
+        .and_then(|sources| pick_artwork_url(sources))
         .or_else(|| fallback_artwork.map(str::to_string));
+
+    let album = obj
+        .pointer("/albumOfTrack/name")
+        .and_then(Value::as_str)
+        .map(|s| s.replace('\u{00a0}', " ").trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| fallback_album.map(str::to_string));
 
     Some(TrackPayload {
         id,
         title,
         artist,
+        album,
         artist_verified: false,
         artwork_url,
         duration_ms,
@@ -749,7 +755,7 @@ fn parse_pathfinder_track(obj: &Value, fallback_artwork: Option<&str>) -> Option
     })
 }
 
-fn join_pathfinder_artists(items: &Vec<Value>) -> String {
+fn join_pathfinder_artists(items: &[Value]) -> String {
     items
         .iter()
         .filter_map(|a| a.pointer("/profile/name").and_then(Value::as_str))
@@ -759,7 +765,7 @@ fn join_pathfinder_artists(items: &Vec<Value>) -> String {
         .join(", ")
 }
 
-fn pick_artwork_url(sources: &Vec<Value>) -> Option<String> {
+fn pick_artwork_url(sources: &[Value]) -> Option<String> {
     if sources.is_empty() {
         return None;
     }
@@ -812,9 +818,9 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
     msg.extend_from_slice(&bit_len.to_be_bytes());
 
     let mut w = [0u32; 80];
-    for chunk in msg.chunks_exact(64) {
-        for (i, word) in chunk.chunks_exact(4).enumerate() {
-            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+    for chunk in msg.as_chunks::<64>().0 {
+        for (i, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(*word);
         }
         for i in 16..80 {
             w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
@@ -891,18 +897,14 @@ pub fn hmac_sha1(key: &[u8], msg: &[u8]) -> [u8; 20] {
 mod tests {
     use super::*;
 
-    fn to_hex(bytes: &[u8]) -> String {
-        bytes.iter().map(|b| format!("{b:02x}")).collect()
-    }
-
     #[test]
     fn sha1_matches_rfc_3174_vectors() {
         assert_eq!(
-            to_hex(&sha1(b"")),
+            crate::security::hex_encode(&sha1(b"")),
             "da39a3ee5e6b4b0d3255bfef95601890afd80709"
         );
         assert_eq!(
-            to_hex(&sha1(b"abc")),
+            crate::security::hex_encode(&sha1(b"abc")),
             "a9993e364706816aba3e25717850c26c9cd0d89d"
         );
     }
@@ -910,7 +912,10 @@ mod tests {
     #[test]
     fn hmac_sha1_matches_rfc_2202_vector() {
         let mac = hmac_sha1(b"Jefe", b"what do ya want for nothing?");
-        assert_eq!(to_hex(&mac), "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79");
+        assert_eq!(
+            crate::security::hex_encode(&mac),
+            "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"
+        );
     }
 
     #[test]

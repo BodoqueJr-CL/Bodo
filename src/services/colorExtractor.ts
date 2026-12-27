@@ -54,6 +54,7 @@ export async function extractDominantArtworkColor(
     const sinSums = new Float64Array(binCount);
     const cosSums = new Float64Array(binCount);
     const satSums = new Float64Array(binCount);
+    const lightSums = new Float64Array(binCount);
 
     for (let i = 0; i < data.length; i += 4) {
       const a = data[i + 3];
@@ -74,6 +75,7 @@ export async function extractDominantArtworkColor(
       sinSums[bin] += Math.sin(rad) * weight;
       cosSums[bin] += Math.cos(rad) * weight;
       satSums[bin] += s * weight;
+      lightSums[bin] += l * weight;
     }
 
     let bestBin = -1;
@@ -94,8 +96,9 @@ export async function extractDominantArtworkColor(
       ((Math.atan2(sinSums[bestBin], cosSums[bestBin]) * 180) / Math.PI + 360) %
       360;
     const rawSat = satSums[bestBin] / bestWeight;
+    const rawLight = lightSums[bestBin] / bestWeight;
     const clampedSat = Math.max(0.55, Math.min(0.92, rawSat));
-    const clampedLight = Math.max(0.46, Math.min(0.62, 0.52));
+    const clampedLight = Math.max(0.46, Math.min(0.62, rawLight));
 
     const { r, g, b } = hslToRgb(avgHue, clampedSat, clampedLight);
     const hex = rgbToHex(r, g, b);

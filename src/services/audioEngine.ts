@@ -1,14 +1,8 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type Hls from "hls.js";
+import { tRuntime } from "../i18n";
 import type { AppSettings, AudioQuality, SkipSegment, Track } from "../types/music";
-
-let hlsCtorPromise: Promise<typeof Hls> | null = null;
-function loadHlsConstructor(): Promise<typeof Hls> {
-  if (!hlsCtorPromise) {
-    hlsCtorPromise = import("hls.js").then((mod) => mod.default);
-  }
-  return hlsCtorPromise;
-}
+import { getBodoNative as getAndroidBridge } from "./androidBridge";
 import {
   getLocalAudioUrl,
   getYouTubeSkipSegments,
@@ -18,6 +12,19 @@ import {
   syncWindowsAudioSession,
 } from "./soundcloud";
 import { youtubeEngine } from "./youtubeEngine";
+
+let hlsCtorPromise: Promise<typeof Hls> | null = null;
+function loadHlsConstructor(): Promise<typeof Hls> {
+  if (!hlsCtorPromise) {
+    hlsCtorPromise = import("hls.js/light")
+      .then((mod) => mod.default)
+      .catch((err) => {
+        hlsCtorPromise = null;
+        throw err;
+      });
+  }
+  return hlsCtorPromise;
+}
 
 export interface AudioCallbacks {
   onTimeUpdate: (currentTimeSec: number, durationSec: number) => void;
@@ -49,22 +56,8 @@ type AudioSettingsSlice = Pick<
   | "crossfadeDurationSec"
   | "fadeOnPlayPause"
   | "pauseFadeDurationMs"
+  | "audioOutputDeviceId"
 >;
-
-interface BodoAndroidMediaBridge {
-  updateMediaState?: (
-    title: string,
-    artist: string,
-    album: string,
-    artworkUrl: string,
-    isPlaying: boolean,
-    isBuffering: boolean,
-    positionMs: number,
-    durationMs: number,
-    playbackRate: number,
-  ) => void;
-  stopMediaNotification?: () => void;
-}
 
 interface Deck {
   id: "A" | "B";
@@ -116,11 +109,6 @@ function inferImageMimeType(src: string): string {
   return "image/jpeg";
 }
 
-function getAndroidBridge(): BodoAndroidMediaBridge | undefined {
-  if (typeof window === "undefined") return undefined;
-  return (window as unknown as { BodoNative?: BodoAndroidMediaBridge }).BodoNative;
-}
-
 function createDeck(id: "A" | "B"): Deck {
   const audio = new Audio();
   audio.preload = id === "A" ? "auto" : "none";
@@ -167,12 +155,16 @@ class AudioEngine {
   private currentVolume = 0.72;
   private currentPlaybackRate = 1;
 
-  // Shared lazy Web Audio EQ / normalization / fade graph
+  // Shared lazy Web Audio EQ / normalization / analyser / fade graph
   private audioCtx: AudioContext | null = null;
   private eqFilters: BiquadFilterNode[] = [];
   private compressorNode: DynamicsCompressorNode | null = null;
+  private analyserNode: AnalyserNode | null = null;
   private masterGainNode: GainNode | null = null;
   private graphFailed = false;
+  private visualizerDemandCount = 0;
+  private outputDeviceId = "default";
+  private bassBins: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(64));
 
   // Cached audio preferences
   private audioQuality: AudioQuality = "high";
@@ -242,10 +234,12 @@ class AudioEngine {
 
   private needsWebAudioGraph(): boolean {
     return (
+      this.visualizerDemandCount > 0 ||
       this.eqEnabled ||
       this.normalizeVolume ||
       this.crossfadeEnabled ||
-      this.fadeOnPlayPause
+      this.fadeOnPlayPause ||
+      this.outputDeviceId !== "default"
     );
   }
 
@@ -279,6 +273,12 @@ class AudioEngine {
         compressor.attack.value = 0.003;
         compressor.release.value = 0.25;
 
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 128;
+        analyser.smoothingTimeConstant = 0.78;
+        analyser.minDecibels = -85;
+        analyser.maxDecibels = -18;
+
         const masterGain = ctx.createGain();
         masterGain.gain.value = toPerceptualGain(this.currentVolume);
 
@@ -288,13 +288,19 @@ class AudioEngine {
           prev = filters[i];
         }
         prev.connect(compressor);
-        compressor.connect(masterGain);
+        compressor.connect(analyser);
+        analyser.connect(masterGain);
         masterGain.connect(ctx.destination);
 
         this.audioCtx = ctx;
         this.eqFilters = filters;
         this.compressorNode = compressor;
+        this.analyserNode = analyser;
         this.masterGainNode = masterGain;
+
+        if (this.outputDeviceId && this.outputDeviceId !== "default") {
+          void this.applySinkToContext(this.outputDeviceId);
+        }
       }
 
       for (const deck of this.decks) {
@@ -391,6 +397,100 @@ class AudioEngine {
     }
   }
 
+  private async applySinkToContext(sinkId: string): Promise<void> {
+    if (!this.audioCtx) return;
+    const sinkCtx = this.audioCtx as AudioContext & {
+      setSinkId?: (id: string) => Promise<void>;
+    };
+    if (typeof sinkCtx.setSinkId === "function") {
+      await sinkCtx.setSinkId(sinkId);
+    }
+  }
+
+  public setVisualizerDemand(active: boolean) {
+    this.visualizerDemandCount = Math.max(
+      0,
+      this.visualizerDemandCount + (active ? 1 : -1),
+    );
+    if (this.visualizerDemandCount > 0) {
+      this.ensureAudioGraph();
+    }
+  }
+
+  public getFrequencyData(target: Uint8Array<ArrayBuffer>): boolean {
+    if (
+      !this.analyserNode ||
+      this.activeBackend !== "html" ||
+      this.activeDeck.audio.paused
+    ) {
+      return false;
+    }
+    this.analyserNode.getByteFrequencyData(target);
+    return true;
+  }
+
+  public getBassEnergy(): number {
+    if (!this.getFrequencyData(this.bassBins)) return 0;
+    let sum = 0;
+    for (let i = 0; i < 5; i += 1) {
+      sum += this.bassBins[i];
+    }
+    return sum / (5 * 255);
+  }
+
+  public getActiveBackend(): "html" | "youtube" {
+    return this.activeBackend;
+  }
+
+  public async setOutputDevice(deviceId: string): Promise<boolean> {
+    const normalized = deviceId?.trim() || "default";
+    this.outputDeviceId = normalized;
+    const sinkArg = normalized === "default" ? "" : normalized;
+
+    let ok = true;
+    try {
+      await this.applySinkToContext(sinkArg);
+    } catch {
+      ok = false;
+    }
+
+    for (const deck of this.decks) {
+      const media = deck.audio as HTMLAudioElement & {
+        setSinkId?: (id: string) => Promise<void>;
+      };
+      if (typeof media.setSinkId === "function") {
+        try {
+          await media.setSinkId(sinkArg);
+        } catch {
+          ok = false;
+        }
+      }
+    }
+
+    if (!ok && normalized !== "default") {
+      this.outputDeviceId = "default";
+      try {
+        await this.applySinkToContext("");
+      } catch {
+        // Ignore fallback error
+      }
+      for (const deck of this.decks) {
+        const media = deck.audio as HTMLAudioElement & {
+          setSinkId?: (id: string) => Promise<void>;
+        };
+        if (typeof media.setSinkId === "function") {
+          try {
+            await media.setSinkId("");
+          } catch {
+            // Ignore fallback error
+          }
+        }
+      }
+      return false;
+    }
+    return true;
+  }
+
   public applyAudioSettings(settings: AudioSettingsSlice) {
     this.audioQuality = settings.audioQuality;
     this.eqEnabled = settings.eqEnabled;
@@ -415,6 +515,12 @@ class AudioEngine {
     this.decks[1].audio.playbackRate = rate;
     youtubeEngine.setPlaybackRate(rate);
 
+    if (
+      settings.audioOutputDeviceId !== undefined &&
+      settings.audioOutputDeviceId !== this.outputDeviceId
+    ) {
+      void this.setOutputDevice(settings.audioOutputDeviceId);
+    }
     if (this.needsWebAudioGraph()) {
       this.ensureAudioGraph();
     }
@@ -575,7 +681,7 @@ class AudioEngine {
       if (this.isCrossfading) {
         this.clearFadeTimers(true);
       }
-      this.callbacks?.onError("Error al reproducir el archivo o stream de audio.");
+      this.callbacks?.onError(tRuntime("audio.streamError"));
     });
   }
 
@@ -652,12 +758,13 @@ class AudioEngine {
 
   private updateMediaMetadata(track: Track) {
     const art = resolveMediaSrc(track.artworkUrl) ?? "";
+    const albumLabel = track.album?.trim() || "Bodo";
     if ("mediaSession" in navigator && typeof MediaMetadata !== "undefined") {
       try {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: track.title,
           artist: track.artist,
-          album: "Bodo",
+          album: albumLabel,
           artwork: art
             ? [
                 { src: art, sizes: "512x512", type: inferImageMimeType(art) },
@@ -703,7 +810,7 @@ class AudioEngine {
       bridge.updateMediaState(
         track.title,
         track.artist,
-        "Bodo",
+        track.album?.trim() || "Bodo",
         art,
         isPlaying,
         isBuffering,
@@ -770,6 +877,9 @@ class AudioEngine {
   }
 
   public getCurrentTimeSec(): number {
+    if (this.activeBackend === "youtube") {
+      return youtubeEngine.getCurrentTimeSec();
+    }
     if (this.activeBackend === "html") {
       return Number.isFinite(this.activeDeck.audio.currentTime)
         ? this.activeDeck.audio.currentTime
@@ -779,6 +889,9 @@ class AudioEngine {
   }
 
   public getDurationSec(): number {
+    if (this.activeBackend === "youtube") {
+      return youtubeEngine.getDurationSec();
+    }
     if (this.activeBackend === "html") {
       return Number.isFinite(this.activeDeck.audio.duration)
         ? this.activeDeck.audio.duration
@@ -821,7 +934,7 @@ class AudioEngine {
           ? error.message
           : typeof error === "string"
             ? error
-            : "No se pudo reproducir esta canción.";
+            : tRuntime("audio.playError");
       this.callbacks?.onError(message);
     }
   }
@@ -858,7 +971,7 @@ class AudioEngine {
           ? error.message
           : typeof error === "string"
             ? error
-            : "No se pudo reproducir el audio con yt-dlp.";
+            : tRuntime("audio.ytDlpError");
       this.callbacks?.onError(message);
     }
   }
@@ -920,9 +1033,7 @@ class AudioEngine {
                   finish(false);
                   return;
                 }
-                this.callbacks?.onError(
-                  "No se pudo decodificar este stream de audio.",
-                );
+                this.callbacks?.onError(tRuntime("audio.decodeError"));
                 finish(false);
               }
             }
@@ -1199,7 +1310,7 @@ class AudioEngine {
           ? error.message
           : typeof error === "string"
             ? error
-            : "No se pudo reproducir la siguiente canción.";
+            : tRuntime("audio.nextError");
       this.callbacks?.onError(message);
     }
   }
@@ -1248,8 +1359,8 @@ class AudioEngine {
           : typeof error === "string"
             ? error
             : track.isLocal
-              ? "No se pudo reproducir el archivo local."
-              : "No se pudo reproducir esta canción.";
+              ? tRuntime("audio.localError")
+              : tRuntime("audio.playError");
       this.callbacks?.onError(message);
     }
   }

@@ -10,22 +10,48 @@
     Play,
     Plus,
     Search,
+    User,
   } from "@lucide/svelte";
-  import { t } from "../i18n/i18n.svelte";
+  import { formatTrackCount, t } from "../i18n/i18n.svelte";
   import {
-    formatTrackCount,
+    formatCompactNumber,
     isImportableUrl,
     pickLocalAudioFiles,
     pickLocalAudioFolder,
     resolveMediaSrc,
+    resolveThumbnailSrc,
   } from "../services/soundcloud";
   import { player } from "../stores/player.svelte";
+  import ArtistView from "./ArtistView.svelte";
+  import HomeView from "./HomeView.svelte";
   import PlaylistCard from "./PlaylistCard.svelte";
   import PlaylistDetailView from "./PlaylistDetailView.svelte";
   import SettingsView from "./SettingsView.svelte";
+  import StatsView from "./StatsView.svelte";
   import TrackTable from "./TrackTable.svelte";
+  import VerifiedBadge from "./VerifiedBadge.svelte";
 
+  type SearchFilterTab = "all" | "artists" | "tracks" | "playlists";
+  let searchTab = $state<SearchFilterTab>("all");
   let localFilter = $state("");
+
+  const searchLibMatches = $derived.by(() => {
+    const q = player.searchQuery.trim().toLowerCase();
+    if (!q || isImportableUrl(q)) return { playlists: [], tracks: [] };
+    const playlists = player.playlists.filter((p) =>
+      p.name.toLowerCase().includes(q),
+    );
+    const seen = new Set<string>();
+    const tracks = [...player.likedTracks, ...player.localTracks].filter((tr) => {
+      if (seen.has(tr.id)) return false;
+      const match =
+        tr.title.toLowerCase().includes(q) ||
+        tr.artist.toLowerCase().includes(q);
+      if (match) seen.add(tr.id);
+      return match;
+    });
+    return { playlists: playlists.slice(0, 5), tracks: tracks.slice(0, 6) };
+  });
 
   const selectedPlaylist = $derived(
     player.playlists.find((p) => p.id === player.selectedPlaylistId) ??
@@ -63,23 +89,6 @@
   }
 </script>
 
-{#snippet homeSkeletonSection(title: string)}
-  <section>
-    <div class="mb-3.5 flex items-center justify-between">
-      <h2 class="text-[19px] font-bold tracking-tight text-white">{title}</h2>
-    </div>
-    <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-      {#each [0, 1, 2, 3, 4] as i (i)}
-        <div class="flex flex-col gap-2">
-          <div class="skeleton-shimmer aspect-square w-full rounded-xl"></div>
-          <div class="skeleton-shimmer h-3.5 w-3/4 rounded"></div>
-          <div class="skeleton-shimmer h-3 w-1/2 rounded"></div>
-        </div>
-      {/each}
-    </div>
-  </section>
-{/snippet}
-
 <main
   data-liquid-panel="main"
   class="bodo-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
@@ -89,59 +98,41 @@
     <div class="animate-view-enter flex flex-col">
       <!-- VISTA INICIO -->
       {#if player.activeView === "home"}
-        <div class="flex flex-col gap-5 sm:gap-6 pb-6">
-          {#if player.homeError && !player.isLoadingHome}
-            <div class="flex items-center justify-between gap-4 rounded-xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-[13px] text-red-200">
-              <span>{player.homeError}</span>
-              <button
-                type="button"
-                onclick={() => void player.loadHomeFeed(true)}
-                class="shrink-0 rounded-full bg-red-500/20 px-3.5 py-1 text-[12px] font-semibold text-white hover:bg-red-500/30"
-              >
-                {t("main.retry")}
-              </button>
-            </div>
-          {/if}
-
-          <div id="home-recommendations" class="flex flex-col gap-6">
-            {#if player.isLoadingHome}
-              {@render homeSkeletonSection(t("main.recommended"))}
-              {@render homeSkeletonSection(t("main.moreLikeThis"))}
-            {:else}
-              {#each player.homeSections.slice(0, 4) as section (section.id)}
-                <section>
-                  <div class="mb-2.5 sm:mb-3 flex items-center justify-between">
-                    <h2 class="text-[17px] sm:text-[18.5px] font-bold tracking-tight text-white">
-                      {section.title}
-                    </h2>
-                  </div>
-
-                  <div class="grid grid-cols-2 gap-2 sm:gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-                    {#each section.items.slice(0, 5) as card, idx (card.id)}
-                      <PlaylistCard
-                        {card}
-                        index={idx}
-                        onOpen={(c) => void player.openRemotePlaylistCard(c)}
-                        onPlay={(c) => void player.playRemotePlaylistCard(c)}
-                      />
-                    {/each}
-                  </div>
-                </section>
-              {/each}
-            {/if}
-          </div>
-        </div>
+        <HomeView />
       {/if}
 
       <!-- VISTA BUSCAR -->
       {#if player.activeView === "search"}
         <div class="flex flex-col gap-6 pb-8">
-          <div class="flex items-center justify-between">
+          <div class="flex flex-wrap items-center justify-between gap-3">
             <h1 class="text-2xl font-bold tracking-tight text-white">
               {player.searchQuery.trim()
                 ? t("main.searchResultsFor", { query: player.searchQuery.trim() })
                 : t("nav.search")}
             </h1>
+
+            {#if player.searchResults}
+              <div class="flex items-center gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
+                {#each (["all", "artists", "tracks", "playlists"] as SearchFilterTab[]) as tabId (tabId)}
+                  {const active = $derived(searchTab === tabId)}
+                  <button
+                    type="button"
+                    onclick={() => (searchTab = tabId)}
+                    class="rounded-full px-3 py-1 text-[12px] font-semibold transition {active
+                      ? 'bg-accent text-white shadow'
+                      : 'text-zinc-400 hover:text-white'}"
+                  >
+                    {tabId === "all"
+                      ? t("search.tabAll")
+                      : tabId === "artists"
+                        ? t("search.tabArtists")
+                        : tabId === "tracks"
+                          ? t("search.tabTracks")
+                          : t("search.tabPlaylists")}
+                  </button>
+                {/each}
+              </div>
+            {/if}
           </div>
 
           {#if isImportableUrl(player.searchQuery)}
@@ -184,14 +175,91 @@
               </p>
             </div>
           {:else}
-            {@const results = player.searchResults}
-            {#if results.playlists.length > 0}
+            {const results = $derived(player.searchResults)}
+            {const artistList = $derived(results.artists ?? [])}
+
+            {#if searchTab === "all" && (searchLibMatches.playlists.length > 0 || searchLibMatches.tracks.length > 0)}
+              <section>
+                <h2 class="mb-3 text-[17px] font-bold text-white">
+                  {t("search.inYourLibrary")}
+                </h2>
+                {#if searchLibMatches.playlists.length > 0}
+                  <div class="mb-3 flex flex-wrap gap-2">
+                    {#each searchLibMatches.playlists as pl (pl.id)}
+                      {const art = $derived(resolveThumbnailSrc(pl.artworkUrl))}
+                      <button
+                        type="button"
+                        onclick={() => player.openPlaylist(pl.id)}
+                        class="bodo-surface-card flex items-center gap-2.5 rounded-xl pr-3.5 ring-1 ring-white/[0.06] transition hover:bg-white/[0.09]"
+                      >
+                        <div class="flex h-10 w-10 items-center justify-center overflow-hidden rounded-l-xl bg-zinc-800">
+                          {#if art}
+                            <img src={art} alt={pl.name} class="h-full w-full object-cover" />
+                          {:else}
+                            <ListMusic class="h-4 w-4 text-zinc-500" />
+                          {/if}
+                        </div>
+                        <span class="max-w-[180px] truncate text-[12.5px] font-semibold text-white">
+                          {pl.name}
+                        </span>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+                {#if searchLibMatches.tracks.length > 0}
+                  <TrackTable
+                    tracks={searchLibMatches.tracks}
+                    onPlayTrack={(track) =>
+                      player.playTrack(track, searchLibMatches.tracks)}
+                  />
+                {/if}
+              </section>
+            {/if}
+
+            {#if (searchTab === "all" || searchTab === "artists") && artistList.length > 0}
+              <section>
+                <h2 class="mb-3 text-[17px] font-bold text-white">
+                  {t("search.artists")}
+                </h2>
+                <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
+                  {#each artistList.slice(0, searchTab === "artists" ? 12 : 6) as artist (artist.id)}
+                    {const avatar = $derived(resolveThumbnailSrc(artist.avatarUrl))}
+                    <button
+                      type="button"
+                      onclick={() => void player.openArtistProfile(artist)}
+                      class="bodo-playlist-card group flex flex-col items-center rounded-2xl p-3 text-center transition hover:-translate-y-0.5 hover:bg-white/[0.05]"
+                    >
+                      <div class="flex aspect-square w-full max-w-[116px] items-center justify-center overflow-hidden rounded-full bg-zinc-800 shadow-lg ring-1 ring-white/[0.08]">
+                        {#if avatar}
+                          <img src={avatar} alt={artist.name} loading="lazy" class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" />
+                        {:else}
+                          <User class="h-9 w-9 text-zinc-500" />
+                        {/if}
+                      </div>
+                      <p class="mt-2.5 flex max-w-full items-center gap-1 text-[13px] font-semibold text-zinc-100 group-hover:text-white">
+                        <span class="truncate">{artist.name}</span>
+                        {#if artist.verified}
+                          <VerifiedBadge class="h-3 w-3 shrink-0" />
+                        {/if}
+                      </p>
+                      {#if artist.followersCount}
+                        <p class="mt-0.5 text-[11px] text-zinc-500">
+                          {t("artist.followers", { count: formatCompactNumber(artist.followersCount) })}
+                        </p>
+                      {/if}
+                    </button>
+                  {/each}
+                </div>
+              </section>
+            {/if}
+
+            {#if (searchTab === "all" || searchTab === "playlists") && results.playlists.length > 0}
               <section>
                 <h2 class="mb-3 sm:mb-4 text-[17px] font-bold text-white">
                   {t("common.playlists")}
                 </h2>
                 <div class="grid grid-cols-2 gap-2.5 sm:gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-                  {#each results.playlists.slice(0, 5) as card, idx (card.id)}
+                  {#each results.playlists.slice(0, searchTab === "playlists" ? 12 : 5) as card, idx (card.id)}
                     <PlaylistCard
                       {card}
                       index={idx}
@@ -203,7 +271,7 @@
               </section>
             {/if}
 
-            {#if results.tracks.length > 0}
+            {#if (searchTab === "all" || searchTab === "tracks") && results.tracks.length > 0}
               <section>
                 <h2 class="mb-3 text-[17px] font-bold text-white">
                   {t("main.songs")}
@@ -215,7 +283,7 @@
               </section>
             {/if}
 
-            {#if results.tracks.length === 0 && results.playlists.length === 0}
+            {#if results.tracks.length === 0 && results.playlists.length === 0 && artistList.length === 0}
               <p class="py-12 text-center text-[13.5px] text-zinc-400">
                 {t("main.noSearchResults", { query: player.searchQuery })}
               </p>
@@ -326,7 +394,7 @@
             {:else}
               <div class="grid grid-cols-2 gap-2.5 sm:gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
                 {#each player.playlists as pl, idx (pl.id)}
-                  {@const art = resolveMediaSrc(pl.artworkUrl)}
+                  {const art = $derived(resolveMediaSrc(pl.artworkUrl))}
                   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
                   <article
                     onclick={() => player.openPlaylist(pl.id)}
@@ -513,6 +581,16 @@
       <!-- VISTA DETALLE DE PLAYLIST -->
       {#if player.activeView === "playlist" && selectedPlaylist}
         <PlaylistDetailView playlist={selectedPlaylist} />
+      {/if}
+
+      <!-- VISTA PERFIL DE ARTISTA -->
+      {#if player.activeView === "artist"}
+        <ArtistView />
+      {/if}
+
+      <!-- VISTA ESTADÍSTICAS -->
+      {#if player.activeView === "stats"}
+        <StatsView />
       {/if}
 
       <!-- VISTA AJUSTES -->

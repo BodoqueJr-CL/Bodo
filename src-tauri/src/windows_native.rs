@@ -49,12 +49,11 @@ pub fn ensure_single_instance(is_autostart: bool) -> SingleInstanceStatus {
         };
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = CloseHandle(mutex);
-            if !is_autostart {
-                if let Ok(ev) = OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(wake_name.as_ptr())) {
+            if !is_autostart
+                && let Ok(ev) = OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(wake_name.as_ptr())) {
                     let _ = SetEvent(ev);
                     let _ = CloseHandle(ev);
                 }
-            }
             return SingleInstanceStatus::Secondary;
         }
 
@@ -342,11 +341,10 @@ impl WindowsNativeState {
     pub fn sync_now(&self) {
         #[cfg(windows)]
         {
-            if let Ok(guard) = self.wake_tx.lock() {
-                if let Some(tx) = guard.as_ref() {
+            if let Ok(guard) = self.wake_tx.lock()
+                && let Some(tx) = guard.as_ref() {
                     let _ = tx.try_send(());
                 }
-            }
         }
     }
 }
@@ -365,11 +363,10 @@ pub fn init_windows_native(app: &App) {
 
     let state = app.state::<Arc<WindowsNativeState>>().inner().clone();
 
-    if let Ok(icon_path) = extract_app_icon(app) {
-        if let Ok(mut guard) = state.icon_path.write() {
+    if let Ok(icon_path) = extract_app_icon(app)
+        && let Ok(mut guard) = state.icon_path.write() {
             *guard = Some(icon_path);
         }
-    }
 
     if let Some(window) = app.get_webview_window("main") {
         let state_for_wv = state.clone();

@@ -107,9 +107,10 @@
 
       <div class="mt-1 flex flex-col gap-0.5 border-t border-white/[0.07] pt-1">
         {#each PRESET_MINUTES as mins (mins)}
-          {@const selected =
+          {const selected = $derived(
             player.sleepTimer.mode === "duration" &&
-            Math.ceil(player.sleepTimer.remainingSec / 60) === mins}
+            Math.ceil(player.sleepTimer.remainingSec / 60) === mins,
+          )}
           <button
             type="button"
             onclick={() => {

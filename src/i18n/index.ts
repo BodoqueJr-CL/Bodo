@@ -120,3 +120,21 @@ export function translate(
   }
   return text;
 }
+
+let runtimeLanguage: ResolvedLanguage = detectDeviceLanguage();
+
+export function setRuntimeLanguage(lang: ResolvedLanguage): void {
+  runtimeLanguage = lang;
+  void ensureLanguageLoaded(lang);
+}
+
+export function getRuntimeLanguage(): ResolvedLanguage {
+  return runtimeLanguage;
+}
+
+export function tRuntime(
+  key: TranslationKey,
+  params?: Record<string, string | number>,
+): string {
+  return translate(runtimeLanguage, key, params);
+}

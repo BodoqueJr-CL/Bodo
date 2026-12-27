@@ -16,11 +16,10 @@
     Trash2,
     X,
   } from "@lucide/svelte";
-  import { t } from "../i18n/i18n.svelte";
+  import { formatTrackCount, t } from "../i18n/i18n.svelte";
   import { safeCssUrl } from "../services/colorUtils";
   import {
     formatTotalDuration,
-    formatTrackCount,
     getTrackAudioFormat,
     pickLocalAudioFiles,
     resolveMediaSrc,
@@ -358,7 +357,7 @@
               class="bodo-modal animate-menu-pop absolute top-full left-0 z-40 mt-2 w-48 overflow-hidden rounded-2xl border border-white/[0.12] p-1.5 shadow-2xl"
             >
               {#each sortOptions as opt (opt.id)}
-                {@const selected = sortMode === opt.id}
+                {const selected = $derived(sortMode === opt.id)}
                 <button
                   type="button"
                   role="option"

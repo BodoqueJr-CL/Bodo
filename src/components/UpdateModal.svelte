@@ -10,10 +10,8 @@
   } from "@lucide/svelte";
   import appLogo from "../assets/app-logo.png";
   import { currentLocaleTag, t } from "../i18n/i18n.svelte";
-  import {
-    formatUpdateBytes,
-    openExternalReleaseUrl,
-  } from "../services/updater";
+  import { openExternalReleaseUrl } from "../services/updater";
+  import { formatBytes } from "../utils/format";
   import { player } from "../stores/player.svelte";
   import {
     parseInlineMarkdown,
@@ -120,7 +118,7 @@
                 <span>· {formattedDate}</span>
               {/if}
               {#if info.assetSize > 0}
-                <span>· {formatUpdateBytes(info.assetSize)}</span>
+                <span>· {formatBytes(info.assetSize, { emptyWhenZero: true })}</span>
               {/if}
             </div>
           </div>
@@ -194,7 +192,7 @@
 
       <!-- Progreso de descarga -->
       {#if player.isInstallingUpdate && player.updateProgress}
-        {@const progress = player.updateProgress}
+        {const progress = $derived(player.updateProgress)}
         <div class="mt-4 shrink-0 rounded-xl bg-white/[0.04] p-3.5 ring-1 ring-white/[0.08]">
           <div class="flex items-center justify-between gap-2 text-[12px]">
             <span class="inline-flex items-center gap-2 font-medium text-white">
@@ -213,7 +211,7 @@
           </div>
           {#if progress.totalBytes > 0}
             <p class="mt-1.5 text-right text-[11px] tabular-nums text-zinc-400">
-              {formatUpdateBytes(progress.downloadedBytes)} / {formatUpdateBytes(progress.totalBytes)}
+              {formatBytes(progress.downloadedBytes, { emptyWhenZero: true })} / {formatBytes(progress.totalBytes, { emptyWhenZero: true })}
             </p>
           {/if}
         </div>

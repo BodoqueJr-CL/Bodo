@@ -28,6 +28,7 @@
     resolveMediaSrc,
   } from "../services/soundcloud";
   import { player } from "../stores/player.svelte";
+  import AudioOutputMenu from "./AudioOutputMenu.svelte";
   import SleepTimerMenu from "./SleepTimerMenu.svelte";
   import SmoothSlider from "./SmoothSlider.svelte";
 
@@ -102,15 +103,29 @@
           : t("player.nothingPlaying")}
       </p>
       <div class="flex items-center gap-1.5">
-        <p class="truncate text-[12px] text-zinc-400">
-          {player.currentTrack
-            ? player.audioStatus === "loading"
-              ? t("player.loadingAudio", { artist: player.currentTrack.artist })
-              : player.currentTrack.artist
-            : t("player.pickTrack")}
-        </p>
+        {#if player.currentTrack && !player.currentTrack.isLocal}
+          {const artistName = $derived(player.currentTrack.artist)}
+          <button
+            type="button"
+            onclick={() => void player.openArtistByName(artistName)}
+            title={t("artist.openProfile", { artist: artistName })}
+            class="truncate text-left text-[12px] text-zinc-400 transition hover:text-white hover:underline"
+          >
+            {player.audioStatus === "loading"
+              ? t("player.loadingAudio", { artist: artistName })
+              : artistName}
+          </button>
+        {:else}
+          <p class="truncate text-[12px] text-zinc-400">
+            {player.currentTrack
+              ? player.audioStatus === "loading"
+                ? t("player.loadingAudio", { artist: player.currentTrack.artist })
+                : player.currentTrack.artist
+              : t("player.pickTrack")}
+          </p>
+        {/if}
         {#if player.currentTrack?.isLocal}
-          {@const quality = formatLocalAudioQuality(player.currentTrack)}
+          {const quality = $derived(formatLocalAudioQuality(player.currentTrack))}
           <span
             title={formatLocalAudioTooltip(player.currentTrack)}
             class="hidden xl:inline-flex shrink-0 items-center rounded px-1.5 py-[1px] text-[9.5px] font-semibold tracking-wide uppercase {getAudioBadgeClasses(
@@ -126,7 +141,7 @@
     </div>
 
     {#if player.currentTrack}
-      {@const track = player.currentTrack}
+      {const track = $derived(player.currentTrack)}
       {#key heartKey}
         <button
           type="button"
@@ -148,7 +163,7 @@
   <!-- Controles compactos solo en móvil -->
   <div class="flex md:hidden shrink-0 items-center gap-1.5">
     {#if player.currentTrack}
-      {@const track = player.currentTrack}
+      {const track = $derived(player.currentTrack)}
       <button
         type="button"
         onclick={() => {
@@ -295,7 +310,7 @@
     </div>
 
     {#if player.currentTrack && usesYouTubePlayback(player.currentTrack)}
-      {@const track = player.currentTrack}
+      {const track = $derived(player.currentTrack)}
       <button
         type="button"
         onclick={() => player.openSourcePicker(track)}
@@ -313,6 +328,8 @@
         {/if}
       </button>
     {/if}
+
+    <AudioOutputMenu placement="top" />
 
     <SleepTimerMenu placement="top" />
 

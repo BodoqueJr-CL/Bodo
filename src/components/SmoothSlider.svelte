@@ -58,9 +58,7 @@
       return { val: value, ratio: safeRatio };
     }
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    const raw = min + ratio * range;
-    const stepped = step > 0 ? Math.round((raw - min) / step) * step + min : raw;
-    const clamped = Math.max(min, Math.min(max, Number(stepped.toFixed(4))));
+    const clamped = snapValue(min + ratio * range);
     return { val: clamped, ratio: range > 0 ? (clamped - min) / range : 0 };
   }
 
@@ -72,7 +70,11 @@
   function handlePointerDown(e: PointerEvent) {
     if (disabled) return;
     e.preventDefault();
-    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+    try {
+      (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors on synthetic or ended pointers.
+    }
     isDragging = true;
     const { val, ratio } = computeValueFromClientX(e.clientX);
     hoverRatio = ratio;
@@ -108,12 +110,25 @@
   function handleKeyDown(e: KeyboardEvent) {
     if (disabled) return;
     const keyboardStep = step >= 0.5 ? step : range >= 10 ? 1 : 0.05;
+    const pageStep = Math.max(keyboardStep * 2, range * 0.1);
     if (e.key === "ArrowRight" || e.key === "ArrowUp") {
       e.preventDefault();
       onChange(snapValue(value + keyboardStep));
     } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
       e.preventDefault();
       onChange(snapValue(value - keyboardStep));
+    } else if (e.key === "PageUp") {
+      e.preventDefault();
+      onChange(snapValue(value + pageStep));
+    } else if (e.key === "PageDown") {
+      e.preventDefault();
+      onChange(snapValue(value - pageStep));
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      onChange(min);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      onChange(max);
     }
   }
 </script>
@@ -131,6 +146,7 @@
   onpointermove={handlePointerMove}
   onpointerup={handlePointerUp}
   onpointercancel={handlePointerUp}
+  onlostpointercapture={() => (isDragging = false)}
   onpointerenter={() => (isHovered = true)}
   onpointerleave={() => {
     isHovered = false;

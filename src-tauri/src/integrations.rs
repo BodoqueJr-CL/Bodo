@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 #[cfg(desktop)]
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 #[cfg(desktop)]
@@ -92,7 +92,14 @@ impl IntegrationsState {
         }
         let cfg = self.config.read().await.clone();
         let json = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
-        fs::write(path, json).map_err(|e| format!("No se pudo guardar integrations.json: {e}"))
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, json)
+            .map_err(|e| format!("No se pudo guardar integrations.json: {e}"))?;
+        if let Err(e) = crate::security::replace_file_atomic(&tmp, &path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("No se pudo guardar integrations.json: {e}"));
+        }
+        Ok(())
     }
 
     pub async fn get_status(&self, app: &AppHandle) -> IntegrationsStatus {
@@ -346,17 +353,20 @@ async fn discord_ipc_loop(state: Arc<IntegrationsState>) {
                         .map(|s| !s.is_empty())
                         .unwrap_or(false) =>
             {
-                let now_ms = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_millis() as u64)
-                    .unwrap_or(0);
+                let now_ms = crate::security::now_unix_ms();
                 let start_ms = now_ms.saturating_sub(p.position_ms);
+                let large_text = p
+                    .album
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Bodo");
                 let mut act = json!({
                     "type": 2,
                     "details": p.title.as_deref().unwrap_or("Bodo"),
                     "state": p.artist.as_deref().unwrap_or(""),
                     "assets": {
-                        "large_text": "Bodo"
+                        "large_text": large_text
                     }
                 });
                 if let Some(art) = p

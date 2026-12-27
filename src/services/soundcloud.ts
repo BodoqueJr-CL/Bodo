@@ -1,7 +1,10 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { tRuntime } from "../i18n";
+import { getBodoNative, getBodoWindow } from "./androidBridge";
 import type {
   AppInfo,
+  ArtistProfile,
   AudioCacheInfo,
   AudioQuality,
   HomeFeed,
@@ -32,6 +35,18 @@ export async function searchSoundCloud(
   limit = 20,
 ): Promise<SearchResults> {
   return invoke<SearchResults>("search_soundcloud", { query, limit });
+}
+
+export async function getArtistProfile(params: {
+  artistId?: string | null;
+  permalinkUrl?: string | null;
+  queryName?: string | null;
+}): Promise<ArtistProfile> {
+  return invoke<ArtistProfile>("get_artist_profile", {
+    artistId: params.artistId ?? null,
+    permalinkUrl: params.permalinkUrl ?? null,
+    queryName: params.queryName ?? null,
+  });
 }
 
 export async function resolveSoundCloudUrl(
@@ -217,8 +232,8 @@ export async function pickLrcFile(): Promise<string | null> {
   const selected = await open({
     multiple: false,
     directory: false,
-    title: "Seleccionar archivo de letra (.lrc)",
-    filters: [{ name: "Letras (.lrc)", extensions: ["lrc", "txt"] }],
+    title: tRuntime("dialog.pickLrc"),
+    filters: [{ name: "LRC (.lrc)", extensions: ["lrc", "txt"] }],
   });
   if (!selected) return null;
   return Array.isArray(selected) ? (selected[0] ?? null) : selected;
@@ -235,22 +250,14 @@ const LOCAL_AUDIO_EXTENSIONS = [
   "webm",
 ];
 
-interface AndroidLocalAudioBridge {
-  pickLocalAudioFiles?: () => void;
-  pickLocalAudioFolder?: () => void;
-}
-
 function pickLocalAudioOnAndroid(kind: "files" | "folder"): Promise<string[]> | null {
-  if (typeof window === "undefined") return null;
-  const bridge = (window as unknown as { BodoNative?: AndroidLocalAudioBridge }).BodoNative;
+  const bridge = getBodoNative();
+  const win = getBodoWindow();
   const fn =
     kind === "files" ? bridge?.pickLocalAudioFiles : bridge?.pickLocalAudioFolder;
-  if (!fn) return null;
+  if (!fn || !win) return null;
 
   return new Promise((resolve) => {
-    const win = window as unknown as {
-      __bodoOnLocalAudioPicked?: (json: string) => void;
-    };
     win.__bodoOnLocalAudioPicked = (json: string) => {
       delete win.__bodoOnLocalAudioPicked;
       try {
@@ -271,8 +278,8 @@ export async function pickLocalAudioFiles(): Promise<string[]> {
   const selected = await open({
     multiple: true,
     directory: false,
-    title: "Seleccionar archivos de audio",
-    filters: [{ name: "Archivos de audio", extensions: LOCAL_AUDIO_EXTENSIONS }],
+    title: tRuntime("dialog.pickAudioFiles"),
+    filters: [{ name: tRuntime("dialog.audioFilesFilter"), extensions: LOCAL_AUDIO_EXTENSIONS }],
   });
   if (!selected) return [];
   return Array.isArray(selected) ? selected : [selected];
@@ -285,7 +292,7 @@ export async function pickLocalAudioFolder(): Promise<string[]> {
   const selected = await open({
     multiple: false,
     directory: true,
-    title: "Seleccionar carpeta de música",
+    title: tRuntime("dialog.pickMusicFolder"),
   });
   if (!selected) return [];
   return Array.isArray(selected) ? selected : [selected];
@@ -295,8 +302,8 @@ export async function pickLocalImageFile(): Promise<string | null> {
   const selected = await open({
     multiple: false,
     directory: false,
-    title: "Elegir portada de playlist",
-    filters: [{ name: "Imágenes", extensions: ["png", "jpg", "jpeg", "webp"] }],
+    title: tRuntime("dialog.pickCoverImage"),
+    filters: [{ name: tRuntime("dialog.imagesFilter"), extensions: ["png", "jpg", "jpeg", "webp"] }],
   });
   if (!selected) return null;
   return Array.isArray(selected) ? (selected[0] ?? null) : selected;
@@ -391,23 +398,30 @@ export function formatTotalDuration(totalMs: number): string {
   return `${Math.max(1, totalMinutes)} min`;
 }
 
-export function formatPlayCount(count?: number | null): string {
+export function formatCompactNumber(count?: number | null): string {
   if (!count || count <= 0) return "";
   if (count >= 1_000_000_000) {
-    return `${(count / 1_000_000_000).toFixed(2).replace(/\.?0+$/, "")}B reproducciones`;
+    return `${(count / 1_000_000_000).toFixed(2).replace(/\.?0+$/, "")}B`;
   }
   if (count >= 1_000_000) {
-    return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, "")}M reproducciones`;
+    return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
   }
   if (count >= 1_000) {
-    return `${(count / 1_000).toFixed(1).replace(/\.0$/, "")}K reproducciones`;
+    return `${(count / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
   }
-  return `${count} reproducciones`;
+  return String(count);
+}
+
+export function formatPlayCount(count?: number | null): string {
+  const compact = formatCompactNumber(count);
+  return compact ? `${compact}${tRuntime("main.playsSuffix")}` : "";
 }
 
 export function formatTrackCount(count?: number | null): string {
   const safe = count ?? 0;
-  return safe === 1 ? "1 canción" : `${safe} canciones`;
+  return safe === 1
+    ? tRuntime("common.trackSingular")
+    : tRuntime("common.trackPlural", { count: safe });
 }
 
 const LOSSLESS_FORMATS = new Set(["FLAC", "WAV", "ALAC", "AIFF"]);

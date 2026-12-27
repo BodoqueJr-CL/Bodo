@@ -1,3 +1,5 @@
+import { tRuntime } from "../i18n";
+
 export interface YouTubeCallbacks {
   onTimeUpdate: (currentTimeSec: number, durationSec: number) => void;
   onEnded: () => void;
@@ -54,6 +56,7 @@ declare global {
 }
 
 let apiPromise: Promise<YTNamespace> | null = null;
+const YOUTUBE_API_LOAD_TIMEOUT_MS = 12_000;
 
 function loadYouTubeApi(): Promise<YTNamespace> {
   if (window.YT?.Player) {
@@ -62,27 +65,55 @@ function loadYouTubeApi(): Promise<YTNamespace> {
   if (apiPromise) return apiPromise;
 
   apiPromise = new Promise<YTNamespace>((resolve, reject) => {
+    let settled = false;
     const prevCallback = window.onYouTubeIframeAPIReady;
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://www.youtube.com/iframe_api"]',
+    );
+
+    const cleanup = (timer: ReturnType<typeof setTimeout>) => {
+      clearTimeout(timer);
+      if (existing) {
+        existing.removeEventListener("error", onScriptError);
+      }
+    };
+
+    const fail = (message: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup(timeoutId);
+      apiPromise = null;
+      reject(new Error(message));
+    };
+
+    const onScriptError = () => {
+      fail(tRuntime("youtube.loadFailed"));
+    };
+
+    const timeoutId = setTimeout(() => {
+      fail(tRuntime("youtube.loadFailed"));
+    }, YOUTUBE_API_LOAD_TIMEOUT_MS);
+
     window.onYouTubeIframeAPIReady = () => {
+      if (settled) return;
+      settled = true;
+      cleanup(timeoutId);
       prevCallback?.();
       if (window.YT?.Player) {
         resolve(window.YT);
       } else {
-        reject(new Error("YouTube IFrame API no disponible."));
+        apiPromise = null;
+        reject(new Error(tRuntime("youtube.apiUnavailable")));
       }
     };
 
-    const existing = document.querySelector<HTMLScriptElement>(
-      'script[src="https://www.youtube.com/iframe_api"]',
-    );
-    if (!existing) {
+    if (existing) {
+      existing.addEventListener("error", onScriptError, { once: true });
+    } else {
       const script = document.createElement("script");
       script.src = "https://www.youtube.com/iframe_api";
       script.async = true;
-      script.onerror = () => {
-        apiPromise = null;
-        reject(new Error("No se pudo cargar el reproductor de YouTube."));
-      };
+      script.onerror = onScriptError;
       document.head.appendChild(script);
     }
   });
@@ -131,82 +162,85 @@ class YouTubeEngine {
     if (this.player) return Promise.resolve(this.player);
     if (this.readyPromise) return this.readyPromise;
 
-    this.readyPromise = loadYouTubeApi().then((YT) => {
-      return new Promise<YTPlayerInstance>((resolve, reject) => {
-        const host = document.getElementById("yt-player-host");
-        if (!host) {
-          this.readyPromise = null;
-          reject(new Error("No se encontró el contenedor del reproductor de YouTube."));
-          return;
-        }
+    this.readyPromise = loadYouTubeApi()
+      .then((YT) => {
+        return new Promise<YTPlayerInstance>((resolve, reject) => {
+          const host = document.getElementById("yt-player-host");
+          if (!host) {
+            this.readyPromise = null;
+            reject(new Error(tRuntime("youtube.hostMissing")));
+            return;
+          }
 
-        const playerVars: Record<string, string | number> = {
-          autoplay: 1,
-          controls: 1,
-          rel: 0,
-          modestbranding: 1,
-          playsinline: 1,
-        };
-        if (window.location.origin.startsWith("http")) {
-          playerVars.origin = window.location.origin;
-        }
+          const playerVars: Record<string, string | number> = {
+            autoplay: 1,
+            controls: 1,
+            rel: 0,
+            modestbranding: 1,
+            playsinline: 1,
+          };
+          if (window.location.origin.startsWith("http")) {
+            playerVars.origin = window.location.origin;
+          }
 
-        const instance = new YT.Player("yt-player-host", {
-          width: "100%",
-          height: "100%",
-          playerVars,
-          events: {
-            onReady: () => {
-              this.player = instance;
-              try {
-                instance.setVolume(this.targetGainPct);
-                instance.setPlaybackRate(this.targetRate);
-              } catch {
-                // Ignore early setter calls.
-              }
-              resolve(instance);
-            },
-            onStateChange: (event) => {
-              if (!this.active || !this.callbacks) return;
-              const state = event.data;
-              if (state === YT.PlayerState.PLAYING) {
-                this.startTimer();
-                this.callbacks.onPlaying();
-                const currentId = this.candidates[this.candidateIndex];
-                if (currentId) {
-                  this.callbacks.onResolvedVideoId?.(currentId);
-                }
-              } else if (state === YT.PlayerState.PAUSED) {
-                this.clearTimer();
-                this.callbacks.onPause();
-              } else if (state === YT.PlayerState.BUFFERING) {
-                this.callbacks.onBuffering();
-              } else if (state === YT.PlayerState.ENDED) {
-                this.clearTimer();
-                this.callbacks.onEnded();
-              }
-            },
-            onError: () => {
-              if (!this.active) return;
-              const nextIdx = this.candidateIndex + 1;
-              if (nextIdx < this.candidates.length) {
-                this.candidateIndex = nextIdx;
+          const instance = new YT.Player("yt-player-host", {
+            width: "100%",
+            height: "100%",
+            playerVars,
+            events: {
+              onReady: () => {
+                this.player = instance;
                 try {
-                  instance.loadVideoById({ videoId: this.candidates[nextIdx] });
-                  return;
+                  instance.setVolume(this.targetGainPct);
+                  instance.setPlaybackRate(this.targetRate);
                 } catch {
-                  // Fall through to error callback.
+                  // Ignore early setter calls.
                 }
-              }
-              this.clearTimer();
-              this.callbacks?.onError(
-                "No se pudo reproducir esta canción en YouTube (video restringido o no disponible).",
-              );
+                resolve(instance);
+              },
+              onStateChange: (event) => {
+                if (!this.active || !this.callbacks) return;
+                const state = event.data;
+                if (state === YT.PlayerState.PLAYING) {
+                  this.startTimer();
+                  this.callbacks.onPlaying();
+                  const currentId = this.candidates[this.candidateIndex];
+                  if (currentId) {
+                    this.callbacks.onResolvedVideoId?.(currentId);
+                  }
+                } else if (state === YT.PlayerState.PAUSED) {
+                  this.clearTimer();
+                  this.callbacks.onPause();
+                } else if (state === YT.PlayerState.BUFFERING) {
+                  this.callbacks.onBuffering();
+                } else if (state === YT.PlayerState.ENDED) {
+                  this.clearTimer();
+                  this.callbacks.onEnded();
+                }
+              },
+              onError: () => {
+                if (!this.active) return;
+                const nextIdx = this.candidateIndex + 1;
+                if (nextIdx < this.candidates.length) {
+                  this.candidateIndex = nextIdx;
+                  try {
+                    instance.loadVideoById({ videoId: this.candidates[nextIdx] });
+                    return;
+                  } catch {
+                    // Fall through to error callback.
+                  }
+                }
+                this.clearTimer();
+                this.callbacks?.onError(tRuntime("youtube.restrictedError"));
+              },
             },
-          },
+          });
         });
+      })
+      .catch((err) => {
+        this.readyPromise = null;
+        throw err;
       });
-    });
 
     return this.readyPromise;
   }
@@ -224,7 +258,7 @@ class YouTubeEngine {
     this.targetRate = playbackRate;
 
     if (this.candidates.length === 0) {
-      this.callbacks?.onError("No se encontró un video compatible en YouTube.");
+      this.callbacks?.onError(tRuntime("youtube.noMatchError"));
       return;
     }
 
@@ -240,8 +274,28 @@ class YouTubeEngine {
       const msg =
         error instanceof Error
           ? error.message
-          : "No se pudo inicializar el reproductor de YouTube.";
+          : tRuntime("youtube.initError");
       this.callbacks?.onError(msg);
+    }
+  }
+
+  public getCurrentTimeSec(): number {
+    if (!this.player) return 0;
+    try {
+      const cur = this.player.getCurrentTime();
+      return Number.isFinite(cur) && cur >= 0 ? cur : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  public getDurationSec(): number {
+    if (!this.player) return 0;
+    try {
+      const dur = this.player.getDuration();
+      return Number.isFinite(dur) && dur > 0 ? dur : 0;
+    } catch {
+      return 0;
     }
   }
 

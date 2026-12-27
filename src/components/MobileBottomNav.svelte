@@ -16,13 +16,14 @@
 
 <nav
   class="bodo-mobile-nav app-chrome flex md:hidden shrink-0 items-center justify-around border-t px-1.5 py-1.5 backdrop-blur-xl"
-  aria-label="Navegación móvil"
+  aria-label={t("nav.mobileAria")}
 >
   {#each MOBILE_NAV_ITEMS as item (item.id)}
-    {@const Icon = item.icon}
-    {@const isActive =
+    {const Icon = $derived(item.icon)}
+    {const isActive = $derived(
       player.activeView === item.id ||
-      (item.id === "library" && player.activeView === "playlist")}
+      (item.id === "library" && player.activeView === "playlist"),
+    )}
     <button
       type="button"
       onclick={() => {

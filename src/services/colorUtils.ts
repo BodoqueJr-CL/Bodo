@@ -1,9 +1,9 @@
 import type { AppSettings, AppThemeId } from "../types/music";
+import { clamp } from "../utils/format";
 
 export interface AppThemePreset {
   id: AppThemeId;
   name: string;
-  tagline: string;
   accent: string;
   bg: string;
   sidebar: string;
@@ -17,7 +17,6 @@ export const APP_THEME_PRESETS: Record<AppThemeId, AppThemePreset> = {
   bodo: {
     id: "bodo",
     name: "Bodo",
-    tagline: "Oscuro de estudio con el sello original de Bodo",
     accent: "#ff4b33",
     bg: "#0b0c10",
     sidebar: "#0f1016",
@@ -29,7 +28,6 @@ export const APP_THEME_PRESETS: Record<AppThemeId, AppThemePreset> = {
   "liquid-glass": {
     id: "liquid-glass",
     name: "Liquid Glass",
-    tagline: "Cristal óptico con refracción y brillo estilo Apple",
     accent: "#ff375f",
     bg: "#07080d",
     sidebar: "#141624",
@@ -41,7 +39,6 @@ export const APP_THEME_PRESETS: Record<AppThemeId, AppThemePreset> = {
   greenify: {
     id: "greenify",
     name: "Greenify",
-    tagline: "Paneles oscuros en bloque con acento verde vibrante",
     accent: "#1db954",
     bg: "#000000",
     sidebar: "#121212",
@@ -57,10 +54,6 @@ export const APP_THEME_LIST: AppThemePreset[] = [
   APP_THEME_PRESETS["liquid-glass"],
   APP_THEME_PRESETS.greenify,
 ];
-
-function clamp(n: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, n));
-}
 
 export function normalizeHex(raw: string | null | undefined, fallback = "#ff4b33"): string {
   if (!raw) return fallback;
