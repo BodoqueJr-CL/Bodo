@@ -1,0 +1,37 @@
+name: Bodo 1.4.6 Windows installer
+on:
+  push:
+    branches: [release/v1.4.6]
+    paths: [.github/workflows/windows-146.yml]
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ca97f1c1dad35ffe2ef9d70941df104cfd236ddf
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: bun install --frozen-lockfile
+      - run: bun run tauri build --bundles nsis
+      - name: Check application and installer versions
+        shell: pwsh
+        run: |
+          $app = Get-Item src-tauri/target/release/Bodo.exe
+          $setup = Get-Item src-tauri/target/release/bundle/nsis/Bodo_1.4.6_x64-setup.exe
+          if ($app.VersionInfo.ProductVersion -ne '1.4.6' -or $setup.VersionInfo.FileVersion -notlike '1.4.6*') { throw 'Unexpected version' }
+          Copy-Item $setup.FullName Bodo-Setup.exe
+          Get-FileHash Bodo-Setup.exe | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bodo-Windows-1.4.6
+          path: Bodo-Setup.exe
+          compression-level: 0
+          retention-days: 3
