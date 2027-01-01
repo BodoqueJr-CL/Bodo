@@ -45,6 +45,7 @@ export function normalizeListeningStats(raw: unknown): ListeningStats {
         title: e.title,
         artist: typeof e.artist === "string" && e.artist.trim() ? e.artist : "—",
         artworkUrl: e.artworkUrl ?? null,
+        genre: typeof e.genre === "string" ? e.genre : null,
         sourcePlatform: e.sourcePlatform ?? null,
         playCount: Number.isFinite(Number(e.playCount)) ? Math.max(0, Math.floor(Number(e.playCount))) : 0,
         totalListenMs: Number.isFinite(Number(e.totalListenMs)) ? Math.max(0, Math.floor(Number(e.totalListenMs))) : 0,
@@ -100,6 +101,7 @@ export function applyListenProgress(
     title: track.title,
     artist: track.artist,
     artworkUrl: track.artworkUrl ?? prevEntry?.artworkUrl ?? null,
+    genre: track.genre ?? prevEntry?.genre ?? null,
     sourcePlatform:
       track.sourcePlatform ?? (track.isLocal ? "local" : prevEntry?.sourcePlatform ?? "soundcloud"),
     playCount: (prevEntry?.playCount ?? 0) + (countPlay ? 1 : 0),

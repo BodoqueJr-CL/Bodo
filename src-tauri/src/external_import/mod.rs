@@ -18,7 +18,8 @@ use spotify::fetch_spotify_resource;
 use youtube_playlist::fetch_youtube_resource;
 pub use youtube_search::{
     build_search_query, classify_source_kind, fold_accents, rank_youtube_candidates,
-    search_youtube_candidates, search_youtube_versions, YouTubeSearchCandidate,
+    search_youtube_candidates, search_youtube_discovery, search_youtube_versions, YouTubeDiscovery,
+    YouTubeSearchCandidate,
 };
 #[cfg(test)]
 use youtube_search::{

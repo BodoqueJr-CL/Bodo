@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glassTabs } from "../services/glassMotion";
   import { BarChart3, Heart, Home, Library, ListMusic, Plus } from "@lucide/svelte";
   import appLogo from "../assets/app-logo.png";
   import type { TranslationKey } from "../i18n";
@@ -42,7 +43,7 @@
   </button>
 
   <!-- Navegación principal -->
-  <nav class="flex flex-col gap-0.5 px-2.5 pt-1" aria-label="Principal">
+  <nav {@attach glassTabs} class="flex flex-col gap-0.5 px-2.5 pt-1" aria-label="Principal">
     {#each NAV_ITEMS as item (item.id)}
       {const Icon = $derived(item.icon)}
       {const isActive = $derived(player.activeView === item.id)}
@@ -51,6 +52,8 @@
         type="button"
         data-drop-liked={item.id === "liked" ? "true" : undefined}
         onclick={() => player.setActiveView(item.id)}
+        data-glass-tab
+        aria-current={isActive ? "page" : undefined}
         class="group relative flex items-center gap-3 rounded-lg px-3.5 py-2.5 text-[13.5px] font-medium transition-all duration-200 active:scale-[0.985] {isLikedDropTarget
           ? 'accent-soft-bg text-white ring-2 ring-[var(--sc-accent)]'
           : isActive
@@ -65,7 +68,7 @@
         />
         <span class="truncate">{t(item.labelKey)}</span>
         {#if item.id === "liked" && player.likedTracks.length > 0}
-          <span class="ml-auto text-[11px] tabular-nums text-zinc-500">
+          <span class="glass-badge ml-auto text-[11px] tabular-nums text-zinc-500">
             {player.likedTracks.length}
           </span>
         {/if}
@@ -102,7 +105,7 @@
         </p>
       </div>
     {:else}
-      <ul class="flex flex-col gap-0.5">
+      <ul class="playlist-rail flex flex-col gap-0.5">
         {#each player.playlists as pl (pl.id)}
           {const isSelected = $derived(
             player.activeView === "playlist" &&
@@ -114,6 +117,7 @@
           <li>
             <button
               type="button"
+              aria-current={isSelected ? "page" : undefined}
               data-drop-playlist-id={pl.id}
               onclick={() => player.openPlaylist(pl.id)}
               class="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-all duration-150 active:scale-[0.985] {isDropHovered

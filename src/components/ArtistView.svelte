@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glassSurface } from "../services/glassSurfaces";
   import {
     ArrowLeft,
     Loader2,
@@ -17,8 +18,10 @@
   import TrackTable from "./TrackTable.svelte";
   import VerifiedBadge from "./VerifiedBadge.svelte";
 
+  let { fromSearch }: { fromSearch: boolean } = $props();
   const profile = $derived(player.activeArtistProfile);
   const artist = $derived(profile?.artist ?? null);
+  const catalog = $derived(artist?.id.startsWith("yt:"));
   const avatarSrc = $derived(resolveMediaSrc(artist?.avatarUrl));
   const bannerSrc = $derived(resolveMediaSrc(profile?.bannerUrl ?? artist?.avatarUrl));
   const bannerCss = $derived(safeCssUrl(bannerSrc));
@@ -31,7 +34,7 @@
   const libraryMatches = $derived.by(() => {
     if (!artist) return [] as Track[];
     const needles = [artist.name.toLowerCase(), artist.username.toLowerCase()].filter(Boolean);
-    const seen = new Set<string>();
+    const seen = new Set([...topTrackIds, ...moreTracks.map(track => track.id)]);
     const out: Track[] = [];
     const check = (tr: Track) => {
       if (seen.has(tr.id)) return;
@@ -75,7 +78,7 @@
     <button
       type="button"
       onclick={() =>
-        player.setActiveView(player.searchResults ? "search" : "home")}
+        player.setActiveView(fromSearch ? "search" : "home")}
       class="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-3.5 py-1.5 text-[12.5px] font-semibold text-zinc-200 transition hover:bg-white/[0.12] hover:text-white"
     >
       <ArrowLeft class="h-4 w-4" />
@@ -102,17 +105,17 @@
     </div>
   {:else if profile && artist}
     <!-- Hero Banner -->
-    <div class="bodo-surface-card relative overflow-hidden rounded-2xl p-5 sm:p-7 ring-1 ring-white/[0.08]">
+    <div {@attach glassSurface} class="bodo-surface-card collection-hero artist-hero relative overflow-hidden rounded-2xl p-5 sm:p-7 ring-1 ring-white/[0.08]">
       {#if bannerCss}
         <div
           class="pointer-events-none absolute -inset-6 bg-cover bg-center opacity-35 blur-2xl"
           style="background-image: {bannerCss};"
         ></div>
       {/if}
-      <div class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/35 to-black/20"></div>
+      <div class="collection-scrim pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/35 to-black/20"></div>
 
       <div class="relative flex flex-col sm:flex-row items-center sm:items-end gap-5 text-center sm:text-left">
-        <div class="flex h-28 w-28 sm:h-36 sm:w-36 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-800 shadow-2xl ring-2 ring-white/15">
+        <div class="cover-glass flex h-28 w-28 sm:h-36 sm:w-36 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-800 shadow-2xl ring-2 ring-white/15">
           {#if avatarSrc}
             <img src={avatarSrc} alt={artist.name} class="h-full w-full object-cover" />
           {:else}
@@ -131,6 +134,9 @@
             {artist.name}
           </h1>
           <div class="mt-1.5 flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1 text-[12.5px] text-zinc-200/85">
+            {#if catalog}
+              <span>YouTube Music</span>
+            {/if}
             {#if artist.followersCount}
               <span>{t("artist.followers", { count: formatCompactNumber(artist.followersCount) })}</span>
             {/if}
@@ -153,7 +159,7 @@
               class="bg-accent accent-shadow inline-flex items-center gap-2 rounded-full px-5 py-2 text-[13px] font-bold text-white transition hover:scale-[1.03] active:scale-[0.97] disabled:opacity-45"
             >
               <Play class="h-4 w-4 fill-current" />
-              {t("artist.playTop")}
+              {catalog ? t("main.playAll") : t("artist.playTop")}
             </button>
             <button
               type="button"
@@ -215,10 +221,11 @@
     {#if moreTracks.length > 0}
       <section>
         <h2 class="mb-3 text-[18px] font-bold text-white">
-          {t("artist.allTracks")}
+          {catalog ? t("main.songs") : t("artist.allTracks")}
         </h2>
         <TrackTable
           tracks={moreTracks}
+          enableContextMenu
           onPlayTrack={(track) => player.playTrack(track, moreTracks)}
         />
       </section>

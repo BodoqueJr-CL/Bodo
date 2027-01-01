@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { glassLight } from "./services/glassSurfaces";
+  import { glassPress } from "./services/glassMotion";
   import { Download, Disc3, Heart, ListPlus, Upload, X } from "@lucide/svelte";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import type { Component } from "svelte";
@@ -11,6 +13,8 @@
   import TopBar from "./components/TopBar.svelte";
   import { t } from "./i18n/i18n.svelte";
   import { getBodoWindow } from "./services/androidBridge";
+  import { watchSelectedOutput } from "./services/audioDevices";
+  import { audioEngine } from "./services/audioEngine";
   import { extractDominantArtworkColor } from "./services/colorExtractor";
   import { applyVisualTheme } from "./services/colorUtils";
   import { resolveThumbnailSrc } from "./services/soundcloud";
@@ -72,6 +76,9 @@
       unlisten?.();
     };
   });
+
+  $effect(glassPress);
+  $effect(glassLight);
 
   // Lazy-loaded heavy overlays & modals (cached once imported so reopen is instant)
   let LiquidGlassComp = $state<Component | null>(null);
@@ -136,7 +143,6 @@
   $effect(() => {
     player.initAudioEngine();
     void player.initAppData();
-    void player.loadHomeFeed();
   });
 
   // Extract dominant artwork color when dynamic accent is enabled
@@ -162,17 +168,33 @@
     applyVisualTheme(player.settings, player.dynamicAccentColor);
   });
 
+  $effect(() => {
+    const id = player.settings.audioOutputDeviceId;
+    return watchSelectedOutput(id, () => {
+      const store = usePlayerStore.getState();
+      if (store.settings.audioOutputDeviceId !== id) return;
+      store.updateSettings({ audioOutputDeviceId: "default" });
+      store.showToast(t("audio.outputFallback"), "info");
+    });
+  });
+
   // Track hidden/minimized window state to pause CSS animations & WebGL shaders
   $effect(() => {
     const syncVisibility = () => {
       document.documentElement.dataset.hidden = document.hidden
         ? "true"
         : "false";
+      if (!document.hidden) audioEngine.resumeActiveContext();
     };
     syncVisibility();
     document.addEventListener("visibilitychange", syncVisibility);
-    return () =>
+    window.addEventListener("pageshow", syncVisibility);
+    window.addEventListener("focus", syncVisibility);
+    return () => {
       document.removeEventListener("visibilitychange", syncVisibility);
+      window.removeEventListener("pageshow", syncVisibility);
+      window.removeEventListener("focus", syncVisibility);
+    };
   });
 
   // Android native back button & media session bridge
@@ -264,10 +286,12 @@
   });
 
   function handleKeyDown(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing) return;
     const target = event.target as HTMLElement | null;
     const isEditable =
       target?.tagName === "INPUT" ||
       target?.tagName === "TEXTAREA" ||
+      target?.tagName === "SELECT" ||
       target?.isContentEditable;
 
     const key = event.key.toLowerCase();
@@ -319,6 +343,8 @@
       return;
     }
 
+    if (isEditable) return;
+
     if (mod && event.key === "ArrowRight") {
       event.preventDefault();
       store.playNext(false);
@@ -331,9 +357,10 @@
       return;
     }
 
-    if (isEditable) return;
+    if (mod || event.altKey || event.repeat) return;
 
     if (event.code === "Space") {
+      if (target?.closest("button, [role=button], [role=switch], [role=slider], [role=menuitem]")) return;
       event.preventDefault();
       store.togglePlay();
     } else if (key === "m") {
@@ -358,6 +385,7 @@
   <TitleBar />
 
   <div
+    inert={player.isExpandedPlayerOpen}
     class="bodo-workspace relative z-10 flex min-h-0 flex-1 flex-col md:flex-row transition-opacity duration-200 {player.isExpandedPlayerOpen
       ? 'pointer-events-none opacity-0'
       : 'opacity-100'}"
@@ -374,6 +402,7 @@
   </div>
 
   <div
+    inert={player.isExpandedPlayerOpen}
     class="relative z-10 transition-opacity duration-200 {player.isExpandedPlayerOpen
       ? 'pointer-events-none opacity-0'
       : 'opacity-100'}"

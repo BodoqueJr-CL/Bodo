@@ -10,6 +10,7 @@
     style?: VisualizerStyle;
     height?: number;
     barCount?: number;
+    fill?: boolean;
     class?: string;
   }
 
@@ -18,6 +19,7 @@
     style = "bars",
     height = 44,
     barCount = 36,
+    fill = false,
     class: className = "",
   }: Props = $props();
 
@@ -34,8 +36,17 @@
   $effect(() => {
     const canvas = canvasEl;
     if (!canvas) return;
+    // Reactive props are read here so a paused animation restarts on resume.
+    void playing;
+    void style;
+    void height;
+    void fill;
+    void player.settings.motion;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const barPath = typeof ctx.roundRect === "function"
+      ? ctx.roundRect.bind(ctx)
+      : ctx.rect.bind(ctx);
 
     const count = Math.max(12, Math.min(64, barCount));
     const bins = new Uint8Array(new ArrayBuffer(64));
@@ -46,7 +57,7 @@
     const binIdx = new Int32Array(count);
     for (let i = 0; i < count; i += 1) {
       const ratio = i / Math.max(1, count - 1);
-      binIdx[i] = Math.min(48, Math.floor(Math.pow(ratio, 1.55) * 44));
+      binIdx[i] = Math.min(63, Math.floor(ratio * 63));
     }
 
     let rafId = 0;
@@ -67,11 +78,13 @@
 
     const resizeCanvas = () => {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const w = Math.max(120, Math.round(canvas.clientWidth || 320));
-      const h = Math.max(24, height);
-      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-        canvas.width = w * dpr;
-        canvas.height = h * dpr;
+      const w = Math.max(1, canvas.clientWidth);
+      const h = Math.max(1, canvas.clientHeight);
+      const pixelWidth = Math.max(1, Math.round(w * dpr));
+      const pixelHeight = Math.max(1, Math.round(h * dpr));
+      if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+        canvas.width = pixelWidth;
+        canvas.height = pixelHeight;
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       return { w, h };
@@ -192,13 +205,13 @@
             const halfH = Math.max(2, norm * (h * 0.46));
             const y = h * 0.5 - halfH;
             ctx.beginPath();
-            ctx.roundRect(x, y, barW, halfH * 2, radius);
+            barPath(x, y, barW, halfH * 2, radius);
             ctx.fill();
           } else {
             const barH = Math.max(2.5, norm * (h - 6));
             const y = h - barH;
             ctx.beginPath();
-            ctx.roundRect(x, y, barW, barH, radius);
+            barPath(x, y, barW, barH, radius);
             ctx.fill();
 
             if (peaks[i] > 0.08) {
@@ -211,7 +224,7 @@
         }
       }
 
-      if (!reduced && (playing || maxEnergy > 0.005)) {
+      if (playing || (!reduced && maxEnergy > 0.005)) {
         rafId = requestAnimationFrame(drawFrame);
       }
     };
@@ -225,15 +238,20 @@
       if (document.hidden && rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;
-      } else if (!document.hidden && playing) {
+      } else if (!document.hidden) {
         startLoop();
       }
     };
 
     startLoop();
+    const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(startLoop) : null;
+    if (resizeObserver) resizeObserver.observe(canvas);
+    else window.addEventListener("resize", startLoop);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
+      if (!resizeObserver) window.removeEventListener("resize", startLoop);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   });
@@ -241,7 +259,7 @@
 
 <div
   class="relative w-full {className}"
-  style="height: {height}px;"
+  style:height={fill ? "100%" : `${height}px`}
   title={isYouTubeFallback ? t("visualizer.youtubeHint") : undefined}
   aria-hidden="true"
 >

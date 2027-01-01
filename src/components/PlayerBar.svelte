@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LiquidLens from "./LiquidLens.svelte";
   import {
     AudioLines,
     Disc3,
@@ -205,11 +206,12 @@
   </div>
 
   <!-- Controles y barra de progreso suave (desktop) -->
-  <div class="hidden md:flex w-[44%] max-w-[600px] flex-col items-center gap-1">
+  <div class="player-transport hidden md:flex w-[44%] max-w-[600px] flex-col items-center gap-1">
     <div class="flex items-center gap-5">
       <button
         type="button"
         onclick={player.toggleShuffle}
+        aria-pressed={player.isShuffled}
         aria-label={t("player.shuffle")}
         class="transition active:scale-90 {player.isShuffled
           ? 'text-accent'
@@ -257,6 +259,7 @@
       <button
         type="button"
         onclick={player.cycleRepeat}
+        aria-pressed={player.repeatMode !== "off"}
         aria-label={t("player.repeat")}
         class="transition active:scale-90 {player.repeatMode !== 'off'
           ? 'text-accent'
@@ -268,24 +271,27 @@
 
     <div class="flex w-full items-center gap-2.5 text-[11px] tabular-nums text-zinc-400">
       <span class="w-9 text-right">{formatDuration(player.elapsedMs)}</span>
-      <SmoothSlider
-        value={player.progress}
-        min={0}
-        max={1}
-        step={0.001}
-        disabled={!player.currentTrack}
-        ariaLabel={t("player.progress")}
-        formatTooltip={(val) => formatDuration(val * player.durationMs)}
-        onChange={player.seekTo}
-        class="flex-1"
-      />
+      {#key player.currentTrack?.id}
+        <SmoothSlider
+          value={player.progress}
+          min={0}
+          max={1}
+          step={0.001}
+          disabled={!player.currentTrack}
+          ariaLabel={t("player.progress")}
+          formatTooltip={(val) => formatDuration(val * player.durationMs)}
+          commitOnRelease
+          onChange={player.seekTo}
+          class="flex-1"
+        />
+      {/key}
       <span class="w-9">{formatDuration(player.durationMs)}</span>
     </div>
   </div>
 
   <!-- Volumen perceptual suave y herramientas (desktop) -->
-  <div class="hidden md:flex w-[28%] items-center justify-end gap-3">
-    <div class="hidden sm:flex items-center gap-2">
+  <div class="player-tools hidden md:flex w-[28%] items-center justify-end gap-3">
+    <div class="player-volume hidden sm:flex items-center gap-2">
       <button
         type="button"
         onclick={player.toggleMute}
@@ -309,6 +315,8 @@
       />
     </div>
 
+    <div class="player-actions contents">
+      <LiquidLens />
     {#if player.currentTrack && usesYouTubePlayback(player.currentTrack)}
       {const track = $derived(player.currentTrack)}
       <button
@@ -351,6 +359,7 @@
     <button
       type="button"
       onclick={() => player.setQueueOpen(!player.isQueueOpen)}
+      aria-expanded={player.isQueueOpen}
       title={player.isQueueOpen
         ? t("player.hideQueue")
         : t("player.showQueue")}
@@ -363,5 +372,6 @@
     >
       <ListMusic class="h-[18px] w-[18px]" />
     </button>
+    </div>
   </div>
 </footer>

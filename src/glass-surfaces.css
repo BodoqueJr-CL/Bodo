@@ -1,0 +1,363 @@
+/* Top-layer menus use viewport coordinates, including in the other themes. */
+.anchored-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+:root[data-theme="liquid-glass"] {
+  --crystal-shadow: inset 0 1px 1px #ffffff47, inset 1px 0 1px #ffffff14,
+    inset 0 -2px 3px #07122644, inset 0 0 12px #caddff0a, 0 8px 26px -13px #040817b0;
+  --crystal-pane: radial-gradient(ellipse 80% 150% at 0% -30%, #d2eaff27, transparent 75%),
+    linear-gradient(148deg, #ffffff0a, transparent 50%, #e0dfff0c), #0a102548;
+  --crystal-pop: linear-gradient(165deg,#eff6ff20,transparent 43%, #ffffff08),
+    radial-gradient(100% 140% at 95% 125%, rgba(var(--sc-accent-rgb),.19), transparent 72%), #101527ed;
+  --crystal-hover: linear-gradient(160deg,#ffffff21, #ffffff09 70%), #12182b38;
+  --crystal-accent: linear-gradient(160deg, #ffffff40, #ffffff08 55%, #fff2),
+    color-mix(in srgb, var(--sc-accent) 37%, #1a204e80);
+}
+
+:root[data-theme="liquid-glass"] :is(.bodo-surface-card,.bodo-playlist-card,.glass-heading,.glass-tile,.collection-tools,.track-list,.glass-rail) {
+  isolation: isolate;
+  border-radius: 21px;
+  background: var(--crystal-pane);
+  border: 1px solid #ffffff21;
+  box-shadow: var(--crystal-shadow);
+  backdrop-filter: none;
+}
+:root[data-theme="liquid-glass"] :is(.glass-heading,.bodo-playlist-card,.bodo-surface-card,.glass-tile,.collection-tools,.track-list,.bodo-modal:not(.fixed,dialog)) {
+  position: relative;
+}
+:root[data-theme="liquid-glass"] :is(.bodo-modal,.bodo-floating-menu) {
+  isolation: isolate;
+  background: var(--crystal-pop);
+  box-shadow: var(--crystal-shadow), 0 22px 54px -12px #030619b5;
+  border: 1px solid #ffffff30;
+  color: var(--glass-ink);
+  backdrop-filter: blur(26px) saturate(150%);
+}
+:root[data-theme="liquid-glass"] .bodo-floating-menu { border-radius: 18px; padding: 7px; }
+:root[data-theme="liquid-glass"] .bodo-modal:not(.animate-overlay-up,.fixed) { border-radius: 26px; }
+.glass-optics {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  /* The renderer also writes the capped texture dimensions inline. */
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity .16s ease;
+  mask-image: linear-gradient(135deg,#000e,#0007 48%,#000c);
+}
+.glass-optics[data-ready] { opacity: .56; }
+:is(.bodo-modal,.bodo-floating-menu) > .glass-optics[data-ready] { opacity: .25; }
+:root[data-theme="liquid-glass"] :is([data-optical],.bodo-playlist-card,.glass-tile,.glass-rail,.bodo-surface-card,.collection-tools)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 240px 145px at var(--spec-x,15%) var(--spec-y,-35px),#f4f9ff28,transparent 100%),
+    radial-gradient(ellipse 56% 100% at 100% 110%,rgba(var(--sc-accent-rgb),.13),transparent 90%);
+  opacity: .68;
+  transition: opacity 260ms ease;
+}
+:root[data-theme="liquid-glass"] :is([data-optical],.bodo-playlist-card,.glass-tile,.glass-rail,.bodo-surface-card,.collection-tools):is(:hover,:focus-within)::before {
+  opacity: 1;
+}
+
+/* Only the bevel catches the brightest reflection. Content is never filtered. */
+:root[data-theme="liquid-glass"] :is([data-optical],.bodo-playlist-card,.glass-tile,.glass-rail,.bodo-surface-card,.collection-tools,.cover-glass,.liked-crystal,.bodo-expanded-panel,.bodo-expanded-player-card)::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  padding: 1.2px;
+  background:
+    radial-gradient(ellipse 170px 110px at var(--spec-x,12%) var(--spec-y,0%), #fff, #cff5ff69 46%, transparent 99%),
+    linear-gradient(133deg,#ffffffaa, #fff1 24%, transparent 44%, #d5bbff44 71%, #fff9);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+:root[data-theme="liquid-glass"] :is(.bodo-expanded-panel,.bodo-expanded-player-card) { position: relative; }
+
+/* Absolute decoration scrolls with the contents. Keep the inset bevel on the
+   scrollport itself instead of drawing an edge through the options. */
+:root[data-theme="liquid-glass"] :is([data-glass-scroll],.bodo-expanded-player-card)::after,
+:root[data-theme="liquid-glass"] [data-glass-scroll]::before,
+[data-glass-scroll] > .glass-optics { display: none; }
+
+/* Collection covers and action strips */
+:root[data-theme="liquid-glass"] .glass-heading { padding: 18px 22px; }
+:root[data-theme="liquid-glass"] :is(.glass-heading,.collection-hero) {
+  background:
+    radial-gradient(ellipse 58% 170% at 88% -30%,rgba(var(--sc-accent-rgb),.36),transparent 76%),
+    linear-gradient(120deg,#d8f5ff16,#fdfdff04 38%,#a4b9ff17), #0a10244a;
+}
+:root[data-theme="liquid-glass"] .collection-hero { border-radius: 27px; }
+:root[data-theme="liquid-glass"] .collection-hero .collection-scrim { opacity: .46; }
+:root[data-theme="liquid-glass"] .cover-glass {
+  position: relative;
+  border: 1px solid #ffffff56;
+  box-shadow: var(--crystal-shadow), 0 14px 22px -9px #050718ad;
+  transition: transform .45s var(--glass-settle,ease-out);
+}
+:root[data-theme="liquid-glass"] .playlist-hero .cover-glass { border-radius: 19px; }
+:root[data-theme="liquid-glass"] .collection-hero:hover .cover-glass { transform: translateY(-2px) scale(1.016); }
+:root[data-theme="liquid-glass"] .liked-cover {
+  position: relative;
+  background: transparent !important;
+  box-shadow: none;
+  margin: 7px 13px 4px 6px;
+}
+:root[data-theme="liquid-glass"] .liked-sleeve, :root[data-theme="liquid-glass"] .liked-crystal {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  border-radius: 22%;
+  border: 1px solid #ffffff63;
+  box-shadow: var(--crystal-shadow),0 10px 24px -8px #05071899;
+  transition: transform .56s var(--glass-cross,ease-out);
+}
+.liked-sleeve { object-fit: cover; transform: translate(9%, -4%) rotate(9deg) scale(.94); }
+.liked-sleeve:nth-child(2) { transform: translate(4%, -1%) rotate(4deg) scale(.97); }
+.liked-hero:hover .liked-sleeve:first-child { transform: translate(15%, -5%) rotate(13deg) scale(.95); }
+.liked-hero:hover .liked-sleeve:nth-child(2) { transform: translate(7%, -3%) rotate(6deg) scale(.98); }
+:root[data-theme="liquid-glass"] .liked-crystal {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 12% -10%, #fff9,transparent 52%),
+    linear-gradient(145deg,rgba(var(--sc-accent-rgb),.78),#3916449c), #19163345;
+  backdrop-filter: blur(13px) saturate(155%);
+}
+.liked-crystal svg { filter: drop-shadow(0 3px 8px #20063242); }
+:root[data-theme="liquid-glass"] .collection-tools { padding: 9px 12px; border-radius: 24px; }
+:root[data-theme="liquid-glass"] :is(.glass-heading,.collection-actions,.collection-hero,.settings-content,.bodo-modal) button.bg-accent:not(:has(.glass-action),.glass-tabs > button) {
+  background: linear-gradient(165deg,#ffffff40,transparent 56%,#0b082124), var(--sc-accent);
+  box-shadow: inset 0 1px 1px #fffa, inset 0 0 0 1px #ffffff3d, 0 5px 16px -5px rgba(var(--sc-accent-rgb),.54);
+}
+:root[data-theme="liquid-glass"] :is(.split-download,.collection-actions > button:not(.bg-accent,:has(.glass-action)),.glass-heading > div > button:not(:has(.glass-action))) {
+  background: var(--glass-well);
+  box-shadow: var(--glass-edge);
+}
+:root[data-theme="liquid-glass"] :is(.collection-tools,.bodo-modal,.settings-content) .bodo-input {
+  background: linear-gradient(160deg,#080c204d,#10182b26);
+  box-shadow: inset 0 2px 5px #050e2347, inset 0 -1px 1px #ffffff35, 0 0 0 1px #ffffff21;
+  backdrop-filter: none;
+}
+:root[data-theme="liquid-glass"] :is(.collection-tools,.bodo-modal,.settings-content) .bodo-input:is(:focus-visible,[aria-expanded=true]) {
+  box-shadow: var(--glass-edge),0 0 0 1.5px var(--glass-soft);
+}
+:root[data-theme="liquid-glass"] .bodo-playlist-card { border-radius: 20px; padding: 9px; }
+:root[data-theme="liquid-glass"] .bodo-playlist-card:hover { box-shadow: var(--crystal-shadow),0 15px 24px -10px #04051e80; border-color:#ffffff57; }
+:root[data-theme="liquid-glass"] .bodo-playlist-card > .aspect-square { box-shadow: 0 3px 12px #04091748,0 0 0 1px #ffffff2e; }
+:root[data-theme="liquid-glass"] .bodo-playlist-card button.bg-accent.absolute {
+  overflow: clip;
+  /* Keep the foreground chosen for the accent legible over dark covers. */
+  background: linear-gradient(160deg, #fff4, transparent 60%, #0001),
+    color-mix(in srgb, var(--sc-accent) 80%, transparent);
+  backdrop-filter: blur(13px) saturate(170%);
+  border: 1px solid #ffffff61;
+  box-shadow: var(--glass-edge),0 3px 11px #0005;
+  transition: opacity 160ms ease, translate 240ms var(--glass-settle,ease-out), scale 240ms var(--glass-settle,ease-out);
+}
+:root[data-theme="liquid-glass"] .bodo-playlist-card .bg-accent.absolute:focus-visible { opacity:1; translate:0; scale:1; }
+:root[data-theme="liquid-glass"] :is(.bodo-playlist-card,.playlist-rail,.track-list,.glass-heading,.bodo-modal) .text-zinc-500 { color: #c5ccde; }
+/* Settings: a floating rail and selectable, raised tiles. */
+:root[data-theme="liquid-glass"] .glass-rail {
+  position: relative;
+  padding: 8px;
+  margin-inline: 0;
+  background: var(--glass-well);
+  scrollbar-width: none;
+}
+:root[data-theme="liquid-glass"] .glass-rail > button {
+  min-height: 38px;
+  border-radius: 999px;
+  color: #e3e7f6;
+  padding-inline: 11px;
+}
+:root[data-theme="liquid-glass"] .glass-rail > button[aria-current=page] > svg { color: white; }
+:root[data-theme="liquid-glass"] .glass-rail > button:not([aria-current]):hover { background: #ffffff13; }
+:root[data-theme="liquid-glass"] .settings-content .bodo-surface-card {
+  padding: clamp(14px, 1.6vw, 23px);
+  min-width: 0;
+  transition: border-color 240ms ease, box-shadow 240ms ease;
+}
+:root[data-theme="liquid-glass"] .settings-content .bodo-surface-card:focus-within {
+  border-color: color-mix(in srgb,var(--glass-soft) 60%,transparent);
+  box-shadow: var(--crystal-shadow), 0 0 24px -8px rgba(var(--sc-accent-rgb),.28);
+}
+:root[data-theme="liquid-glass"] .settings-content .settings-card > div:first-child {
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #ffffff1a;
+  flex-wrap: wrap;
+}
+:root[data-theme="liquid-glass"] .settings-card > div:first-child > div:first-child {
+  flex-basis: min(180px,100%);
+}
+:root[data-theme="liquid-glass"] .settings-content :is(h2,h3) { letter-spacing: -.02em; color: white; }
+:root[data-theme="liquid-glass"] .settings-content :is(.text-zinc-400, .text-zinc-500) { color: #c9d1e2; }
+:root[data-theme="liquid-glass"] .settings-toggle-line {
+  padding-inline: 9px;
+  margin-inline: -9px;
+  border-radius: 16px;
+  transition: background-color .22s;
+}
+:root[data-theme="liquid-glass"] .settings-toggle-line:has(> div):is(:hover,:focus-within) { background-color: #ffffff0e; }
+:root[data-theme="liquid-glass"] .glass-tile {
+  border-radius: 16px;
+  background: var(--glass-well);
+  box-shadow: inset 0 1px 1px #ffffff24, inset 0 -1px 4px #09103324;
+  transition: translate .38s var(--glass-cross,ease), border-color .2s, box-shadow .2s;
+}
+:root[data-theme="liquid-glass"] .glass-tile:not(:disabled):hover { translate: 0 -2px; border-color: #ffffff52; }
+:root[data-theme="liquid-glass"] .glass-tile[aria-pressed=true] {
+  background: var(--crystal-accent);
+  border-color: color-mix(in srgb,var(--glass-soft) 65%,transparent);
+  box-shadow: var(--glass-edge),0 5px 16px -8px rgba(var(--sc-accent-rgb),.4);
+}
+:root[data-theme="liquid-glass"] .glass-tile[aria-pressed=true] svg { color: white; }
+:root[data-theme="liquid-glass"] .settings-card .glass-tabs:not(.flex-wrap) {
+  background: var(--glass-well);
+  box-shadow: var(--glass-edge);
+}
+:root[data-theme="liquid-glass"] .stats-grid > .bodo-surface-card svg {
+  color: var(--glass-soft);
+  filter: drop-shadow(0 2px 4px rgba(var(--sc-accent-rgb),.5));
+}
+:root[data-theme="liquid-glass"] .stats-grid > .bodo-surface-card > p { font-size: clamp(18px,2vw,27px); overflow-wrap: anywhere; }
+:root[data-theme="liquid-glass"] :is(.bodo-main,.bodo-sidebar) .border-dashed {
+  border-style: solid;
+  border-color: #ffffff21;
+  background: var(--crystal-pane);
+  box-shadow: var(--glass-edge);
+}
+:root[data-theme="liquid-glass"] .bodo-mobile-nav {
+  margin: 0 8px max(6px, env(safe-area-inset-bottom));
+  background: var(--crystal-pane);
+  border-radius: 28px;
+  border: 1px solid #ffffff30;
+  box-shadow: var(--crystal-shadow);
+}
+:root[data-theme="liquid-glass"] .bodo-mobile-nav.glass-selected > button > span:first-child { background: transparent; color: inherit; }
+
+/* A single moving underlay, anchored to the real hit area. */
+[data-glass-rows] { isolation: isolate; }
+.glass-current {
+  position: absolute;
+  pointer-events: none;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  border-radius: 12px;
+  background: var(--crystal-hover);
+  box-shadow: var(--glass-edge);
+  opacity: 0;
+  transition: opacity 110ms;
+}
+.glass-current[data-lit] {
+  opacity: 1;
+  transition: transform .31s var(--glass-settle,ease-out), width .26s var(--glass-settle,ease-out),
+    height .26s var(--glass-settle,ease-out), opacity .12s;
+}
+:root[data-theme="liquid-glass"] .track-list {
+  padding: 7px;
+  border-radius: 23px;
+  min-width: 0;
+  background: linear-gradient(156deg,#ffffff12,transparent 340px),#10132845;
+}
+:root[data-theme="liquid-glass"] .track-columns {
+  background: linear-gradient(155deg,#ffffff17,#ffffff03),#0f142a30;
+  color: #d6dbea;
+  padding-block: 10px;
+  border-radius: 15px;
+  border: 0;
+  box-shadow: inset 0 1px #ffffff29,inset 0 -1px #ffffff0c;
+}
+:root[data-theme="liquid-glass"] .track-list [data-track-idx] { border-radius: 14px; }
+:root[data-theme="liquid-glass"] .track-list [data-track-idx]:focus-within .track-actions button { opacity: 1; }
+:root[data-theme="liquid-glass"] .track-list [data-track-idx] > button:focus-visible { opacity: 1; }
+:root[data-theme="liquid-glass"] :is(.track-list,.bodo-queue-card,.bodo-expanded-panel) .queue-active-row,
+:root[data-theme="liquid-glass"] .playlist-rail button[aria-current] {
+  background: var(--crystal-accent);
+  color: white;
+  box-shadow: var(--glass-edge), inset 3px 0 0 var(--glass-soft);
+}
+:root[data-theme="liquid-glass"] .queue-active-row .text-accent-soft { color: white; }
+:root[data-theme="liquid-glass"] .track-actions {
+  border-radius: 999px;
+  transition: background-color .23s,box-shadow .23s;
+}
+:root[data-theme="liquid-glass"] [data-track-idx]:is(:hover,:focus-within) .track-actions {
+  background-color: #080e243d;
+  box-shadow: inset 0 0 0 1px #ffffff1a;
+}
+:root[data-theme="liquid-glass"] .track-actions button:not(.bodo-floating-menu *):is(:hover,:focus-visible) {
+  background: var(--glass-choice);
+  box-shadow: var(--glass-edge);
+  color: white;
+}
+:root[data-theme="liquid-glass"] .playlist-rail { gap: 4px; }
+:root[data-theme="liquid-glass"] .playlist-rail [data-drop-playlist-id] { border-radius: 15px; }
+:root[data-theme="liquid-glass"] .playlist-rail [data-drop-playlist-id]:not([aria-current],.accent-soft-bg):hover {
+  background: var(--crystal-hover);
+  box-shadow: var(--glass-edge);
+}
+:root[data-theme="liquid-glass"] .choice-cover {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--glass-well);
+  box-shadow: var(--glass-edge);
+}
+.choice-cover img { width: 100%; height: 100%; object-fit: cover; }
+:root[data-theme="liquid-glass"] .bodo-floating-menu button { border-radius: 12px; }
+:root[data-theme="liquid-glass"] .bodo-floating-menu button:is([aria-selected=true],[aria-pressed=true],.accent-soft-bg) {
+  background: var(--crystal-accent);
+  box-shadow: var(--glass-edge);
+}
+:root[data-theme="liquid-glass"] .bodo-floating-menu button:enabled:hover { background-color:#ffffff0d; }
+:root[data-theme="liquid-glass"] .bodo-floating-menu button svg { transition: scale .33s var(--glass-cross,ease-out); }
+:root[data-theme="liquid-glass"] .bodo-floating-menu button:enabled:is(:hover,:focus-visible) svg { scale: 1.12; }
+:root[data-theme="liquid-glass"] :is(.quick-card,.track-card,.song-row,.artist-row,.notice).bodo-surface-card { border-radius: 15px; }
+@media (min-width: 768px) {
+  :root[data-theme="liquid-glass"] .glass-rail { position: sticky; }
+}
+@media (max-width: 767px) {
+  :root[data-theme="liquid-glass"] .glass-rail::after,
+  :root[data-theme="liquid-glass"] .glass-rail::before { display: none; }
+}
+@media (max-width: 639px) {
+  :root[data-theme="liquid-glass"] .glass-heading { padding: 14px; }
+  :root[data-theme="liquid-glass"] .track-list { padding: 4px; }
+  :root[data-theme="liquid-glass"] .collection-tools { padding: 8px; border-radius: 20px; }
+  :root[data-theme="liquid-glass"] .glass-rail { padding: 5px; }
+}
+:root[data-theme="liquid-glass"] .queue-list { position: relative; }
+:root[data-theme="liquid-glass"] .queue-list :is([data-queue-idx],[data-exp-queue-idx]) { border-radius: 14px; }
+:root[data-theme="liquid-glass"] [data-lyric-line][data-active=true] {
+  border-radius: 12px;
+  background: linear-gradient(100deg, rgba(var(--sc-accent-rgb),.19), #ffffff0c 85%);
+  box-shadow: inset 0 1px #fff3, inset 0 -1px #fff1, 0 0 0 5px #ffffff08;
+  text-shadow: 0 1px 8px #04071377;
+}
+:root[data-theme="liquid-glass"] .bodo-floating-menu ul::-webkit-scrollbar-thumb { background: #ffffff40; }
+:root[data-theme="liquid-glass"] .bodo-floating-menu button:disabled { opacity: .65; }
+:root[data-theme="liquid-glass"] .glass-tile:disabled { box-shadow: none; }

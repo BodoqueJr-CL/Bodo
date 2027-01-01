@@ -1,440 +1,186 @@
 <script lang="ts">
-  import {
-    BarChart3,
-    Disc3,
-    Heart,
-    ListMusic,
-    Play,
-    RefreshCw,
-    User,
-  } from "@lucide/svelte";
-  import type { TranslationKey } from "../i18n";
+  import { glassTabs } from "../services/glassMotion";
+  import { AudioLines, BarChart3, Disc3, Heart, History, ListMusic, Play } from "@lucide/svelte";
   import { t } from "../i18n/i18n.svelte";
-  import {
-    formatCompactNumber,
-    resolveThumbnailSrc,
-  } from "../services/soundcloud";
+  import { resolveThumbnailSrc } from "../services/soundcloud";
   import { player } from "../stores/player.svelte";
+  import type { Track } from "../types/music";
   import {
-    formatListenDuration,
-    getLocalDateKey,
-  } from "../stores/slices/statsSlice";
-  import PlaylistCard from "./PlaylistCard.svelte";
-  import TrackTable from "./TrackTable.svelte";
-  import VerifiedBadge from "./VerifiedBadge.svelte";
+    discoveryGenres,
+    getPlayableLibrary,
+    listeningPreferences,
+    recommendLocalTracks,
+  } from "../utils/musicDiscovery";
+  import YouTubeDiscoveryResults from "./YouTubeDiscoveryResults.svelte";
 
-  const GENRE_PILLS: { id: string; labelKey: TranslationKey; query: string }[] = [
-    { id: "all", labelKey: "home.genreAll", query: "" },
-    { id: "electronic", labelKey: "home.genreElectronic", query: "electronic" },
-    { id: "hiphop", labelKey: "home.genreHipHop", query: "hip hop rap" },
-    { id: "pop", labelKey: "home.genrePop", query: "pop hits" },
-    { id: "indie", labelKey: "home.genreIndie", query: "indie alternative" },
-    { id: "lofi", labelKey: "home.genreLofi", query: "lofi chill beats" },
-    { id: "house", labelKey: "home.genreHouse", query: "house deep house" },
-    { id: "latin", labelKey: "home.genreLatin", query: "latin reggaeton" },
-    { id: "rnb", labelKey: "home.genreRnb", query: "r&b soul" },
-    { id: "rock", labelKey: "home.genreRock", query: "rock" },
-  ];
+  import SearchArtists from "./SearchArtists.svelte";
+  import TrackContextMenu from "./TrackContextMenu.svelte";
+  import { discoveryResults } from "../services/discoveryResults.svelte";
+  import { searchArtists } from "../utils/searchArtists";
 
-  $effect(() => {
-    void player.history.length;
-    void player.likedTracks.length;
-    void player.listeningStats.totalPlays;
-    void player.loadPersonalizedDiscovery();
-  });
-
-  const greetingKey = $derived.by((): TranslationKey => {
-    const h = new Date().getHours();
-    if (h >= 5 && h < 12) return "home.greetingMorning";
-    if (h >= 12 && h < 19) return "home.greetingAfternoon";
-    return "home.greetingEvening";
-  });
-
-  const todayListenMs = $derived(
-    player.listeningStats.dailyMs[getLocalDateKey()] ?? 0,
+  let { selectedGenre = $bindable(null) }: { selectedGenre?: (typeof discoveryGenres)[number] | null } = $props();
+  let menu: ReturnType<typeof TrackContextMenu> | undefined = $state();
+  const library = $derived(getPlayableLibrary([
+    ...player.localTracks,
+    ...player.playlists.flatMap((playlist) => playlist.tracks),
+    ...player.likedTracks,
+    ...player.history,
+  ], player.downloadedTracks));
+  const preferences = $derived(listeningPreferences(player.listeningStats, player.history, library));
+  const libraryPicks = $derived(recommendLocalTracks(library, preferences));
+  const favoriteArtist = $derived(preferences.favoriteArtists[0]?.name);
+  const personalized = $derived(Boolean(favoriteArtist || preferences.favoriteGenre));
+  const discoveryQuery = $derived(
+    selectedGenre?.query ||
+      [favoriteArtist, preferences.favoriteGenre].filter(Boolean).join(" ") ||
+      t("home.defaultYouTubeQuery"),
+  );
+  const discoveryTitle = $derived(
+    selectedGenre ? t(selectedGenre.label)
+      : favoriteArtist ? t("home.basedOnArtist", { artist: favoriteArtist })
+      : personalized ? t("home.forYou")
+      : t("home.discoverYouTube"),
   );
 
-  const selectedGenreResults = $derived(
-    player.selectedHomeGenre !== "all"
-      ? player.homeGenreCache[player.selectedHomeGenre] ?? null
-      : null,
-  );
+  const discovery = discoveryResults(() => discoveryQuery);
+  const featured = $derived(searchArtists("", discovery.results, null, true).slice(0, 4));
+  const recent = $derived(player.history.slice(0, 8));
 
-  const recommendedArtists = $derived(
-    (player.personalizedResults?.artists ?? []).slice(0, 6),
-  );
-
-  const quickJumpItems = $derived.by(() => {
-    const items: {
-      id: string;
-      title: string;
-      art: string | undefined;
-      kind: "liked" | "playlist" | "track";
-      onOpen: () => void;
-      onPlay: () => void;
-    }[] = [];
-
-    if (player.likedTracks.length > 0) {
-      items.push({
-        id: "liked-quick",
-        title: t("nav.liked"),
-        art: undefined,
-        kind: "liked",
-        onOpen: () => player.setActiveView("liked"),
-        onPlay: () => player.playTrack(player.likedTracks[0], player.likedTracks),
-      });
-    }
-
-    for (const pl of player.playlists.slice(0, 4)) {
-      items.push({
-        id: `pl-${pl.id}`,
-        title: pl.name,
-        art: resolveThumbnailSrc(pl.artworkUrl),
-        kind: "playlist",
-        onOpen: () => player.openPlaylist(pl.id),
-        onPlay: () => {
-          if (pl.tracks.length > 0) player.playPlaylist(pl, 0, false);
-          else player.openPlaylist(pl.id);
-        },
-      });
-    }
-
-    if (items.length < 6) {
-      for (const tr of player.history.slice(0, 6 - items.length)) {
-        items.push({
-          id: `tr-${tr.id}`,
-          title: tr.title,
-          art: resolveThumbnailSrc(tr.artworkUrl),
-          kind: "track",
-          onOpen: () => player.playTrack(tr),
-          onPlay: () => player.playTrack(tr),
-        });
-      }
-    }
-
-    return items.slice(0, 6);
-  });
-
-  function refreshAll() {
-    void player.loadHomeFeed(true);
-    void player.loadPersonalizedDiscovery(true);
+  function showHistory() {
+    player.setQueueTab("history");
+    player.setQueueOpen(true);
   }
 </script>
 
-{#snippet skeletonGrid(title: string)}
-  <section>
-    <div class="mb-3 flex items-center justify-between">
-      <h2 class="text-[18px] font-bold tracking-tight text-white">{title}</h2>
-    </div>
-    <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-      {#each [0, 1, 2, 3, 4] as i (i)}
-        <div class="flex flex-col gap-2">
-          <div class="skeleton-shimmer aspect-square w-full rounded-xl"></div>
-          <div class="skeleton-shimmer h-3.5 w-3/4 rounded"></div>
-          <div class="skeleton-shimmer h-3 w-1/2 rounded"></div>
-        </div>
-      {/each}
-    </div>
-  </section>
-{/snippet}
-
-<div class="flex flex-col gap-5 sm:gap-6 pb-8">
-  <!-- Header con saludo + acceso a Resumen + Refresh -->
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <h1 class="text-2xl sm:text-[28px] font-extrabold tracking-tight text-white">
-      {t(greetingKey)}
-    </h1>
-
-    <div class="flex items-center gap-2">
-      {#if todayListenMs > 0 || player.listeningStats.totalPlays > 0}
-        <button
-          type="button"
-          onclick={() => player.setActiveView("stats")}
-          class="inline-flex items-center gap-1.5 rounded-full bg-white/[0.07] px-3.5 py-1.5 text-[12px] font-semibold text-zinc-200 ring-1 ring-white/[0.08] transition hover:bg-white/[0.13] hover:text-white"
-        >
-          <BarChart3 class="text-accent-soft h-3.5 w-3.5" />
-          <span>
-            {todayListenMs > 0
-              ? t("stats.todayBadge", { time: formatListenDuration(todayListenMs) })
-              : t("stats.viewFull")}
-          </span>
-        </button>
-      {/if}
-
+{#snippet trackCards(tracks: Track[])}
+  <div class="track-row">
+    {#each tracks as track (track.id)}
+      {const artwork = $derived(resolveThumbnailSrc(track.artworkUrl))}
       <button
         type="button"
-        onclick={refreshAll}
-        title={t("home.refreshDiscovery")}
-        aria-label={t("home.refreshDiscovery")}
-        class="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.06] text-zinc-300 ring-1 ring-white/[0.08] transition hover:bg-white/[0.13] hover:text-white"
+        class="track-card bodo-surface-card"
+        aria-label={t("menu.playItem", { title: track.title })}
+        title={track.title + " · " + track.artist}
+        aria-current={player.currentTrack?.id === track.id ? "true" : undefined}
+        onclick={() => player.playTrack(track, tracks)}
+        oncontextmenu={(event) => menu?.open(track, event)}
       >
-        <RefreshCw
-          class="h-3.5 w-3.5 {player.isLoadingHome || player.isLoadingPersonalized
-            ? 'animate-spin'
-            : ''}"
-        />
-      </button>
-    </div>
-  </div>
-
-  <!-- Quick-jump Grid (2x3) -->
-  {#if quickJumpItems.length >= 2}
-    <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-      {#each quickJumpItems as item (item.id)}
-        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div
-          onclick={item.onOpen}
-          class="bodo-surface-card group flex h-14 cursor-pointer items-center gap-3 overflow-hidden rounded-xl pr-2.5 ring-1 ring-white/[0.06] transition hover:bg-white/[0.09]"
-        >
-          <div class="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden bg-zinc-800">
-            {#if item.kind === "liked"}
-              <div
-                class="flex h-full w-full items-center justify-center text-white"
-                style="background: linear-gradient(135deg, var(--sc-accent) 0%, color-mix(in srgb, var(--sc-accent) 45%, #000) 100%);"
-              >
-                <Heart class="h-5 w-5 fill-current" />
-              </div>
-            {:else if item.art}
-              <img src={item.art} alt={item.title} class="h-full w-full object-cover" />
-            {:else if item.kind === "playlist"}
-              <ListMusic class="h-5 w-5 text-zinc-500" />
+        <span class="track-art">
+          {#if artwork}<img src={artwork} alt="" loading="lazy" />{:else}<Disc3 size={25} aria-hidden="true" />{/if}
+          <span class="track-play" aria-hidden="true">
+            {#if player.currentTrack?.id === track.id && player.isPlaying}
+              <AudioLines size={15} />
             {:else}
-              <Disc3 class="h-5 w-5 text-zinc-500" />
+              <Play size={13} fill="currentColor" />
             {/if}
-          </div>
-          <span class="min-w-0 flex-1 truncate text-[13px] font-semibold text-zinc-100 group-hover:text-white">
-            {item.title}
           </span>
-          <button
-            type="button"
-            aria-label={t("menu.playItem", { title: item.title })}
-            onclick={(e) => {
-              e.stopPropagation();
-              item.onPlay();
-            }}
-            class="bg-accent accent-shadow flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white opacity-0 transition-all duration-200 group-hover:opacity-100 active:scale-95"
-          >
-            <Play class="h-3.5 w-3.5 translate-x-[1px] fill-current" />
-          </button>
-        </div>
-      {/each}
-    </div>
-  {/if}
-
-  <!-- Chips de descubrimiento por género / mood -->
-  <div class="flex items-center gap-1.5 overflow-x-auto pb-1">
-    {#each GENRE_PILLS as pill (pill.id)}
-      {const active = $derived(player.selectedHomeGenre === pill.id)}
-      <button
-        type="button"
-        onclick={() => void player.selectHomeGenre(pill.id, pill.query)}
-        class="shrink-0 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold transition-all active:scale-95 {active
-          ? 'bg-accent text-white shadow'
-          : 'bg-white/[0.06] text-zinc-300 ring-1 ring-white/[0.06] hover:bg-white/[0.12] hover:text-white'}"
-      >
-        {t(pill.labelKey)}
+        </span>
+        <span class="truncate text-sm font-semibold">{track.title}</span>
+        <span class="truncate text-xs text-zinc-400">{track.artist}</span>
       </button>
     {/each}
   </div>
+{/snippet}
 
-  {#if player.homeError && !player.isLoadingHome && player.selectedHomeGenre === "all"}
-    <div class="flex items-center justify-between gap-4 rounded-xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-[13px] text-red-200">
-      <span>{player.homeError}</span>
-      <button
-        type="button"
-        onclick={() => void player.loadHomeFeed(true)}
-        class="shrink-0 rounded-full bg-red-500/20 px-3.5 py-1 text-[12px] font-semibold text-white hover:bg-red-500/30"
-      >
-        {t("main.retry")}
+<div class="home flex flex-col gap-5 pb-7 sm:gap-6">
+  <header class="home-heading">
+    <h1>{t("nav.home")}</h1>
+    <div class="flex flex-wrap items-center gap-2">
+      <button type="button" class="home-control" onclick={showHistory}>
+        <History size={16} class="text-accent-soft" aria-hidden="true" /> {t("queue.tabHistory")}
       </button>
+      {#if player.listeningStats.totalPlays > 0}
+        <button type="button" class="home-control" onclick={() => player.setActiveView("stats")}>
+          <BarChart3 size={16} class="text-accent-soft" aria-hidden="true" /> {t("nav.stats")}
+        </button>
+      {/if}
+    </div>
+  </header>
+
+  {#if player.playlists.length > 0 || player.likedTracks.length > 0}
+    <div class="quick-grid" aria-label={t("home.quickPicks")} role="group">
+      {#if player.likedTracks.length > 0}
+        <button type="button" class="quick-card bodo-surface-card" onclick={() => player.setActiveView("liked")}>
+          <span class="quick-art"><Heart size={18} fill="currentColor" aria-hidden="true" /></span>
+          <span class="truncate">{t("nav.liked")}</span>
+        </button>
+      {/if}
+      {#each player.playlists.slice(0, 4) as playlist (playlist.id)}
+        {const cover = $derived(resolveThumbnailSrc(playlist.artworkUrl))}
+        <button type="button" class="quick-card bodo-surface-card" onclick={() => player.openPlaylist(playlist.id)}>
+          <span class="quick-art">
+            {#if cover}<img src={cover} alt="" loading="lazy" />{:else}<ListMusic size={19} aria-hidden="true" />{/if}
+          </span>
+          <span class="truncate">{playlist.name}</span>
+        </button>
+      {/each}
     </div>
   {/if}
 
-  <!-- MODO GÉNERO SELECCIONADO -->
-  {#if player.selectedHomeGenre !== "all"}
-    {#if player.isLoadingHomeGenre && !selectedGenreResults}
-      {@render skeletonGrid(t("home.genrePlaylists"))}
-    {:else if selectedGenreResults}
-      {#if (selectedGenreResults.artists?.length ?? 0) > 0}
-        <section>
-          <h2 class="mb-3 text-[18px] font-bold tracking-tight text-white">
-            {t("home.recommendedArtists")}
-          </h2>
-          <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
-            {#each (selectedGenreResults.artists ?? []).slice(0, 6) as artist (artist.id)}
-              {const avatar = $derived(resolveThumbnailSrc(artist.avatarUrl))}
-              <button
-                type="button"
-                onclick={() => void player.openArtistProfile(artist)}
-                class="bodo-playlist-card group flex flex-col items-center rounded-2xl p-3 text-center transition hover:-translate-y-0.5 hover:bg-white/[0.05]"
-              >
-                <div class="flex aspect-square w-full max-w-[120px] items-center justify-center overflow-hidden rounded-full bg-zinc-800 ring-1 ring-white/[0.08] shadow-lg">
-                  {#if avatar}
-                    <img src={avatar} alt={artist.name} loading="lazy" class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" />
-                  {:else}
-                    <User class="h-9 w-9 text-zinc-500" />
-                  {/if}
-                </div>
-                <p class="mt-2.5 flex max-w-full items-center gap-1 text-[13px] font-semibold text-zinc-100 group-hover:text-white">
-                  <span class="truncate">{artist.name}</span>
-                  {#if artist.verified}
-                    <VerifiedBadge class="h-3 w-3 shrink-0" />
-                  {/if}
-                </p>
-                {#if artist.followersCount}
-                  <p class="mt-0.5 text-[11px] text-zinc-500">
-                    {t("artist.followers", { count: formatCompactNumber(artist.followersCount) })}
-                  </p>
-                {/if}
-              </button>
-            {/each}
-          </div>
-        </section>
-      {/if}
+  <TrackContextMenu bind:this={menu} />
 
-      {#if selectedGenreResults.playlists.length > 0}
-        <section>
-          <h2 class="mb-3 text-[18px] font-bold tracking-tight text-white">
-            {t("home.genrePlaylists")}
-          </h2>
-          <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-            {#each selectedGenreResults.playlists.slice(0, 5) as card, idx (card.id)}
-              <PlaylistCard
-                {card}
-                index={idx}
-                onOpen={(c) => void player.openRemotePlaylistCard(c)}
-                onPlay={(c) => void player.playRemotePlaylistCard(c)}
-              />
-            {/each}
-          </div>
-        </section>
-      {/if}
-
-      {#if selectedGenreResults.tracks.length > 0}
-        <section>
-          <h2 class="mb-3 text-[18px] font-bold tracking-tight text-white">
-            {t("home.genreTracks")}
-          </h2>
-          <TrackTable
-            tracks={selectedGenreResults.tracks.slice(0, 12)}
-            onPlayTrack={(track) =>
-              player.playTrack(track, selectedGenreResults.tracks)}
-          />
-        </section>
-      {/if}
-    {/if}
-  {:else}
-    <!-- MODO TODO: Descubrimiento personalizado + Recientes + Artistas + Curated -->
-    {#if recommendedArtists.length > 0}
-      <section>
-        <h2 class="mb-3 text-[18px] font-bold tracking-tight text-white">
-          {player.personalizedSeedArtist
-            ? t("home.basedOnArtist", { artist: player.personalizedSeedArtist })
-            : t("home.recommendedArtists")}
-        </h2>
-        <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
-          {#each recommendedArtists as artist (artist.id)}
-            {const avatar = $derived(resolveThumbnailSrc(artist.avatarUrl))}
-            <button
-              type="button"
-              onclick={() => void player.openArtistProfile(artist)}
-              class="bodo-playlist-card group flex flex-col items-center rounded-2xl p-3 text-center transition hover:-translate-y-0.5 hover:bg-white/[0.05]"
-            >
-              <div class="flex aspect-square w-full max-w-[116px] items-center justify-center overflow-hidden rounded-full bg-zinc-800 ring-1 ring-white/[0.08] shadow-lg">
-                {#if avatar}
-                  <img src={avatar} alt={artist.name} loading="lazy" class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" />
-                {:else}
-                  <User class="h-9 w-9 text-zinc-500" />
-                {/if}
-              </div>
-              <p class="mt-2.5 flex max-w-full items-center gap-1 text-[13px] font-semibold text-zinc-100 group-hover:text-white">
-                <span class="truncate">{artist.name}</span>
-                {#if artist.verified}
-                  <VerifiedBadge class="h-3 w-3 shrink-0" />
-                {/if}
-              </p>
-              {#if artist.followersCount}
-                <p class="mt-0.5 text-[11px] text-zinc-500">
-                  {t("artist.followers", { count: formatCompactNumber(artist.followersCount) })}
-                </p>
-              {/if}
-            </button>
-          {/each}
-        </div>
-      </section>
-    {/if}
-
-    {#if player.history.length > 0}
-      <section>
-        <h2 class="mb-3 text-[18px] font-bold tracking-tight text-white">
-          {t("home.recentlyPlayed")}
-        </h2>
-        <div class="flex gap-2.5 overflow-x-auto pb-2">
-          {#each player.history.slice(0, 8) as tr (tr.id)}
-            {const art = $derived(resolveThumbnailSrc(tr.artworkUrl))}
-            <div class="bodo-playlist-card group flex w-[138px] sm:w-[152px] shrink-0 flex-col rounded-2xl p-2 transition hover:-translate-y-0.5 hover:bg-white/[0.045]">
-              <button
-                type="button"
-                onclick={() => player.playTrack(tr)}
-                class="relative aspect-square w-full overflow-hidden rounded-xl bg-zinc-800 ring-1 ring-white/[0.06]"
-              >
-                {#if art}
-                  <img src={art} alt={tr.title} loading="lazy" class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" />
-                {:else}
-                  <div class="flex h-full w-full items-center justify-center text-zinc-500">
-                    <Disc3 class="h-8 w-8" />
-                  </div>
-                {/if}
-                <span class="bg-accent accent-shadow absolute right-2 bottom-2 flex h-8 w-8 items-center justify-center rounded-full text-white opacity-0 transition group-hover:opacity-100">
-                  <Play class="h-3.5 w-3.5 translate-x-[1px] fill-current" />
-                </span>
-              </button>
-              <p class="mt-2 truncate text-[12.5px] font-semibold text-zinc-100">
-                {tr.title}
-              </p>
-              {#if !tr.isLocal}
-                <button
-                  type="button"
-                  onclick={() => void player.openArtistByName(tr.artist)}
-                  class="truncate text-left text-[11px] text-zinc-400 hover:text-white hover:underline"
-                >
-                  {tr.artist}
-                </button>
-              {:else}
-                <p class="truncate text-[11px] text-zinc-400">{tr.artist}</p>
-              {/if}
-            </div>
-          {/each}
-        </div>
-      </section>
-    {/if}
-
-    <div id="home-recommendations" class="flex flex-col gap-6">
-      {#if player.isLoadingHome}
-        {@render skeletonGrid(t("main.recommended"))}
-        {@render skeletonGrid(t("main.moreLikeThis"))}
-      {:else}
-        {#each player.homeSections.slice(0, 4) as section (section.id)}
-          <section>
-            <div class="mb-2.5 sm:mb-3 flex items-center justify-between">
-              <h2 class="text-[17px] sm:text-[18.5px] font-bold tracking-tight text-white">
-                {section.title}
-              </h2>
-            </div>
-
-            <div class="grid grid-cols-2 gap-2 sm:gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-              {#each section.items.slice(0, 5) as card, idx (card.id)}
-                <PlaylistCard
-                  {card}
-                  index={idx}
-                  onOpen={(c) => void player.openRemotePlaylistCard(c)}
-                  onPlay={(c) => void player.playRemotePlaylistCard(c)}
-                />
-              {/each}
-            </div>
-          </section>
-        {/each}
-      {/if}
-    </div>
+  {#if recent.length > 0}
+    <section aria-labelledby="home-recent">
+      <h2 id="home-recent" class="section-title">{t("home.recentlyPlayed")}</h2>
+      {@render trackCards(recent)}
+    </section>
   {/if}
+
+  {#if libraryPicks.length > 0}
+    <section aria-labelledby="home-library-picks">
+      <h2 id="home-library-picks" class="section-title">{t("home.libraryPicks")}</h2>
+      {@render trackCards(libraryPicks)}
+    </section>
+  {/if}
+
+  <div class="browse-group">
+    <div {@attach glassTabs} class="genres" role="group" aria-label={t("home.discoverTitle")}>
+      <button type="button" class="home-control genre" aria-pressed={selectedGenre === null} onclick={() => (selectedGenre = null)}>
+        {t(personalized ? "home.forYou" : "home.genreAll")}
+      </button>
+      {#each discoveryGenres as genre (genre.label)}
+        <button type="button" class="home-control genre" aria-pressed={selectedGenre === genre} onclick={() => (selectedGenre = genre)}>
+          {t(genre.label)}
+        </button>
+      {/each}
+    </div>
+
+    <YouTubeDiscoveryResults
+      {discovery}
+      heading={discoveryTitle}
+      browsing
+      heard={selectedGenre ? undefined : preferences.heard}
+      genre={selectedGenre?.query}
+    />
+  </div>
+  <SearchArtists artists={featured} browsing />
 </div>
+
+<style>
+  .home { color: #fff; }
+  .home-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 14px; }
+  .home-heading h1 { font-size: clamp(1.4rem, 3.2vw, 2.1rem); font-weight: 800; letter-spacing: -0.045em; line-height: 1.15; }
+  .home-control { display: inline-flex; min-height: 34px; align-items: center; gap: 7px; border: 1px solid var(--divider-color); border-radius: 999px; background: var(--surface-hover); padding: 0 11px; font-size: 0.79rem; font-weight: 650; }
+  .home-control:hover { background: #fff2; }
+  .section-title { margin-bottom: 9px; font-size: 1.03rem; font-weight: 750; letter-spacing: -0.02em; }
+  .quick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr)); gap: 8px; }
+  .quick-card { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; padding-right: 9px; border: 1px solid var(--divider-color); text-align: left; font-size: 0.82rem; font-weight: 650; }
+  .quick-art, .track-art { display: grid; flex: none; place-items: center; overflow: hidden; background: rgba(var(--sc-accent-rgb), 0.14); color: var(--sc-accent-soft); }
+  .quick-art { width: 44px; height: 44px; }
+  .quick-art img, .track-art img { width: 100%; height: 100%; object-fit: cover; }
+  .track-row { display: flex; gap: 10px; overflow-x: auto; padding: 4px 4px 9px; scroll-snap-type: x proximity; }
+  .track-card { scroll-snap-align: start; scroll-margin-inline: 4px; }
+  .track-card[aria-current=true] { border-color: var(--sc-accent-soft); }
+  .track-card[aria-current=true] .track-play { background: var(--sc-accent); color: var(--sc-accent-fg); }
+  .track-card .truncate { padding-inline: 2px; }
+  .track-play { transition: transform .2s ease; }
+  .track-card:is(:hover,:focus-visible) .track-play { transform: scale(1.12); }
+  .track-card { display: flex; flex: 0 0 clamp(124px, 14%, 158px); min-width: 0; flex-direction: column; gap: 3px; padding: 6px; border: 1px solid var(--divider-color); text-align: left; }
+  .quick-card:hover, .track-card:hover { border-color: rgba(var(--sc-accent-rgb), 0.40); }
+  .track-art { position: relative; width: 100%; aspect-ratio: 1; margin-bottom: 2px; border-radius: max(5px, calc(var(--card-radius) * 0.55)); }
+  .track-play { position: absolute; right: 5px; bottom: 5px; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 50%; background: #101014df; color: white; }
+  .genres { display: flex; gap: 6px; overflow-x: auto; padding: 4px 4px 9px; margin-bottom: 8px; }
+  .genre { flex: none; }
+  .genre[aria-pressed="true"] { border-color: rgba(var(--sc-accent-rgb), 0.45); background: rgba(var(--sc-accent-rgb), 0.2); color: var(--sc-accent-soft); }
+  button:focus-visible { outline: 2px solid var(--sc-accent-soft); outline-offset: 2px; }
+</style>

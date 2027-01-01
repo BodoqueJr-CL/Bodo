@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glassSurface } from "../services/glassSurfaces";
   import {
     Check,
     Download,
@@ -93,7 +94,7 @@
 
 <div class="flex flex-col gap-4">
   <!-- 1. CABECERA DE BODO CONNECT -->
-  <section class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
+  <section {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="flex min-w-0 items-center gap-3">
         <div class="accent-soft-bg text-accent-soft flex h-11 w-11 shrink-0 items-center justify-center rounded-xl">
@@ -236,7 +237,7 @@
   <SyncManualPairSection />
 
   <!-- 5. OPCIONES DE SINCRONIZACIÓN -->
-  <section class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
+  <section {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
     <h3 class="text-[15px] font-bold text-white">
       {t("sync.optionsTitle")}
     </h3>
@@ -306,7 +307,7 @@
   </section>
 
   <!-- 6. RESPALDO PORTÁTIL -->
-  <section class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
+  <section {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
     <h3 class="text-[15px] font-bold text-white">
       {t("sync.backupTitle")}
     </h3>

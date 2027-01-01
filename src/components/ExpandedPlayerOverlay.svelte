@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { glassRows } from "../services/glassSurfaces";
+  import { glassTabs } from "../services/glassMotion";
   import { untrack } from "svelte";
   import {
     Activity,
@@ -53,6 +55,7 @@
   let qDragFromIdx = $state<number | null>(null);
   let qDragOverIdx = $state<number | null>(null);
   let qListEl = $state<HTMLUListElement | null>(null);
+  let queueLimit = $state(120);
 
   $effect(() => {
     if (qDragFromIdx === null) return;
@@ -69,6 +72,10 @@
         }
       }
     };
+    const cancel = () => {
+      qDragFromIdx = null;
+      qDragOverIdx = null;
+    };
     const handleEnd = () => {
       const from = qDragFromIdx;
       const to = qDragOverIdx;
@@ -80,11 +87,11 @@
     };
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerup", handleEnd);
-    window.addEventListener("pointercancel", handleEnd);
+    window.addEventListener("pointercancel", cancel);
     return () => {
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerup", handleEnd);
-      window.removeEventListener("pointercancel", handleEnd);
+      window.removeEventListener("pointercancel", cancel);
     };
   });
 
@@ -202,7 +209,9 @@
 
 <svelte:window
   onkeydown={(e) => {
-    if (player.isExpandedPlayerOpen && e.key === "Escape") {
+    if (player.isExpandedPlayerOpen && e.key === "Escape" && !e.defaultPrevented &&
+        !document.querySelector(":popover-open, dialog[open], [aria-modal=true]") &&
+        !player.isConnectModalOpen && !player.sourcePickerTrack) {
       player.setExpandedPlayerOpen(false);
     }
   }}
@@ -227,6 +236,17 @@
       <div class="bodo-expanded-scrim absolute inset-0"></div>
     </div>
 
+    {#if player.settings.visualizerEnabled && player.settings.visualizerPlacement !== "compact"}
+      <div class="pointer-events-none absolute inset-x-0 bottom-0 z-[1] h-[44%] opacity-45 sm:h-[52%]">
+        <AudioVisualizer
+          playing={player.isPlaying}
+          style={player.settings.visualizerStyle || "bars"}
+          barCount={64}
+          fill
+        />
+      </div>
+    {/if}
+
     <!-- Barra superior equilibrada de 3 columnas -->
     <header class="relative z-20 grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-3 sm:px-6 sm:py-4">
       <div class="flex items-center justify-start">
@@ -242,7 +262,7 @@
       </div>
 
       <!-- Selector central segmentado -->
-      <nav
+      <nav {@attach glassTabs}
         data-liquid-panel="expanded-nav"
         aria-label={t("player.playingNow")}
         class="bodo-expanded-seg inline-flex h-9 items-center gap-0.5 rounded-full p-1"
@@ -252,6 +272,7 @@
           <button
             type="button"
             onclick={() => (panel = tab.id)}
+            aria-pressed={active}
             aria-label={t(tab.labelKey)}
             class="bodo-expanded-seg-btn inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 sm:px-3.5 text-[12px] font-semibold transition-all active:scale-95 {active
               ? 'is-active'
@@ -318,16 +339,16 @@
 
     <!-- Cuerpo principal adaptativo -->
     <div
-      class="relative z-10 flex min-h-0 flex-1 items-center justify-center px-5 sm:px-8 pb-5 sm:pb-8 pt-1 {showingSidePanel
+      class="expanded-body relative z-10 flex min-h-0 flex-1 items-center justify-center px-5 sm:px-8 pb-5 sm:pb-8 pt-1 {showingSidePanel
         ? 'gap-6 lg:gap-10 xl:gap-14'
         : ''}"
     >
       <!-- Columna izquierda / reproductor central -->
       <div
         data-liquid-panel={showingSidePanel ? "expanded-player" : "expanded-solo"}
-        class="bodo-expanded-player-card flex flex-col items-center justify-center transition-all duration-300 {showingSidePanel
+        class="bodo-expanded-player-card flex-col items-center justify-center transition-[width,padding] duration-300 {showingSidePanel
           ? 'hidden w-[356px] xl:w-[392px] shrink-0 p-5 xl:p-6 lg:flex'
-          : 'w-full max-w-[460px] p-5 sm:p-7'}"
+          : 'flex w-full max-w-[460px] p-5 sm:p-7'}"
       >
         <!-- Carátula con crossfade suave entre pistas -->
         <div
@@ -421,8 +442,8 @@
         </div>
 
         <!-- Visualizador en tiempo real -->
-        {#if player.settings.visualizerEnabled}
-          <div class="group/vis relative mt-3.5 w-full px-1">
+        {#if player.settings.visualizerEnabled && player.settings.visualizerPlacement === "compact"}
+          <div class="compact-spectrum group/vis relative mt-3.5 w-full px-1">
             <AudioVisualizer
               playing={player.isPlaying}
               style={player.settings.visualizerStyle || "bars"}
@@ -434,7 +455,7 @@
               onclick={cycleVisualizerStyle}
               title={t("visualizer.cycleStyle")}
               aria-label={t("visualizer.cycleStyle")}
-              class="absolute top-0 right-1 inline-flex items-center gap-1 rounded-full bg-black/50 px-2 py-0.5 text-[10px] font-semibold text-zinc-200 opacity-0 ring-1 ring-white/10 transition hover:text-white group-hover/vis:opacity-100"
+              class="absolute top-0 right-1 inline-flex items-center gap-1 rounded-full bg-black/50 px-2 py-0.5 text-[10px] font-semibold text-zinc-200 opacity-0 ring-1 ring-white/10 transition hover:text-white focus-visible:opacity-100 group-hover/vis:opacity-100"
             >
               <Activity class="h-3 w-3" />
               {player.settings.visualizerStyle === "mirror"
@@ -448,15 +469,18 @@
 
         <!-- Barra de progreso -->
         <div class="mt-5 w-full">
-          <SmoothSlider
-            value={player.progress}
-            min={0}
-            max={1}
-            step={0.001}
-            ariaLabel={t("player.progress")}
-            formatTooltip={(val) => formatDuration(val * player.durationMs)}
-            onChange={player.seekTo}
-          />
+          {#key player.currentTrack?.id}
+            <SmoothSlider
+              value={player.progress}
+              min={0}
+              max={1}
+              step={0.001}
+              ariaLabel={t("player.progress")}
+              formatTooltip={(val) => formatDuration(val * player.durationMs)}
+              commitOnRelease
+              onChange={player.seekTo}
+            />
+          {/key}
           <div class="mt-1.5 flex justify-between text-[11.5px] font-medium tabular-nums text-zinc-300/75">
             <span>{formatDuration(player.elapsedMs)}</span>
             <span>{formatDuration(player.durationMs)}</span>
@@ -563,7 +587,13 @@
           data-liquid-panel="expanded-queue"
           class="bodo-expanded-panel animate-view-enter flex h-full min-h-0 w-full max-w-[520px] flex-1 flex-col overflow-hidden lg:flex-none"
         >
-          <div class="bodo-expanded-queue-scroll min-h-0 flex-1 overflow-y-auto px-3.5 py-3.5 sm:px-4 sm:py-4">
+          <div
+            {@attach glassRows}
+            class="queue-list bodo-expanded-queue-scroll min-h-0 flex-1 overflow-y-auto px-3.5 py-3.5 sm:px-4 sm:py-4"
+            onscroll={({ currentTarget: el }) => {
+              if (queueLimit < upcomingEntries.length && el.scrollHeight - el.scrollTop - el.clientHeight < 360) queueLimit += 120;
+            }}
+          >
             <p class="mb-2 px-2 text-[10.5px] font-bold tracking-[0.14em] text-zinc-300/75 uppercase">
               {t("player.playingNowFull")}
             </p>
@@ -607,7 +637,7 @@
               </div>
             {:else}
               <ul bind:this={qListEl} class="flex flex-col gap-0.5">
-                {#each upcomingEntries.slice(0, 120) as entry (`${entry.track.id}-${entry.originalIndex}`)}
+                {#each upcomingEntries.slice(0, queueLimit) as entry (`${entry.track.id}-${entry.originalIndex}`)}
                   {const thumb = $derived(resolveThumbnailSrc(entry.track.artworkUrl))}
                   {const isDragging = $derived(qDragFromIdx === entry.originalIndex)}
                   {const isDragTarget = $derived(qDragOverIdx === entry.originalIndex && qDragFromIdx !== null && qDragFromIdx !== entry.originalIndex)}
@@ -619,6 +649,7 @@
                       type="button"
                       aria-label={t("dnd.dragTrackHint")}
                       onpointerdown={(e) => {
+                        if (e.button !== 0 || !e.isPrimary) return;
                         e.preventDefault();
                         qDragFromIdx = entry.originalIndex;
                         qDragOverIdx = entry.originalIndex;
@@ -736,3 +767,36 @@
     {/if}
   </div>
 {/if}
+
+<style>
+  .expanded-body { container-type: size; }
+  .bodo-expanded-player-card {
+    max-height: 100%;
+    overflow-y: auto;
+    justify-content: safe center;
+    --controls-height: 324px;
+  }
+  .bodo-expanded-player-card > :global(*) { flex-shrink: 0; }
+  .bodo-expanded-player-card:has(.compact-spectrum) { --controls-height: 382px; }
+  .bodo-expanded-player-card .bodo-expanded-art {
+    width: clamp(86px, 100cqh - var(--controls-height), 100%);
+  }
+  @container (height < 620px) {
+    .bodo-expanded-player-card {
+      padding-block: 14px;
+      --controls-height: 244px;
+    }
+    .bodo-expanded-player-card:has(.compact-spectrum) { --controls-height: 296px; }
+    .bodo-expanded-player-card > div:not(.bodo-expanded-art) { margin-top: 10px; }
+    .bodo-expanded-player-card .bodo-expanded-play-btn { width: 46px; height: 46px; }
+  }
+  @media (max-width: 639px) {
+    .bodo-expanded-player-card { --controls-height: 245px; }
+    .bodo-expanded-player-card:has(.compact-spectrum) { --controls-height: 303px; }
+  }
+  @media (max-width: 480px) {
+    .bodo-expanded > header { grid-template-columns: auto 1fr auto; padding-inline: 8px; }
+    .bodo-expanded-seg { justify-self: center; }
+    .bodo-expanded-seg-btn { padding-inline: 7px; }
+  }
+</style>

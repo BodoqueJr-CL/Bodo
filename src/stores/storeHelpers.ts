@@ -123,6 +123,7 @@ export function prefetchUpcomingTrack(
     upcoming.youtubeVideoId ?? null,
     audioQuality,
     false,
+    upcoming.strictYouTubeVideoId,
   )
     .then((result) => {
       if (result.videoId) {

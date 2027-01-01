@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { glassSurface } from "../services/glassSurfaces";
+  import { glassThumb } from "../services/glassMotion";
   import {
     Bot,
     Check,
@@ -139,6 +141,7 @@
     <button
       type="button"
       role="switch"
+      {@attach glassThumb}
       aria-checked={checked}
       data-checked={checked ? "true" : "false"}
       aria-label={label}
@@ -152,7 +155,7 @@
 
 <div class="flex flex-col gap-4">
   <!-- Estado y encendido -->
-  <section class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
+  <section {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="flex min-w-0 items-center gap-3">
         <div class="accent-soft-bg text-accent-soft flex h-11 w-11 shrink-0 items-center justify-center rounded-xl">
@@ -226,7 +229,7 @@
   </section>
 
   <!-- Configuración -->
-  <section class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
+  <section {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
     <h3 class="text-[15px] font-bold text-white">
       {t("mcp.configTitle")}
     </h3>
@@ -317,7 +320,7 @@
   </section>
 
   <!-- Snippets de conexión -->
-  <section class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
+  <section {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
     <h3 class="flex items-center gap-2 text-[15px] font-bold text-white">
       <Terminal class="text-accent-soft h-4 w-4" />
       {t("mcp.connectTitle")}
@@ -353,7 +356,7 @@
   </section>
 
   <!-- Lista de herramientas -->
-  <section class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
+  <section {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
     <h3 class="flex items-center gap-2 text-[14.5px] font-bold text-white">
       <Wrench class="text-accent-soft h-4 w-4" />
       {t("mcp.toolsTitle", { count: MCP_TOOLS.length })}

@@ -164,6 +164,7 @@
         window.innerWidth < 768 ? 1 : window.devicePixelRatio || 1;
       instance.resize(window.innerWidth, window.innerHeight, mobileCap);
       instance.setPanels(measureLiquidPanels());
+      instance.renderNow();
     };
     const scheduleSyncAll = () => {
       if (resizeRaf !== null) return;
@@ -336,6 +337,7 @@
 
 <canvas
   bind:this={canvasEl}
+  data-glass-backdrop
   aria-hidden="true"
   class="pointer-events-none fixed inset-0 z-0 h-full w-full {webglFailed
     ? 'hidden'

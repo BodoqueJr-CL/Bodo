@@ -160,6 +160,7 @@ async fn fetch_spotify_via_embed(
                 title,
                 artist,
                 album,
+                genre: None,
                 artist_verified: false,
                 artwork_url,
                 duration_ms,
@@ -235,6 +236,7 @@ async fn fetch_spotify_via_embed(
                             None
                         },
                         artist_verified: false,
+                        genre: None,
                         artwork_url: artwork_url.clone(),
                         duration_ms,
                         playback_count: None,

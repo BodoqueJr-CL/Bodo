@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glassSurface, glassRows } from "../services/glassSurfaces";
   import {
     AudioLines,
     Check,
@@ -35,6 +36,7 @@
   import AddToPlaylistMenu from "./AddToPlaylistMenu.svelte";
   import { portal } from "./attachments";
   import EqualizerBars from "./EqualizerBars.svelte";
+  import TrackContextMenu from "./TrackContextMenu.svelte";
   import VerifiedBadge from "./VerifiedBadge.svelte";
 
   interface Props {
@@ -43,6 +45,7 @@
     removablePlaylistId?: string;
     onRemoveTrack?: (trackId: string) => void;
     onReorder?: (fromIndex: number, toIndex: number) => void;
+    enableContextMenu?: boolean;
   }
 
   let {
@@ -51,7 +54,9 @@
     removablePlaylistId,
     onRemoveTrack,
     onReorder,
+    enableContextMenu = false,
   }: Props = $props();
+  let trackMenu: ReturnType<typeof TrackContextMenu> | undefined = $state();
 
   // Mobile bottom action sheet state
   let sheetTrack = $state<Track | null>(null);
@@ -250,9 +255,9 @@
   }
 </script>
 
-<div bind:this={containerEl} class="flex flex-col gap-0.5">
+<div {@attach glassRows} bind:this={containerEl} class="track-list flex flex-col gap-0.5">
   <!-- Cabecera de columnas (solo tablet/desktop) -->
-  <div class="mb-1 hidden sm:flex items-center gap-3 border-b border-white/[0.06] px-3 pb-2 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+  <div class="track-columns mb-1 hidden sm:flex items-center gap-3 border-b border-white/[0.06] px-3 pb-2 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
     {#if onReorder}
       <span class="w-4 shrink-0"></span>
     {/if}
@@ -289,6 +294,8 @@
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div
         data-track-idx={idx}
+        aria-current={isCurrent ? "true" : undefined}
+        oncontextmenu={(event) => trackMenu?.open(track, event)}
         onpointerdown={(e) => {
           if (e.button !== 0 || e.pointerType !== "mouse") return;
           const target = e.target as HTMLElement;
@@ -318,6 +325,7 @@
             type="button"
             onclick={(e) => e.stopPropagation()}
             onpointerdown={(e) => {
+              if (e.button !== 0 || !e.isPrimary) return;
               e.preventDefault();
               e.stopPropagation();
               dragFromIdx = idx;
@@ -438,7 +446,7 @@
         </span>
 
         <!-- Acciones desktop (hover) -->
-        <div class="hidden sm:flex shrink-0 sm:w-[216px] items-center justify-end gap-0.5">
+        <div class="track-actions hidden sm:flex shrink-0 sm:w-[216px] items-center justify-end gap-0.5">
           {#if usesYouTubePlayback(track)}
             <button
               type="button"
@@ -578,6 +586,10 @@
   </div>
 </div>
 
+{#if enableContextMenu}
+  <TrackContextMenu bind:this={trackMenu} />
+{/if}
+
 <!-- Hoja de acciones táctil para móvil (portal a document.body) -->
 {#if sheetTrack}
   {const st = $derived(sheetTrack)}
@@ -593,7 +605,7 @@
   >
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div
-      class="bodo-modal animate-overlay-up max-h-[85dvh] w-full overflow-y-auto rounded-t-3xl border-t border-white/[0.12] px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl"
+      {@attach glassSurface} class="bodo-modal animate-overlay-up max-h-[85dvh] w-full overflow-y-auto rounded-t-3xl border-t border-white/[0.12] px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl"
       onclick={(e) => e.stopPropagation()}
     >
       <div class="mx-auto mb-3.5 h-1 w-10 rounded-full bg-white/20"></div>

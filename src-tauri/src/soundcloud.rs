@@ -656,6 +656,8 @@ pub struct TrackPayload {
     pub artist: String,
     #[serde(default)]
     pub album: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genre: Option<String>,
     pub artist_verified: bool,
     pub artwork_url: Option<String>,
     pub duration_ms: u64,
@@ -986,6 +988,12 @@ fn parse_track(value: &Value) -> Option<TrackPayload> {
         title: title.to_string(),
         artist,
         album,
+        genre: value
+            .get("genre")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|genre| !genre.is_empty())
+            .map(str::to_owned),
         artist_verified,
         artwork_url,
         duration_ms,

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glassSurface } from "../services/glassSurfaces";
   import {
     ArrowDownToLine,
     Disc3,
@@ -44,7 +45,7 @@
   >
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div
-      class="bodo-modal animate-modal-pop flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl border border-white/[0.1] shadow-2xl"
+      {@attach glassSurface} class="bodo-modal animate-modal-pop flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl border border-white/[0.1] shadow-2xl"
       onclick={(e) => e.stopPropagation()}
     >
       <div class="flex items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-4">
@@ -124,7 +125,7 @@
               {const thumb = $derived(resolveThumbnailSrc(track?.artworkUrl))}
               {const busy = $derived(player.handoffBusyDeviceId === dev.deviceId)}
               <div
-                class="rounded-2xl p-3.5 ring-1 {isOnline
+                class="glass-tile rounded-2xl p-3.5 ring-1 {isOnline
                   ? 'bg-white/[0.04] ring-emerald-500/30'
                   : 'bg-black/25 ring-white/[0.06] opacity-70'}"
               >

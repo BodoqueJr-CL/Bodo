@@ -427,7 +427,7 @@ void main() {
 
   // Apple vibrancy boost so refracted artwork and light ribbons stay rich inside glass
   float glassLuma = dot(glassColor, vec3(0.299, 0.587, 0.114));
-  glassColor = clamp(mix(vec3(glassLuma), glassColor, 1.34) * 1.05, 0.0, 1.0);
+  glassColor = clamp(mix(vec3(glassLuma), glassColor, 1.18) * 1.02, 0.0, 1.0);
 
   // Ultra-clear crystal glass tint: almost transparent at the curved rim, gently frosted in interior
   float bevelClearMask = smoothstep(0.0, bevelW * 0.92, nmerged);
@@ -435,6 +435,9 @@ void main() {
   float rimTint = interiorTint * 0.24;
   float tintAlpha = mix(rimTint, interiorTint, bevelClearMask);
   vec4 outColor = vec4(mix(glassColor, u_tint.rgb, tintAlpha), 1.0);
+
+  // Keep text readable over pale artwork without dimming the rim.
+  outColor.rgb *= 1.0 - 0.36 * smoothstep(0.28, 0.85, glassLuma) * bevelClearMask;
 
   // Soft cool-white convex edge Fresnel cushion (WWDC25 curved glass volume)
   float fresnelRange = max(u_fresnelRange, 1.0);
@@ -503,7 +506,7 @@ void main() {
 
   // Subtle ambient rim connects sides cleanly without losing 3D pill silhouette
   float hairline = 1.0 - smoothstep(0.0, 1.45, nmerged);
-  float outerGlassRim = hairline * (0.14 + dualLobe * (0.56 + 0.24 * u_glareFactor));
+  float outerGlassRim = hairline * (0.10 + dualLobe * (0.36 + 0.16 * u_glareFactor));
 
   // Inner convex milky cushion right inside the razor-sharp hairline
   float cushionBand = (1.0 - smoothstep(0.8, 12.0, nmerged)) * smoothstep(0.0, 1.8, nmerged);
@@ -718,6 +721,7 @@ export class LiquidGlassEngine {
     glare: 50,
   };
   private artworkImage: HTMLImageElement | null = null;
+  private refreshLenses = true;
   private hasPrevArt = false;
   private hasCurrArt = false;
   private artPrevSize: [number, number] = [1, 1];
@@ -759,7 +763,7 @@ export class LiquidGlassEngine {
         depth: false,
         stencil: false,
         powerPreference: "low-power",
-        preserveDrawingBuffer: false,
+        preserveDrawingBuffer: true,
       });
     } catch {
       gl = null;
@@ -970,6 +974,7 @@ export class LiquidGlassEngine {
       return;
     }
     this.palette = { ...palette };
+    this.refreshLenses = true;
     this.paletteDirty = true;
     this.bgDirty = true;
     this.mainDirty = true;
@@ -999,6 +1004,7 @@ export class LiquidGlassEngine {
   public setArtworkImage(img: HTMLImageElement | null) {
     if (img === this.artworkImage) return;
     this.artworkImage = img;
+    this.refreshLenses = true;
 
     const gl = this.gl;
     if (gl && this.artPrevTex && this.artCurrTex) {
@@ -1103,6 +1109,13 @@ export class LiquidGlassEngine {
     this.rafId = requestAnimationFrame(this.tick);
   }
 
+  public renderNow() {
+    if (this.destroyed || !this.ready || this.hidden) return;
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    this.rafId = null;
+    this.tick(performance.now());
+  }
+
   private tick = (now: number) => {
     this.rafId = null;
     if (this.destroyed || !this.gl || !this.ready || this.hidden) return;
@@ -1170,6 +1183,10 @@ export class LiquidGlassEngine {
     if (this.mainDirty) {
       this.renderMainPass();
       this.mainDirty = false;
+      if (this.refreshLenses && !fadingArtwork) {
+        this.refreshLenses = false;
+        window.dispatchEvent(new Event("bodo:glass-sample"));
+      }
     }
 
     if (

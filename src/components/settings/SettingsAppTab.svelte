@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { glassTabs } from "../../services/glassMotion";
+  import GlassAction from "../GlassAction.svelte";
   import {
     Check,
     Download,
@@ -65,8 +67,9 @@
       )}
       <button
         type="button"
+        aria-pressed={active}
         onclick={() => player.updateSettings({ language: opt })}
-        class="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold ring-1 transition {active
+        class="glass-tile inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold ring-1 transition {active
           ? 'bg-accent ring-transparent text-white'
           : 'bg-white/[0.04] ring-white/[0.08] text-zinc-200 hover:bg-white/[0.1]'}"
       >
@@ -141,18 +144,20 @@
     {#if !isAndroid}
       <button
         type="button"
+        aria-busy={player.isUpdatingYtDlp}
         disabled={player.isUpdatingYtDlp}
         onclick={() => void player.installOrUpdateYtDlp()}
         class="bg-accent inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-[12.5px] font-bold text-white transition active:scale-95 disabled:opacity-50"
       >
-        {#if player.isUpdatingYtDlp}
-          <Loader2 class="h-3.5 w-3.5 animate-spin" />
-        {/if}
-        {player.isUpdatingYtDlp
+        <GlassAction busy={player.isUpdatingYtDlp} label={player.isUpdatingYtDlp
           ? t("settings.downloading")
           : player.ytDlpStatus?.available
             ? t("common.update")
-            : t("common.install")}
+            : t("common.install")}>
+          {#if player.isUpdatingYtDlp}
+            <Loader2 class="h-3.5 w-3.5 animate-spin" />
+          {/if}
+        </GlassAction>
       </button>
     {/if}
   </div>
@@ -240,7 +245,7 @@
     </button>
     <button
       type="button"
-      onclick={() => void player.loadHomeFeed(true)}
+      onclick={() => player.setActiveView("home")}
       class="inline-flex items-center gap-2 rounded-full bg-white/[0.07] px-4 py-2 text-[12.5px] font-semibold text-zinc-100 transition hover:bg-white/[0.13]"
     >
       <RefreshCw class="h-3.5 w-3.5" />
@@ -279,11 +284,12 @@
         <span class="text-[12.5px] font-medium text-zinc-200">
           {t("downloads.mp3QualityLabel")}
         </span>
-        <div class="flex items-center gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
+        <div {@attach glassTabs} class="flex items-center gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
           {#each [192, 256, 320] as const as br (br)}
             {const active = $derived((player.settings.downloadMp3Bitrate ?? 320) === br)}
             <button
               type="button"
+              aria-pressed={active}
               onclick={() =>
                 player.updateSettings({ downloadMp3Bitrate: br })}
               class="rounded-full px-3 py-1 text-[11.5px] font-semibold transition {active

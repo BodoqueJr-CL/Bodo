@@ -737,6 +737,7 @@ fn parse_pathfinder_track(
         title,
         artist,
         album,
+        genre: None,
         artist_verified: false,
         artwork_url,
         duration_ms,

@@ -1,0 +1,130 @@
+/* Keep foreground controls independent of the artwork's luminance. */
+:root[data-theme="liquid-glass"] {
+  --glass-ink: #f6f7ff;
+  --glass-soft: color-mix(in srgb, var(--sc-accent) 40%, white);
+  --glass-edge: inset 0 1px 0 #ffffff47, inset 0 0 0 1px #ffffff17,
+    inset 0 -1px 0 #0002, 0 4px 12px -6px #05061380;
+  --glass-well: linear-gradient(165deg, #ffffff16, #ffffff03 63%), #090d203d;
+  --glass-choice: linear-gradient(155deg, #ffffff30, #ffffff0c 76%),
+    color-mix(in srgb, var(--sc-accent) 26%, #1b203a63);
+}
+
+:root[data-theme="liquid-glass"] :is(.player-actions, .search-filters, .queue-tabs) {
+  position: relative;
+  isolation: isolate;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--glass-well);
+  box-shadow: var(--glass-edge);
+}
+:root[data-theme="liquid-glass"] .player-tools {
+  flex: 0 0 auto;
+  width: auto;
+  gap: clamp(6px, 1vw, 16px);
+}
+:root[data-theme="liquid-glass"] .player-actions {
+  display: flex;
+  padding: 4px;
+  gap: 2px;
+}
+:root[data-theme="liquid-glass"] :is(.player-actions, .topbar-actions, .player-transport) button:not(.bodo-floating-menu *, .bg-white) {
+  justify-content: center;
+  align-items: center;
+  min-width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  color: #e5e6f2;
+  gap: 4px;
+}
+:root[data-theme="liquid-glass"] :is(.player-actions, .player-transport) button:not(.bodo-floating-menu *) { display: inline-flex; }
+:root[data-theme="liquid-glass"] .player-transport > div:first-child { gap: clamp(3px, 1vw, 12px); }
+:root[data-theme="liquid-glass"] .player-transport { min-width: 192px; flex: 1 1 44%; }
+:root[data-theme="liquid-glass"] .player-volume [role=slider] { width: clamp(48px, 7vw, 108px); }
+:root[data-theme="liquid-glass"] .player-actions > div > button { font-variant-numeric: tabular-nums; }
+:root[data-theme="liquid-glass"] .player-transport button:disabled { opacity: .45; }
+:root[data-theme="liquid-glass"] :is(.player-actions, .topbar-actions, .player-transport) button:not(.bodo-floating-menu *, .bg-white):is(.text-accent, .text-accent-soft, [aria-expanded=true], [aria-pressed=true]) {
+  color: var(--glass-soft);
+  background: var(--glass-choice);
+  box-shadow: var(--glass-edge);
+}
+:root[data-theme="liquid-glass"] .player-actions button.text-emerald-400 { color: #85fbd2; }
+:root[data-theme="liquid-glass"] :is(.player-actions, .player-transport, .topbar-actions) button:not(.bg-white, :disabled, .bodo-floating-menu *):hover {
+  color: white;
+  background-color: #ffffff22;
+  transform: translateY(-1px);
+}
+:root[data-theme="liquid-glass"] :is(button, [role=slider]):focus-visible {
+  outline: 2px solid var(--glass-soft);
+  outline-offset: 2px;
+}
+:root[data-theme="liquid-glass"] .topbar-search .bodo-input {
+  background: linear-gradient(#11132842, #14152524);
+  backdrop-filter: none;
+  color: white;
+  box-shadow: var(--glass-edge);
+}
+:root[data-theme="liquid-glass"] .topbar-search .bodo-input::placeholder { color: #e8ecf6bd; }
+:root[data-theme="liquid-glass"] .topbar-search:focus-within .bodo-input {
+  box-shadow: var(--glass-edge), 0 0 0 1.5px var(--glass-soft), 0 4px 22px rgba(var(--sc-accent-rgb), .2);
+}
+:root[data-theme="liquid-glass"] .topbar-search :is(.search-action[type=button], .search-icon) { color: #f7f7ffe0; }
+:root[data-theme="liquid-glass"] .topbar-search.searching::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: auto 20px 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--glass-soft), white, transparent) 100% 0 / 45% 100% no-repeat;
+  animation: search-glint 1.25s ease-in-out infinite alternate;
+}
+@keyframes search-glint { to { background-position: 0 0; } }
+
+:root[data-theme="liquid-glass"] .bodo-surface-card {
+  background: linear-gradient(150deg, #ffffff18, #ffffff03 60%, #ffffff0b), #0a0d202e;
+  border: 1px solid #ffffff21;
+  box-shadow: inset 0 1px 0 #ffffff24, 0 6px 19px -10px #0105165e;
+  backdrop-filter: none;
+}
+:root[data-theme="liquid-glass"] :is(.artist-row, .track-card, .song-row, .quick-card, .home-control) {
+  transition: transform 260ms var(--lg-spring), background-color 180ms, border-color 180ms, box-shadow 180ms;
+}
+:root[data-theme="liquid-glass"] :is(.artist-row, .track-card, .song-row, .quick-card, .home-control):is(:hover, :focus-within) {
+  background-color: #ffffff15;
+  border-color: #ffffff52;
+  transform: translateY(-1px);
+  box-shadow: var(--glass-edge);
+}
+:root[data-theme="liquid-glass"] .song-row:has(.song-play[aria-current=true]) {
+  background: linear-gradient(115deg, rgba(var(--sc-accent-rgb), .17), transparent 78%), #0d122878;
+  border-color: color-mix(in srgb, var(--glass-soft) 52%, transparent);
+}
+:root[data-theme="liquid-glass"] :is(.bodo-surface-card, .bodo-sidebar, .bodo-queue-card, .bodo-player, .bodo-floating-menu) .text-zinc-400 { color: #d3d5e2; }
+:root[data-theme="liquid-glass"] .bodo-surface-card .action { color: var(--glass-soft); }
+:root[data-theme="liquid-glass"] .home-control { background: var(--glass-well); border-color: #ffffff29; }
+:root[data-theme="liquid-glass"] .queue-tabs { gap: 1px; padding: 3px; margin-bottom: 9px; }
+:root[data-theme="liquid-glass"] .queue-tabs button { padding: 5px 8px; font-size: 12px; border-radius: 99px; color: #dfe2ee; }
+:root[data-theme="liquid-glass"] .queue-tabs .bg-accent { display: none; }
+:root[data-theme="liquid-glass"] :is(.nav-active-pill, .bodo-expanded-seg-btn.is-active, .genre[aria-pressed=true], .queue-tabs button[aria-pressed=true], .search-filters button[aria-pressed=true]) {
+  position: relative;
+  isolation: isolate;
+  background: var(--glass-choice);
+  color: white !important;
+  box-shadow: var(--glass-edge);
+}
+:root[data-theme="liquid-glass"] :is(.bodo-modal, .bodo-floating-menu, .bodo-surface-elevated) {
+  border: 1px solid #ffffff33;
+  background: linear-gradient(155deg, #ffffff11, transparent 50%),
+    linear-gradient(145deg, rgba(var(--sc-accent-rgb), .09), transparent 65%), #101322eb;
+  backdrop-filter: blur(28px) saturate(155%);
+  box-shadow: inset 0 1px 0 #ffffff36, inset 0 -1px 0 #ffffff0a, 0 16px 48px -8px #01030bc9;
+}
+:root[data-theme="liquid-glass"] .bodo-floating-menu :is(.text-accent-soft, .text-accent) { color: var(--glass-soft); }
+:root[data-theme="liquid-glass"] .bodo-floating-menu button:hover { background-color: #ffffff15; }
+:root[data-theme="liquid-glass"] .bodo-floating-menu button.accent-soft-bg { background: var(--glass-choice); box-shadow: var(--glass-edge); }
+@media (min-width: 768px) and (max-width: 980px) {
+  :root[data-theme="liquid-glass"] .bodo-player { gap: 8px; padding-inline: 12px; }
+  :root[data-theme="liquid-glass"] .bodo-player > div:has(> .group) { width: 24%; }
+  :root[data-theme="liquid-glass"] .player-actions { gap: 0; }
+  :root[data-theme="liquid-glass"] .player-transport > div:first-child { gap: 3px; }
+}
+

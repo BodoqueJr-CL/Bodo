@@ -1,9 +1,14 @@
 <script lang="ts">
+  import GlassAction from "../GlassAction.svelte";
+  import { glassTabs } from "../../services/glassMotion";
   import { Check, Headphones, RefreshCw, RotateCcw } from "@lucide/svelte";
   import type { TranslationKey } from "../../i18n";
   import { t } from "../../i18n/i18n.svelte";
   import {
     isOutputSelectionSupported,
+    canRequestAudioDeviceAccess,
+    discoverAudioOutput,
+    hasOutputPicker,
     listAudioOutputDevices,
     subscribeAudioDeviceChanges,
     type AudioOutputDevice,
@@ -14,9 +19,7 @@
     EQ_PRESETS,
     type AudioQuality,
     type EqPreset,
-    type VisualizerStyle,
   } from "../../types/music";
-  import AudioVisualizer from "../AudioVisualizer.svelte";
   import SmoothSlider from "../SmoothSlider.svelte";
   import SettingCard from "./SettingCard.svelte";
   import SettingsToggle from "./SettingsToggle.svelte";
@@ -62,11 +65,20 @@
     }
   }
 
-  const VISUALIZER_OPTIONS: { id: VisualizerStyle; labelKey: TranslationKey }[] = [
-    { id: "bars", labelKey: "visualizer.styleBars" },
-    { id: "mirror", labelKey: "visualizer.styleMirror" },
-    { id: "wave", labelKey: "visualizer.styleWave" },
-  ];
+  async function discoverDevices() {
+    loadingOutputs = true;
+    try {
+      const device = await discoverAudioOutput();
+      await refreshOutputDevices();
+      if (device) await pickOutputDevice(device);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      player.showToast(t("audio.outputAccessError"), "info");
+    } finally {
+      loadingOutputs = false;
+    }
+  }
+
 
   const QUALITY_OPTIONS: {
     id: AudioQuality;
@@ -163,8 +175,9 @@
       {const active = $derived(player.settings.audioQuality === opt.id)}
       <button
         type="button"
+        aria-pressed={active}
         onclick={() => player.updateSettings({ audioQuality: opt.id })}
-        class="flex flex-col items-start rounded-xl px-4 py-3 text-left ring-1 transition-all duration-200 {active
+        class="glass-tile flex flex-col items-start rounded-xl px-4 py-3 text-left ring-1 transition-all duration-200 {active
           ? 'accent-soft-bg ring-[var(--sc-accent)]/60 text-white'
           : 'bg-white/[0.02] ring-white/[0.06] text-zinc-300 hover:bg-white/[0.05]'}"
       >
@@ -271,6 +284,9 @@
         </g>
       {/each}
     </svg>
+    <div aria-hidden="true" class="flex justify-between px-1 text-[10px] font-medium text-zinc-400">
+      {#each EQ_BAND_LABELS as band (band)}<span>{band}</span>{/each}
+    </div>
   </div>
 
   <div
@@ -278,11 +294,12 @@
       ? 'opacity-100'
       : 'opacity-50'}"
   >
-    <div class="mb-4 flex flex-wrap items-center gap-1.5">
+    <div {@attach glassTabs} class="mb-4 flex flex-wrap items-center gap-1.5">
       {#each EQ_PRESET_LABELS as preset (preset.id)}
         {const active = $derived(player.settings.eqPreset === preset.id)}
         <button
           type="button"
+          aria-pressed={active}
           onclick={() => handlePresetClick(preset.id)}
           class="rounded-full px-3 py-1 text-[11.5px] font-semibold transition {active
             ? 'bg-accent text-white'
@@ -331,7 +348,6 @@
     </div>
   </div>
 </SettingCard>
-
 <SettingCard title={t("settings.playbackTitle")}>
   <div class="divide-y divide-white/[0.06]">
     <div class="pb-3">
@@ -419,11 +435,12 @@
           {t("settings.speedDesc")}
         </p>
       </div>
-      <div class="flex items-center gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
+      <div {@attach glassTabs} class="flex items-center gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
         {#each [0.75, 1, 1.25, 1.5] as rate (rate)}
           {const active = $derived(player.settings.playbackRate === rate)}
           <button
             type="button"
+            aria-pressed={active}
             onclick={() => player.updateSettings({ playbackRate: rate })}
             class="rounded-full px-3 py-1 text-[12px] font-semibold transition {active
               ? 'bg-accent text-white'
@@ -441,12 +458,15 @@
   {#if outputSupported}
     <button
       type="button"
+      disabled={loadingOutputs}
+      aria-busy={loadingOutputs}
       onclick={() => void refreshOutputDevices()}
       aria-label={t("audio.outputRefresh")}
       class="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-3 py-1 text-[11.5px] font-semibold text-zinc-200 transition hover:bg-white/[0.12]"
     >
-      <RefreshCw class="h-3.5 w-3.5 {loadingOutputs ? 'animate-spin' : ''}" />
-      {t("audio.outputRefresh")}
+      <GlassAction busy={loadingOutputs} label={t("audio.outputRefresh")}>
+        <RefreshCw class="h-3.5 w-3.5 {loadingOutputs ? 'animate-spin' : ''}" />
+      </GlassAction>
     </button>
   {/if}
 {/snippet}
@@ -465,8 +485,9 @@
         {const active = $derived((player.settings.audioOutputDeviceId || "default") === dev.deviceId)}
         <button
           type="button"
+          aria-pressed={active}
           onclick={() => void pickOutputDevice(dev)}
-          class="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left ring-1 transition {active
+          class="glass-tile flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left ring-1 transition {active
             ? 'accent-soft-bg ring-[var(--sc-accent)]/60 text-white'
             : 'bg-white/[0.02] ring-white/[0.06] text-zinc-300 hover:bg-white/[0.06] hover:text-white'}"
         >
@@ -480,48 +501,10 @@
         </button>
       {/each}
     </div>
+    {#if hasOutputPicker() || canRequestAudioDeviceAccess()}
+      <button type="button" disabled={loadingOutputs} onclick={() => void discoverDevices()} class="text-accent-soft mt-3 rounded-lg px-2 py-1.5 text-left text-[12px] font-semibold hover:bg-white/[0.06] disabled:opacity-50">
+        {t(hasOutputPicker() ? "audio.outputChoose" : "audio.outputAllowMicrophone")}
+      </button>
+    {/if}
   {/if}
-</SettingCard>
-
-{#snippet visRight()}
-  <SettingsToggle
-    checked={player.settings.visualizerEnabled}
-    onChange={(v) => player.updateSettings({ visualizerEnabled: v })}
-  />
-{/snippet}
-<SettingCard
-  title={t("visualizer.title")}
-  subtitle={t("visualizer.subtitle")}
-  right={visRight}
->
-  <div class="flex flex-col gap-3">
-    <div class="overflow-hidden rounded-xl bg-black/30 px-3 py-3 ring-1 ring-white/[0.06]">
-      <div class="mb-1.5 flex items-center justify-between text-[11px] text-zinc-400">
-        <span>{t("visualizer.livePreview")}</span>
-        <div class="flex items-center gap-1 rounded-full bg-white/[0.05] p-0.5">
-          {#each VISUALIZER_OPTIONS as opt (opt.id)}
-            {const active = $derived((player.settings.visualizerStyle || "bars") === opt.id)}
-            <button
-              type="button"
-              onclick={() => player.updateSettings({ visualizerStyle: opt.id })}
-              class="rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold transition {active
-                ? 'bg-accent text-white'
-                : 'text-zinc-400 hover:text-white'}"
-            >
-              {t(opt.labelKey)}
-            </button>
-          {/each}
-        </div>
-      </div>
-      <AudioVisualizer
-        playing={player.isPlaying && player.settings.visualizerEnabled}
-        style={player.settings.visualizerStyle || "bars"}
-        height={56}
-        barCount={42}
-      />
-    </div>
-    <p class="text-[12px] text-zinc-400">
-      {t("visualizer.enableDesc")}
-    </p>
-  </div>
 </SettingCard>

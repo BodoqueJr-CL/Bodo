@@ -147,6 +147,7 @@ pub fn parse_local_audio_file(path: &Path, covers_dir: &Path) -> Result<TrackPay
     let mut title = fallback_title;
     let mut artist = fallback_artist;
     let mut album: Option<String> = None;
+    let mut genre: Option<String> = None;
     let mut duration_ms: u64 = 0;
     let mut artwork_url: Option<String> = None;
     let mut detected_type: Option<FileType> = None;
@@ -175,6 +176,10 @@ pub fn parse_local_audio_file(path: &Path, covers_dir: &Path) -> Result<TrackPay
             if let Some(al) = tag.album().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
                 album = Some(al);
             }
+            genre = tag
+                .genre()
+                .map(|text| text.trim().to_owned())
+                .filter(|text| !text.is_empty());
             if let Some(picture) = tag.pictures().first()
                 && fs::create_dir_all(covers_dir).is_ok() {
                     let ext = extension_for_mime(picture.mime_type());
@@ -203,6 +208,7 @@ pub fn parse_local_audio_file(path: &Path, covers_dir: &Path) -> Result<TrackPay
         title,
         artist,
         album,
+        genre,
         artist_verified: false,
         artwork_url,
         duration_ms,

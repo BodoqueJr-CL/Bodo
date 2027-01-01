@@ -43,7 +43,7 @@ export const createDiscoverySlice: StateCreator<
   personalizedResults: null,
   isLoadingPersonalized: false,
 
-  openArtistProfile: async (artist: ArtistSummary) => {
+  openArtistProfile: async (artist: ArtistSummary, catalogTracks) => {
     const token = ++artistRequestToken;
     set({
       activeView: "artist",
@@ -53,12 +53,15 @@ export const createDiscoverySlice: StateCreator<
         description: null,
         bannerUrl: null,
         topTracks: [],
-        tracks: [],
+        tracks: catalogTracks ?? [],
         playlists: [],
       },
-      isLoadingArtist: true,
+      isLoadingArtist: !catalogTracks,
       artistError: null,
     });
+    // YouTube results already have playable credits. Their channel IDs must
+    // never be resolved as SoundCloud user IDs.
+    if (catalogTracks) return;
     try {
       const profile = await getArtistProfile({
         artistId: artist.id,
@@ -67,7 +70,7 @@ export const createDiscoverySlice: StateCreator<
       });
       if (token !== artistRequestToken) return;
       set({
-        activeArtistProfile: profile,
+        activeArtistProfile: { ...profile, artist: { ...profile.artist, name: artist.name } },
         isLoadingArtist: false,
         artistError: null,
       });

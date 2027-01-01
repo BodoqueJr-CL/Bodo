@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glassThumb } from "../services/glassMotion";
   interface Props {
     value: number;
     min?: number;
@@ -8,6 +9,7 @@
     fillColor?: string;
     hideThumbUntilHover?: boolean;
     allowWheel?: boolean;
+    commitOnRelease?: boolean;
     ariaLabel: string;
     formatTooltip?: (val: number) => string;
     onChange: (value: number) => void;
@@ -23,6 +25,7 @@
     fillColor = "var(--sc-accent)",
     hideThumbUntilHover = false,
     allowWheel = false,
+    commitOnRelease = false,
     ariaLabel,
     formatTooltip,
     onChange,
@@ -36,8 +39,11 @@
 
   let range = $derived(max - min);
   let safeRatio = $derived(
-    range > 0 ? Math.max(0, Math.min(1, (value - min) / range)) : 0,
+    commitOnRelease && isDragging && hoverRatio !== null
+      ? hoverRatio
+      : range > 0 ? Math.max(0, Math.min(1, (value - min) / range)) : 0,
   );
+  let displayedValue = $derived(commitOnRelease && isDragging ? min + safeRatio * range : value);
   let showThumb = $derived(
     !disabled && (!hideThumbUntilHover || isHovered || isDragging),
   );
@@ -68,31 +74,41 @@
   }
 
   function handlePointerDown(e: PointerEvent) {
-    if (disabled) return;
+    if (disabled || !e.isPrimary || e.button !== 0) return;
     e.preventDefault();
     try {
       (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
     } catch {
-      // Ignore capture errors on synthetic or ended pointers.
+      // No pointerup is guaranteed outside the track. Treat this as a tap.
+      onChange(computeValueFromClientX(e.clientX).val);
+      return;
     }
     isDragging = true;
     const { val, ratio } = computeValueFromClientX(e.clientX);
     hoverRatio = ratio;
-    onChange(val);
+    if (!commitOnRelease) onChange(val);
   }
 
   function handlePointerMove(e: PointerEvent) {
-    if (disabled) return;
+    if (disabled || !e.isPrimary) return;
     const { val, ratio } = computeValueFromClientX(e.clientX);
     hoverRatio = ratio;
-    if (isDragging) {
+    if (isDragging && !commitOnRelease) {
       onChange(val);
     }
   }
 
   function handlePointerUp(e: PointerEvent) {
-    if (!isDragging) return;
+    if (!isDragging || !e.isPrimary) return;
     isDragging = false;
+    // A long scrub should issue one media seek, even on high-rate touchscreens.
+    if (commitOnRelease && !disabled && e.type === "pointerup") {
+      onChange(computeValueFromClientX(e.clientX).val);
+    }
+    if (e.pointerType === "touch") {
+      isHovered = false;
+      hoverRatio = null;
+    }
     try {
       (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
     } catch {
@@ -101,7 +117,7 @@
   }
 
   function handleWheel(e: WheelEvent) {
-    if (!allowWheel || disabled) return;
+    if (!allowWheel || disabled || !e.deltaY) return;
     e.preventDefault();
     const rawDelta = (e.deltaY < 0 ? 1 : -1) * Math.max(step, range * 0.04);
     onChange(snapValue(value + rawDelta));
@@ -136,11 +152,15 @@
 <div
   bind:this={trackEl}
   role="slider"
+  {@attach glassThumb}
+  data-fraction={safeRatio}
+  style:--glass-fill={fillColor}
   tabindex={disabled ? -1 : 0}
   aria-label={ariaLabel}
   aria-valuemin={min}
   aria-valuemax={max}
-  aria-valuenow={value}
+  aria-valuenow={displayedValue}
+  aria-valuetext={formatTooltip?.(displayedValue)}
   aria-disabled={disabled}
   onpointerdown={handlePointerDown}
   onpointermove={handlePointerMove}
@@ -168,7 +188,7 @@
   {/if}
 
   <div
-    class="relative w-full overflow-hidden rounded-full bg-white/[0.15] transition-[height] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] {isHovered || isDragging
+    class="slider-rail relative w-full overflow-hidden rounded-full bg-white/[0.15] transition-[height] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] {isHovered || isDragging
       ? 'h-[6px]'
       : 'h-[4px]'}"
   >
@@ -187,6 +207,6 @@
           ? 'opacity-100 scale-110'
           : 'opacity-100 scale-100'
       : 'opacity-0 scale-50'}"
-    style="left: {safeRatio * 100}%;"
+    style:left="var(--knob-x, {safeRatio * 100}%)"
   ></span>
 </div>

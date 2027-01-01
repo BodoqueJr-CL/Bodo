@@ -1,4 +1,8 @@
 <script lang="ts">
+  import { glassSurface } from "../services/glassSurfaces";
+  import GlassAction from "./GlassAction.svelte";
+  import { glassTabs } from "../services/glassMotion";
+  import LiquidLens from "./LiquidLens.svelte";
   import {
     FolderOpen,
     FolderPlus,
@@ -10,11 +14,9 @@
     Play,
     Plus,
     Search,
-    User,
   } from "@lucide/svelte";
   import { formatTrackCount, t } from "../i18n/i18n.svelte";
   import {
-    formatCompactNumber,
     isImportableUrl,
     pickLocalAudioFiles,
     pickLocalAudioFolder,
@@ -29,14 +31,54 @@
   import SettingsView from "./SettingsView.svelte";
   import StatsView from "./StatsView.svelte";
   import TrackTable from "./TrackTable.svelte";
-  import VerifiedBadge from "./VerifiedBadge.svelte";
+  import SearchArtists from "./SearchArtists.svelte";
+  import { discoveryResults } from "../services/discoveryResults.svelte";
+  import { searchArtists } from "../utils/searchArtists";
+  import YouTubeDiscoveryResults from "./YouTubeDiscoveryResults.svelte";
 
   type SearchFilterTab = "all" | "artists" | "tracks" | "playlists";
   let searchTab = $state<SearchFilterTab>("all");
   let localFilter = $state("");
+  let homeGenre = $state.raw<import("svelte").ComponentProps<typeof HomeView>["selectedGenre"]>(null);
+  let scrollArea: HTMLDivElement;
+  let previousView = "";
+  let artistFromSearch = $state(false);
+  let searchScroll = 0;
+  const discovery = discoveryResults(() => player.submittedSearchQuery);
+  const artists = $derived.by(() => {
+    if (searchTab === "tracks" || searchTab === "playlists") return [];
+    const hits = searchArtists(player.submittedSearchQuery, discovery.results, player.searchResults);
+    return hits.slice(0, searchTab === "artists" ? 12 : 4);
+  });
+  const showSongs = $derived(searchTab === "all" || searchTab === "tracks");
+  const showPlaylists = $derived(searchTab === "all" || searchTab === "playlists");
+
+  // Keep the current search and its scroll position when returning from a profile.
+  $effect.pre(() => {
+    const view = player.activeView;
+    if (view === "search") {
+      void player.submittedSearchQuery;
+      void searchTab;
+    }
+    if (view === "artist" && previousView !== "artist") {
+      artistFromSearch = previousView === "search";
+      if (artistFromSearch) searchScroll = scrollArea?.scrollTop ?? 0;
+    }
+    const restore = view === "search" && previousView === "artist" && artistFromSearch;
+    previousView = view;
+    const frame = requestAnimationFrame(() => {
+      if (scrollArea) scrollArea.scrollTop = restore ? searchScroll : 0;
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
+  $effect(() => {
+    void player.submittedSearchQuery;
+    searchTab = "all";
+  });
 
   const searchLibMatches = $derived.by(() => {
-    const q = player.searchQuery.trim().toLowerCase();
+    const q = player.submittedSearchQuery.toLowerCase();
     if (!q || isImportableUrl(q)) return { playlists: [], tracks: [] };
     const playlists = player.playlists.filter((p) =>
       p.name.toLowerCase().includes(q),
@@ -45,13 +87,25 @@
     const tracks = [...player.likedTracks, ...player.localTracks].filter((tr) => {
       if (seen.has(tr.id)) return false;
       const match =
-        tr.title.toLowerCase().includes(q) ||
-        tr.artist.toLowerCase().includes(q);
+        [tr.title, tr.artist, `${tr.artist} ${tr.title}`, `${tr.title} ${tr.artist}`]
+          .some((value) => value.toLowerCase().includes(q));
       if (match) seen.add(tr.id);
       return match;
     });
     return { playlists: playlists.slice(0, 5), tracks: tracks.slice(0, 6) };
   });
+
+  const hasLibrary = $derived((showSongs && searchLibMatches.tracks.length > 0)
+    || (showPlaylists && searchLibMatches.playlists.length > 0));
+  const hasResults = $derived(hasLibrary || artists.length > 0
+    || (showSongs && (discovery.results?.songs?.length || player.searchResults?.tracks.length))
+    || (showPlaylists && player.searchResults?.playlists.length));
+  const catalogError = $derived(searchTab !== "playlists" && discovery.results &&
+    (discovery.results.songs === null || (searchTab !== "tracks" && discovery.results.artists === null)));
+
+  const likedCovers = $derived(player.likedTracks.slice(0, 8)
+    .map(track => resolveThumbnailSrc(track.artworkUrl))
+    .filter((url): url is string => Boolean(url)).slice(0, 2));
 
   const selectedPlaylist = $derived(
     player.playlists.find((p) => p.id === player.selectedPlaylistId) ??
@@ -93,30 +147,32 @@
   data-liquid-panel="main"
   class="bodo-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
 >
-  <div class="bodo-main-scroll min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-5 md:py-4">
+  <div bind:this={scrollArea} class="bodo-main-scroll min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-5 md:py-4">
   {#key viewKey}
     <div class="animate-view-enter flex flex-col">
       <!-- VISTA INICIO -->
       {#if player.activeView === "home"}
-        <HomeView />
+        <HomeView bind:selectedGenre={homeGenre} />
       {/if}
 
       <!-- VISTA BUSCAR -->
       {#if player.activeView === "search"}
         <div class="flex flex-col gap-6 pb-8">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <h1 class="text-2xl font-bold tracking-tight text-white">
-              {player.searchQuery.trim()
-                ? t("main.searchResultsFor", { query: player.searchQuery.trim() })
+          <div {@attach glassSurface} class="glass-heading flex flex-wrap items-center justify-between gap-3">
+            <h1 class="min-w-0 max-w-full truncate text-2xl font-bold tracking-tight text-white" title={player.submittedSearchQuery}>
+              {player.submittedSearchQuery
+                ? t("main.searchResultsFor", { query: player.submittedSearchQuery })
                 : t("nav.search")}
             </h1>
 
-            {#if player.searchResults}
-              <div class="flex items-center gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
+            {#if player.submittedSearchQuery}
+              <div {@attach glassTabs} class="search-filters relative isolate flex flex-wrap items-center gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
+                <LiquidLens />
                 {#each (["all", "artists", "tracks", "playlists"] as SearchFilterTab[]) as tabId (tabId)}
                   {const active = $derived(searchTab === tabId)}
                   <button
                     type="button"
+                    aria-pressed={active}
                     onclick={() => (searchTab = tabId)}
                     class="rounded-full px-3 py-1 text-[12px] font-semibold transition {active
                       ? 'bg-accent text-white shadow'
@@ -155,16 +211,71 @@
             </div>
           {/if}
 
+          {#if searchTab === "artists" && discovery.loading && !artists.length}
+            <div class="skeleton-shimmer h-20 rounded-2xl" role="status"><span class="sr-only">{t("common.loading")}</span></div>
+          {/if}
+          <SearchArtists {artists} />
+
+          {#if hasLibrary}
+            <section>
+              <h2 class="mb-3 text-[17px] font-bold text-white">
+                {t("search.inYourLibrary")}
+              </h2>
+              {#if showPlaylists && searchLibMatches.playlists.length > 0}
+                <div class="mb-3 flex flex-wrap gap-2">
+                  {#each searchLibMatches.playlists as pl (pl.id)}
+                    {const art = $derived(resolveThumbnailSrc(pl.artworkUrl))}
+                    <button
+                      type="button"
+                      onclick={() => player.openPlaylist(pl.id)}
+                      class="bodo-surface-card flex items-center gap-2.5 rounded-xl pr-3.5 ring-1 ring-white/[0.06] transition hover:bg-white/[0.09]"
+                    >
+                      <div class="flex h-10 w-10 items-center justify-center overflow-hidden rounded-l-xl bg-zinc-800">
+                        {#if art}
+                          <img src={art} alt={pl.name} class="h-full w-full object-cover" />
+                        {:else}
+                          <ListMusic class="h-4 w-4 text-zinc-500" />
+                        {/if}
+                      </div>
+                      <span class="max-w-[180px] truncate text-[12.5px] font-semibold text-white">
+                        {pl.name}
+                      </span>
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+              {#if showSongs && searchLibMatches.tracks.length > 0}
+                <TrackTable
+                  tracks={searchLibMatches.tracks}
+                  enableContextMenu
+                  onPlayTrack={(track) =>
+                    player.playTrack(track, searchLibMatches.tracks)}
+                />
+              {/if}
+            </section>
+          {/if}
+
+          {#if player.submittedSearchQuery && showSongs && (discovery.loading || discovery.results?.songs?.length)}
+            <YouTubeDiscoveryResults {discovery} heading="YouTube Music" />
+          {/if}
+          {#if catalogError}
+            <div class="bodo-surface-card flex items-center justify-between gap-3 rounded-xl p-3 text-[13px] text-zinc-200" role="status">
+              <span>{t(hasResults ? "home.youtubePartial" : "home.youtubeError")}</span>
+              <button type="button" class="shrink-0 rounded-full bg-white/10 px-3 py-1.5 hover:bg-white/20" onclick={discovery.refresh}>{t("main.retry")}</button>
+            </div>
+          {/if}
+
           {#if player.isSearching}
-            <div class="flex flex-col items-center justify-center gap-3 py-16 text-zinc-400">
+            <div class="flex flex-col items-center justify-center gap-2 py-4 text-zinc-400">
               <Loader2 class="text-accent h-7 w-7 animate-spin" />
               <p class="text-[13px]">{t("main.searchingSoundCloud")}</p>
             </div>
           {:else if player.searchError}
             <div class="rounded-xl border border-red-500/25 bg-red-500/10 px-4 py-3 text-[13px] text-red-200">
               {player.searchError}
+              <button type="button" class="ml-2 font-semibold underline" onclick={() => void player.runSearch(player.submittedSearchQuery)}>{t("main.retry")}</button>
             </div>
-          {:else if !player.searchResults}
+          {:else if !player.submittedSearchQuery && !isImportableUrl(player.searchQuery)}
             <div class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/[0.1] bg-white/[0.02] py-16 text-center">
               <Search class="mb-3 h-9 w-9 text-zinc-600" />
               <p class="text-[14px] font-semibold text-zinc-200">
@@ -174,86 +285,10 @@
                 {t("main.searchEmptyBody")}
               </p>
             </div>
-          {:else}
+          {:else if player.searchResults && player.submittedSearchQuery}
             {const results = $derived(player.searchResults)}
-            {const artistList = $derived(results.artists ?? [])}
 
-            {#if searchTab === "all" && (searchLibMatches.playlists.length > 0 || searchLibMatches.tracks.length > 0)}
-              <section>
-                <h2 class="mb-3 text-[17px] font-bold text-white">
-                  {t("search.inYourLibrary")}
-                </h2>
-                {#if searchLibMatches.playlists.length > 0}
-                  <div class="mb-3 flex flex-wrap gap-2">
-                    {#each searchLibMatches.playlists as pl (pl.id)}
-                      {const art = $derived(resolveThumbnailSrc(pl.artworkUrl))}
-                      <button
-                        type="button"
-                        onclick={() => player.openPlaylist(pl.id)}
-                        class="bodo-surface-card flex items-center gap-2.5 rounded-xl pr-3.5 ring-1 ring-white/[0.06] transition hover:bg-white/[0.09]"
-                      >
-                        <div class="flex h-10 w-10 items-center justify-center overflow-hidden rounded-l-xl bg-zinc-800">
-                          {#if art}
-                            <img src={art} alt={pl.name} class="h-full w-full object-cover" />
-                          {:else}
-                            <ListMusic class="h-4 w-4 text-zinc-500" />
-                          {/if}
-                        </div>
-                        <span class="max-w-[180px] truncate text-[12.5px] font-semibold text-white">
-                          {pl.name}
-                        </span>
-                      </button>
-                    {/each}
-                  </div>
-                {/if}
-                {#if searchLibMatches.tracks.length > 0}
-                  <TrackTable
-                    tracks={searchLibMatches.tracks}
-                    onPlayTrack={(track) =>
-                      player.playTrack(track, searchLibMatches.tracks)}
-                  />
-                {/if}
-              </section>
-            {/if}
-
-            {#if (searchTab === "all" || searchTab === "artists") && artistList.length > 0}
-              <section>
-                <h2 class="mb-3 text-[17px] font-bold text-white">
-                  {t("search.artists")}
-                </h2>
-                <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
-                  {#each artistList.slice(0, searchTab === "artists" ? 12 : 6) as artist (artist.id)}
-                    {const avatar = $derived(resolveThumbnailSrc(artist.avatarUrl))}
-                    <button
-                      type="button"
-                      onclick={() => void player.openArtistProfile(artist)}
-                      class="bodo-playlist-card group flex flex-col items-center rounded-2xl p-3 text-center transition hover:-translate-y-0.5 hover:bg-white/[0.05]"
-                    >
-                      <div class="flex aspect-square w-full max-w-[116px] items-center justify-center overflow-hidden rounded-full bg-zinc-800 shadow-lg ring-1 ring-white/[0.08]">
-                        {#if avatar}
-                          <img src={avatar} alt={artist.name} loading="lazy" class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105" />
-                        {:else}
-                          <User class="h-9 w-9 text-zinc-500" />
-                        {/if}
-                      </div>
-                      <p class="mt-2.5 flex max-w-full items-center gap-1 text-[13px] font-semibold text-zinc-100 group-hover:text-white">
-                        <span class="truncate">{artist.name}</span>
-                        {#if artist.verified}
-                          <VerifiedBadge class="h-3 w-3 shrink-0" />
-                        {/if}
-                      </p>
-                      {#if artist.followersCount}
-                        <p class="mt-0.5 text-[11px] text-zinc-500">
-                          {t("artist.followers", { count: formatCompactNumber(artist.followersCount) })}
-                        </p>
-                      {/if}
-                    </button>
-                  {/each}
-                </div>
-              </section>
-            {/if}
-
-            {#if (searchTab === "all" || searchTab === "playlists") && results.playlists.length > 0}
+            {#if showPlaylists && results.playlists.length > 0}
               <section>
                 <h2 class="mb-3 sm:mb-4 text-[17px] font-bold text-white">
                   {t("common.playlists")}
@@ -271,21 +306,22 @@
               </section>
             {/if}
 
-            {#if (searchTab === "all" || searchTab === "tracks") && results.tracks.length > 0}
+            {#if showSongs && results.tracks.length > 0}
               <section>
                 <h2 class="mb-3 text-[17px] font-bold text-white">
-                  {t("main.songs")}
+                  SoundCloud · {t("main.songs")}
                 </h2>
                 <TrackTable
                   tracks={results.tracks}
+                  enableContextMenu
                   onPlayTrack={(track) => player.playTrack(track, results.tracks)}
                 />
               </section>
             {/if}
 
-            {#if results.tracks.length === 0 && results.playlists.length === 0 && artistList.length === 0}
-              <p class="py-12 text-center text-[13.5px] text-zinc-400">
-                {t("main.noSearchResults", { query: player.searchQuery })}
+            {#if !hasResults && !catalogError && (searchTab === "playlists" || !discovery.loading)}
+              <p class="rounded-2xl border border-dashed border-white/10 px-5 py-10 text-center text-sm text-zinc-400" role="status">
+                {t("main.noSearchResults", { query: player.submittedSearchQuery })}
               </p>
             {/if}
           {/if}
@@ -295,7 +331,7 @@
       <!-- VISTA TU BIBLIOTECA -->
       {#if player.activeView === "library"}
         <div class="flex flex-col gap-6 pb-8">
-          <div class="flex flex-wrap items-center justify-between gap-3">
+          <div {@attach glassSurface} class="glass-heading library-heading flex flex-wrap items-center justify-between gap-3">
             <div>
               <h1 class="text-2xl font-bold tracking-tight text-white">
                 {t("nav.library")}
@@ -329,25 +365,28 @@
                 </button>
                 <button
                   type="button"
+                  aria-busy={player.isImportingLocal}
                   disabled={player.isImportingLocal}
                   onclick={() => void handleImportLocalFiles()}
                   class="bg-accent accent-shadow inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-bold text-white transition active:scale-[0.97] disabled:opacity-50"
                 >
-                  {#if player.isImportingLocal}
-                    <Loader2 class="h-4 w-4 animate-spin" />
-                  {:else}
-                    <FolderPlus class="h-4 w-4" />
-                  {/if}
-                  {t("main.files")}
+                  <GlassAction busy={player.isImportingLocal} label={t("main.files")}>
+                    {#if player.isImportingLocal}
+                      <Loader2 class="h-4 w-4 animate-spin" />
+                    {:else}
+                      <FolderPlus class="h-4 w-4" />
+                    {/if}
+                  </GlassAction>
                 </button>
               {/if}
             </div>
           </div>
 
           <!-- Tabs de biblioteca -->
-          <div class="flex w-fit items-center gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
+          <div {@attach glassTabs} class="flex w-fit items-center gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
             <button
               type="button"
+              aria-pressed={player.libraryTab === "playlists"}
               onclick={() => player.setLibraryTab("playlists")}
               class="rounded-full px-4 py-1.5 text-[12.5px] font-semibold transition-all {player.libraryTab ===
               'playlists'
@@ -358,6 +397,7 @@
             </button>
             <button
               type="button"
+              aria-pressed={player.libraryTab === "local"}
               onclick={() => player.setLibraryTab("local")}
               class="rounded-full px-4 py-1.5 text-[12.5px] font-semibold transition-all {player.libraryTab ===
               'local'
@@ -526,14 +566,19 @@
       {#if player.activeView === "liked"}
         <div class="flex flex-col gap-6 pb-8">
           <div
-            class="bodo-surface-card relative flex flex-col sm:flex-row items-center sm:items-end text-center sm:text-left gap-4 sm:gap-5 overflow-hidden rounded-2xl p-5 sm:p-6 ring-1 ring-white/[0.06]"
-            style="background: linear-gradient(135deg, rgba(var(--sc-accent-rgb), 0.34) 0%, color-mix(in srgb, var(--bodo-surface) 78%, rgba(var(--sc-accent-rgb), 0.16)) 52%, var(--bodo-surface) 100%);"
+            {@attach glassSurface} class="bodo-surface-card collection-hero liked-hero relative flex flex-col sm:flex-row items-center sm:items-end text-center sm:text-left gap-4 sm:gap-5 overflow-hidden rounded-2xl p-5 sm:p-6 ring-1 ring-white/[0.06]"
+            style={player.settings.appTheme === "liquid-glass" ? undefined : "background: linear-gradient(135deg, rgba(var(--sc-accent-rgb), 0.34) 0%, color-mix(in srgb, var(--bodo-surface) 78%, rgba(var(--sc-accent-rgb), 0.16)) 52%, var(--bodo-surface) 100%);"}
           >
             <div
-              class="flex h-28 w-28 sm:h-36 sm:w-36 shrink-0 items-center justify-center rounded-xl text-white shadow-2xl"
+              class="liked-cover flex h-28 w-28 sm:h-36 sm:w-36 shrink-0 items-center justify-center rounded-xl text-white shadow-2xl"
               style="background: linear-gradient(135deg, var(--sc-accent) 0%, color-mix(in srgb, var(--sc-accent) 52%, #000000) 100%);"
             >
-              <Heart class="h-11 w-11 sm:h-14 sm:w-14 fill-current" />
+              {#if player.settings.appTheme === "liquid-glass"}
+                {#each likedCovers as cover}
+                  <img class="liked-sleeve" src={cover} alt="" aria-hidden="true" />
+                {/each}
+              {/if}
+              <span class="liked-crystal"><Heart class="h-11 w-11 sm:h-14 sm:w-14 fill-current" /></span>
             </div>
             <div class="flex flex-col items-center sm:items-start gap-1.5 sm:gap-2">
               <span class="text-accent-soft text-[11px] font-bold tracking-[0.14em] uppercase">
@@ -585,7 +630,7 @@
 
       <!-- VISTA PERFIL DE ARTISTA -->
       {#if player.activeView === "artist"}
-        <ArtistView />
+        <ArtistView fromSearch={artistFromSearch} />
       {/if}
 
       <!-- VISTA ESTADÍSTICAS -->

@@ -21,6 +21,8 @@ describe("sync appearance conflict resolution", () => {
       accentColor: "#00d4ff",
       customBgColor: "#091018",
       glassBlur: 22,
+      visualizerStyle: "wave",
+      visualizerPlacement: "compact",
       appearanceUpdatedAt: 2000,
     };
     const stalePeerSettings: AppSettings = {
@@ -43,6 +45,8 @@ describe("sync appearance conflict resolution", () => {
     expect(merged.settings.accentColor).toBe("#00d4ff");
     expect(merged.settings.customBgColor).toBe("#091018");
     expect(merged.settings.glassBlur).toBe(22);
+    expect(merged.settings.visualizerStyle).toBe("wave");
+    expect(merged.settings.visualizerPlacement).toBe("compact");
     expect(merged.settings.appearanceUpdatedAt).toBe(2000);
   });
 
@@ -57,6 +61,8 @@ describe("sync appearance conflict resolution", () => {
       ...DEFAULT_SETTINGS,
       appTheme: "greenify",
       accentColor: "#1db954",
+      visualizerStyle: "mirror",
+      visualizerPlacement: "compact",
       appearanceUpdatedAt: 3000,
     };
 
@@ -69,6 +75,8 @@ describe("sync appearance conflict resolution", () => {
 
     expect(mergedNewer.settings.appTheme).toBe("greenify");
     expect(mergedNewer.settings.accentColor).toBe("#1db954");
+    expect(mergedNewer.settings.visualizerStyle).toBe("mirror");
+    expect(mergedNewer.settings.visualizerPlacement).toBe("compact");
     expect(mergedNewer.settings.appearanceUpdatedAt).toBe(3000);
 
     const staleIncoming = buildSyncPayload(

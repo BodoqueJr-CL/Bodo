@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glassSurface } from "../services/glassSurfaces";
   import {
     AlertCircle,
     AudioLines,
@@ -167,7 +168,7 @@
   >
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div
-      class="bodo-modal animate-modal-pop flex max-h-[88dvh] sm:max-h-[82vh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl shadow-2xl ring-1 ring-white/10"
+      {@attach glassSurface} class="bodo-modal animate-modal-pop flex max-h-[88dvh] sm:max-h-[82vh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl shadow-2xl ring-1 ring-white/10"
       onclick={(e) => e.stopPropagation()}
     >
       <!-- Cabecera -->
@@ -269,7 +270,7 @@
                   type="button"
                   disabled={Boolean(verifyingVideoId)}
                   onclick={() => void handleSelectCandidate(cand)}
-                  class="group flex w-full flex-col gap-1.5 rounded-xl px-2.5 py-2 text-left transition disabled:cursor-wait {blockedMsg
+                  class="glass-tile group flex w-full flex-col gap-1.5 rounded-xl px-2.5 py-2 text-left transition disabled:cursor-wait {blockedMsg
                     ? 'bg-red-500/[0.08] ring-1 ring-red-500/25'
                     : isPinnedActive
                       ? 'bg-emerald-500/[0.09] ring-1 ring-emerald-500/35'

@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { glassSurface, glassRows } from "../services/glassSurfaces";
+  import { mountFloatingMenu } from "../services/floatingPosition";
+  import GlassAction from "./GlassAction.svelte";
   import {
     BookmarkPlus,
     Check,
@@ -40,7 +43,13 @@
   let filterText = $state("");
   let sortMode = $state<PlaylistSortMode>("original");
   let sortMenuOpen = $state(false);
-  let sortMenuEl = $state<HTMLDivElement | null>(null);
+  let sortMenuEl = $state<HTMLDivElement>();
+  let sortButton = $state<HTMLButtonElement>();
+  $effect(() => {
+    if (sortMenuOpen && sortMenuEl && sortButton) {
+      return mountFloatingMenu(sortMenuEl, sortButton, "bottom", () => { sortMenuOpen = false; });
+    }
+  });
   let onlyDownloaded = $state(false);
 
   const sortOptions: { id: PlaylistSortMode; labelKey: "main.sortOriginal" | "main.sortTitle" | "main.sortArtist" | "main.sortDuration" | "main.sortPlays" }[] = [
@@ -108,25 +117,9 @@
   }
 </script>
 
-<svelte:document
-  onmousedown={(e) => {
-    if (sortMenuOpen && sortMenuEl && !sortMenuEl.contains(e.target as Node)) {
-      sortMenuOpen = false;
-    }
-  }}
-/>
-
-<svelte:window
-  onkeydown={(e) => {
-    if (sortMenuOpen && e.key === "Escape") {
-      sortMenuOpen = false;
-    }
-  }}
-/>
-
 <div class="flex flex-col gap-6 pb-8">
   <!-- Cabecera de playlist -->
-  <div class="bodo-surface-card relative flex flex-col sm:flex-row items-center sm:items-end text-center sm:text-left gap-4 sm:gap-6 overflow-hidden rounded-2xl p-4 sm:p-6 ring-1 ring-white/[0.06]">
+  <div {@attach glassSurface} class="bodo-surface-card collection-hero playlist-hero relative flex flex-col sm:flex-row items-center sm:items-end text-center sm:text-left gap-4 sm:gap-6 overflow-hidden rounded-2xl p-4 sm:p-6 ring-1 ring-white/[0.06]">
     {#if player.settings.ambientGlow && coverGlowArtCss}
       <div
         class="pointer-events-none absolute -inset-6 scale-110 bg-cover bg-center opacity-28 blur-3xl transition-opacity duration-500"
@@ -134,11 +127,11 @@
       ></div>
     {/if}
     <div
-      class="pointer-events-none absolute inset-0"
+      class="collection-scrim pointer-events-none absolute inset-0"
       style="background: linear-gradient(to top, color-mix(in srgb, var(--bodo-surface) 82%, transparent), color-mix(in srgb, var(--bodo-surface) 38%, transparent) 55%, transparent);"
     ></div>
 
-    <div class="relative z-10 flex h-36 w-36 sm:h-44 sm:w-44 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-zinc-800/80 shadow-2xl ring-1 ring-white/10">
+    <div class="cover-glass relative z-10 flex h-36 w-36 sm:h-44 sm:w-44 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-zinc-800/80 shadow-2xl ring-1 ring-white/10">
       {#if coverArt}
         <img
           src={coverArt}
@@ -191,7 +184,7 @@
         {/if}
       </div>
 
-      <div class="mt-2 flex flex-wrap items-center justify-center sm:justify-start gap-2">
+      <div class="collection-actions mt-2 flex flex-wrap items-center justify-center sm:justify-start gap-2">
         <button
           type="button"
           disabled={playlist.tracks.length === 0}
@@ -225,20 +218,22 @@
         {:else}
           <button
             type="button"
+            aria-busy={player.isImportingLocal}
             disabled={player.isImportingLocal}
             onclick={() => void handleAddLocalToPlaylist()}
             class="inline-flex items-center gap-1.5 rounded-full bg-white/[0.1] px-4 py-2 text-[12.5px] font-semibold text-zinc-100 backdrop-blur transition hover:bg-white/[0.16] disabled:opacity-60"
           >
-            {#if player.isImportingLocal}
-              <Loader2 class="h-3.5 w-3.5 animate-spin" />
-            {:else}
-              <FolderPlus class="h-3.5 w-3.5" />
-            {/if}
-            {t("main.localMusic")}
+            <GlassAction busy={player.isImportingLocal} label={t("main.localMusic")}>
+              {#if player.isImportingLocal}
+                <Loader2 class="h-3.5 w-3.5 animate-spin" />
+              {:else}
+                <FolderPlus class="h-3.5 w-3.5" />
+              {/if}
+            </GlassAction>
           </button>
 
           {#if playlist.tracks.some((tr) => !tr.isLocal)}
-            <div class="inline-flex items-center overflow-hidden rounded-full bg-white/[0.1] backdrop-blur">
+            <div class="split-download inline-flex items-center overflow-hidden rounded-full bg-white/[0.1] backdrop-blur">
               <button
                 type="button"
                 disabled={Boolean(player.downloadProgress?.active)}
@@ -311,7 +306,7 @@
 
   <!-- Filtro, ordenamiento y pista sobre reordenar -->
   {#if playlist.tracks.length > 0}
-    <div class="flex flex-wrap items-center justify-between gap-2.5">
+    <div class="collection-tools flex flex-wrap items-center justify-between gap-2.5">
       <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
         <div class="relative w-full sm:w-64">
           <Search class="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
@@ -333,9 +328,10 @@
           {/if}
         </div>
 
-        <div bind:this={sortMenuEl} class="relative">
+        <div class="relative">
           <button
             type="button"
+            bind:this={sortButton}
             aria-haspopup="listbox"
             aria-expanded={sortMenuOpen}
             aria-label={t("main.sortLabel")}
@@ -352,9 +348,11 @@
 
           {#if sortMenuOpen}
             <div
+              bind:this={sortMenuEl}
+              popover="manual"
               role="listbox"
               aria-label={t("main.sortLabel")}
-              class="bodo-modal animate-menu-pop absolute top-full left-0 z-40 mt-2 w-48 overflow-hidden rounded-2xl border border-white/[0.12] p-1.5 shadow-2xl"
+              {@attach glassSurface} {@attach glassRows} class="bodo-floating-menu anchored-menu animate-menu-pop w-48 rounded-2xl border border-white/[0.12] p-1.5 shadow-2xl"
             >
               {#each sortOptions as opt (opt.id)}
                 {const selected = $derived(sortMode === opt.id)}
@@ -363,6 +361,7 @@
                   role="option"
                   aria-selected={selected}
                   onclick={() => {
+                    sortButton?.focus({ preventScroll: true });
                     sortMode = opt.id;
                     sortMenuOpen = false;
                   }}

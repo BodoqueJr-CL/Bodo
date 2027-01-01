@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { glassSurface, glassRows } from "../services/glassSurfaces";
   import { Check, Moon, X } from "@lucide/svelte";
   import { t } from "../i18n/i18n.svelte";
   import { player } from "../stores/player.svelte";
   import { formatCountdown } from "../stores/storeHelpers";
+  import { mountFloatingMenu } from "../services/floatingPosition";
 
   const PRESET_MINUTES = [15, 30, 45, 60];
 
@@ -14,14 +16,20 @@
   let { placement = "top", compact = false }: Props = $props();
 
   let open = $state(false);
-  let rootEl = $state<HTMLDivElement | null>(null);
+  let triggerEl = $state<HTMLButtonElement | null>(null);
+  let menuEl = $state<HTMLDivElement | null>(null);
+
+  $effect(() => {
+    if (!open || !menuEl || !triggerEl) return;
+    return mountFloatingMenu(menuEl, triggerEl, placement, () => { open = false; });
+  });
 
   const isActive = $derived(player.sleepTimer.mode !== "off");
   const badgeText = $derived(
     player.sleepTimer.mode === "duration"
       ? formatCountdown(player.sleepTimer.remainingSec)
       : player.sleepTimer.mode === "end_of_track"
-        ? "1×"
+        ? "1♪"
         : null,
   );
   const titleText = $derived(
@@ -35,26 +43,15 @@
   );
 </script>
 
-<svelte:document
-  onmousedown={(e) => {
-    if (open && rootEl && !rootEl.contains(e.target as Node)) {
-      open = false;
-    }
-  }}
-/>
-
-<svelte:window
-  onkeydown={(e) => {
-    if (open && e.key === "Escape") open = false;
-  }}
-/>
-
-<div bind:this={rootEl} class="relative inline-flex">
+<div class="relative inline-flex">
   <button
+    bind:this={triggerEl}
     type="button"
     onclick={() => (open = !open)}
     title={titleText}
-    aria-label={t("sleepTimer.title")}
+    aria-label={titleText}
+    aria-expanded={open}
+    aria-haspopup="dialog"
     class="inline-flex items-center justify-center gap-1 transition {compact
       ? isActive
         ? 'h-9 min-w-9 rounded-full px-2 text-accent'
@@ -74,10 +71,12 @@
   {#if open}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div
-      class="bodo-modal animate-menu-pop absolute right-0 z-50 w-56 overflow-hidden rounded-2xl border border-white/[0.12] p-1.5 shadow-2xl {placement ===
-      'top'
-        ? 'bottom-full mb-2.5'
-        : 'top-full mt-2'}"
+      bind:this={menuEl}
+      popover="manual"
+      role="dialog"
+      tabindex="-1"
+      aria-label={t("sleepTimer.title")}
+      {@attach glassSurface} {@attach glassRows} class="bodo-floating-menu sleep-menu animate-menu-pop rounded-2xl p-1.5"
       onclick={(e) => e.stopPropagation()}
     >
       <div class="flex items-center justify-between px-2.5 py-1.5">
@@ -156,3 +155,7 @@
     </div>
   {/if}
 </div>
+
+<style>
+  .sleep-menu { position: fixed; inset: auto; margin: 0; width: min(14rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow-y: auto; }
+</style>

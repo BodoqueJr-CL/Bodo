@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -140,6 +140,21 @@ pub struct YouTubeSearchCandidate {
     pub source_kind: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YouTubeArtist {
+    id: String,
+    name: String,
+    thumbnail_url: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YouTubeDiscovery {
+    songs: Option<Vec<YouTubeSearchCandidate>>,
+    artists: Option<Vec<YouTubeArtist>>,
+}
+
 pub fn fold_accents(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars().flat_map(|c| c.to_lowercase()) {
@@ -269,8 +284,12 @@ fn merge_candidates(
         .collect()
 }
 
-async fn search_ytmusic_songs(client: &Client, query: &str) -> Vec<YouTubeSearchCandidate> {
-    let body = json!({
+async fn request_ytmusic_search(
+    client: &Client,
+    query: &str,
+    songs_only: bool,
+) -> Result<Value, reqwest::Error> {
+    let mut body = json!({
         "context": {
             "client": {
                 "clientName": "WEB_REMIX",
@@ -279,11 +298,13 @@ async fn search_ytmusic_songs(client: &Client, query: &str) -> Vec<YouTubeSearch
                 "gl": "US"
             }
         },
-        "query": query,
-        "params": "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
+        "query": query
     });
+    if songs_only {
+        body["params"] = json!("EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D");
+    }
 
-    let Ok(resp) = client
+    client
         .post("https://music.youtube.com/youtubei/v1/search?prettyPrint=false")
         .header("Origin", "https://music.youtube.com")
         .header("Referer", "https://music.youtube.com/")
@@ -292,32 +313,29 @@ async fn search_ytmusic_songs(client: &Client, query: &str) -> Vec<YouTubeSearch
         .timeout(Duration::from_secs(8))
         .json(&body)
         .send()
+        .await?
+        .error_for_status()?
+        .json()
         .await
-    else {
-        return Vec::new();
-    };
+}
 
-    if !resp.status().is_success() {
-        return Vec::new();
-    }
+async fn search_ytmusic_songs(client: &Client, query: &str) -> Vec<YouTubeSearchCandidate> {
+    request_ytmusic_search(client, query, true)
+        .await
+        .map(|data| parse_ytmusic_search_json(&data))
+        .unwrap_or_default()
+}
 
-    let Ok(data) = resp.json::<Value>().await else {
-        return Vec::new();
-    };
-
-    parse_ytmusic_search_json(&data)
+fn music_sections(data: &Value) -> &[Value] {
+    data.pointer("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
+        .or_else(|| data.pointer("/contents/sectionListRenderer/contents"))
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
 }
 
 pub fn parse_ytmusic_search_json(data: &Value) -> Vec<YouTubeSearchCandidate> {
-    let Some(sections) = data
-        .pointer("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
-        .and_then(Value::as_array)
-    else {
-        return Vec::new();
-    };
-
     let mut out = Vec::new();
-    for section in sections {
+    for section in music_sections(data) {
         let Some(items) = section
             .pointer("/musicShelfRenderer/contents")
             .and_then(Value::as_array)
@@ -445,8 +463,7 @@ pub fn parse_ytmusic_search_json(data: &Value) -> Vec<YouTubeSearchCandidate> {
 
             let source_kind = if music_video_type == Some("MUSIC_VIDEO_TYPE_OMV") {
                 "music_video".to_string()
-            } else if music_video_type == Some("MUSIC_VIDEO_TYPE_ATV")
-                || music_video_type.is_none()
+            } else if music_video_type == Some("MUSIC_VIDEO_TYPE_ATV") || music_video_type.is_none()
             {
                 "ytmusic_song".to_string()
             } else {
@@ -466,6 +483,128 @@ pub fn parse_ytmusic_search_json(data: &Value) -> Vec<YouTubeSearchCandidate> {
     }
 
     out
+}
+
+fn parse_artist_results(data: &Value) -> Vec<YouTubeArtist> {
+    let mut artists = Vec::new();
+    let mut seen = HashSet::new();
+
+    // Prefer artist cards, which include artwork, before credits from song rows.
+    let mut add_artist = |run: &Value, endpoint: Option<&Value>, thumbnail: Option<String>| {
+        let Some(endpoint) = endpoint else { return };
+        let page_type = endpoint
+            .pointer("/browseEndpoint/browseEndpointContextSupportedConfigs/browseEndpointContextMusicConfig/pageType")
+            .and_then(Value::as_str);
+        if !matches!(
+            page_type,
+            Some("MUSIC_PAGE_TYPE_ARTIST" | "MUSIC_PAGE_TYPE_ARTIST_OFFICIAL")
+        ) {
+            return;
+        }
+        if let (Some(id), Some(name)) = (
+            endpoint
+                .pointer("/browseEndpoint/browseId")
+                .and_then(Value::as_str),
+            run.get("text").and_then(Value::as_str).map(str::trim),
+        ) && id.starts_with("UC")
+            && is_youtube_id(id, 24)
+            && !name.is_empty()
+            && seen.insert(id.to_owned())
+        {
+            artists.push(YouTubeArtist {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                thumbnail_url: thumbnail,
+            });
+        }
+    };
+
+    for section in music_sections(data) {
+        if let Some(card) = section.get("musicCardShelfRenderer")
+            && let Some(run) = card.pointer("/title/runs/0")
+        {
+            add_artist(
+                run,
+                run.get("navigationEndpoint").or_else(|| card.get("onTap")),
+                artist_thumbnail(card),
+            );
+        }
+        for item in music_shelf_rows(section) {
+            if let Some(run) =
+                item.pointer("/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs/0")
+            {
+                add_artist(
+                    run,
+                    item.get("navigationEndpoint")
+                        .or_else(|| run.get("navigationEndpoint")),
+                    artist_thumbnail(item),
+                );
+            }
+        }
+    }
+    for section in music_sections(data) {
+        for item in music_shelf_rows(section) {
+            if let Some(credits) = item
+                .pointer("/flexColumns/1/musicResponsiveListItemFlexColumnRenderer/text/runs")
+                .and_then(Value::as_array)
+            {
+                for run in credits {
+                    add_artist(run, run.get("navigationEndpoint"), None);
+                }
+            }
+        }
+    }
+    artists.truncate(8);
+    artists
+}
+
+fn music_shelf_rows(section: &Value) -> impl Iterator<Item = &Value> {
+    ["musicShelfRenderer", "musicCardShelfRenderer"]
+        .into_iter()
+        .filter_map(|shelf| section.get(shelf)?.get("contents")?.as_array())
+        .flatten()
+        .filter_map(|item| item.get("musicResponsiveListItemRenderer"))
+}
+
+fn artist_thumbnail(item: &Value) -> Option<String> {
+    item.pointer("/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails")?
+        .as_array()?
+        .last()?
+        .get("url")?
+        .as_str()
+        .filter(|url| url.starts_with("https://"))
+        .map(str::to_owned)
+}
+
+fn is_youtube_id(id: &str, length: usize) -> bool {
+    id.len() == length
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
+pub async fn search_youtube_discovery(client: &Client, query: &str) -> YouTubeDiscovery {
+    let (song_data, mixed_data) = tokio::join!(
+        request_ytmusic_search(client, query, true),
+        request_ytmusic_search(client, query, false),
+    );
+    let songs = song_data
+        .or_else(|_| mixed_data.as_ref().cloned())
+        .ok()
+        .map(|data| {
+            let mut seen = HashSet::new();
+            parse_ytmusic_search_json(&data)
+                .into_iter()
+                .filter(|song| {
+                    is_youtube_id(&song.video_id, 11) && seen.insert(song.video_id.clone())
+                })
+                .take(16)
+                .collect()
+        });
+    YouTubeDiscovery {
+        songs,
+        artists: mixed_data.ok().map(|data| parse_artist_results(&data)),
+    }
 }
 
 pub async fn search_youtube_candidates(
@@ -975,3 +1114,48 @@ fn tokenize(text: &str) -> Vec<String> {
         .collect()
 }
 
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+
+    #[test]
+    fn prefers_artist_cards_and_falls_back_to_song_credits() {
+        fn endpoint(id: &str, page_type: &str) -> Value {
+            json!({"browseEndpoint": {
+                "browseId": id,
+                "browseEndpointContextSupportedConfigs": {
+                    "browseEndpointContextMusicConfig": {"pageType": page_type}
+                }
+            }})
+        }
+
+        let artist = endpoint("UC1234567890123456789012", "MUSIC_PAGE_TYPE_ARTIST");
+        let guest = endpoint("UC2234567890123456789012", "MUSIC_PAGE_TYPE_ARTIST");
+        let album = endpoint("UC3234567890123456789012", "MUSIC_PAGE_TYPE_ALBUM");
+        let credits = [
+            json!({"text": "Artist", "navigationEndpoint": artist}),
+            json!({"text": "Guest", "navigationEndpoint": guest}),
+            json!({"text": "Album", "navigationEndpoint": album}),
+        ];
+        let data = json!({"contents": {"sectionListRenderer": {"contents": [
+            {"musicShelfRenderer": {"contents": [{"musicResponsiveListItemRenderer": {
+                "flexColumns": [{}, {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": credits}}}]
+            }}]}},
+            {"musicCardShelfRenderer": {
+                "title": {"runs": [{"text": "Artist"}]},
+                "onTap": artist,
+                "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://example.com/artist.jpg"}]}}}
+            }}
+        ]}}});
+
+        let artists = parse_artist_results(&data);
+        assert_eq!(artists.len(), 2);
+        assert_eq!(artists[0].name, "Artist");
+        assert_eq!(
+            artists[0].thumbnail_url.as_deref(),
+            Some("https://example.com/artist.jpg")
+        );
+        assert_eq!(artists[1].name, "Guest");
+        assert_eq!(artists[1].thumbnail_url, None);
+    }
+}

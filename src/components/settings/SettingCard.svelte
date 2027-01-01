@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glassSurface } from "../../services/glassSurfaces";
   import type { Snippet } from "svelte";
 
   interface Props {
@@ -12,7 +13,7 @@
 </script>
 
 <section
-  class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]"
+  {@attach glassSurface} class="bodo-surface-card settings-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]"
 >
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div class="min-w-0 flex-1">

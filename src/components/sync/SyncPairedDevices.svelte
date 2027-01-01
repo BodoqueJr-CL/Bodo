@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glassSurface } from "../../services/glassSurfaces";
   import {
     ArrowDownToLine,
     ArrowLeftRight,
@@ -31,7 +32,7 @@
   );
 </script>
 
-<section class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
+<section {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
   <div class="flex items-center justify-between gap-3">
     <div>
       <h3 class="flex items-center gap-2 text-[15px] font-bold text-white">

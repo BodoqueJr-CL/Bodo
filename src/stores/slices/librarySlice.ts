@@ -20,6 +20,7 @@ import type { PlayerState } from "../usePlayerStore";
 export type LibrarySlice = Pick<
   PlayerState,
   | "searchQuery"
+  | "submittedSearchQuery"
   | "searchResults"
   | "isSearching"
   | "searchError"
@@ -61,8 +62,11 @@ export const createLibrarySlice: StateCreator<
   [],
   [],
   LibrarySlice
-> = (set, get) => ({
+> = (set, get) => {
+  let searchRevision = 0;
+  return {
       searchQuery: "",
+      submittedSearchQuery: "",
       searchResults: null,
       isSearching: false,
       searchError: null,
@@ -80,7 +84,20 @@ export const createLibrarySlice: StateCreator<
       playlists: [],
       localTracks: [],
       likedTracks: [],
-      setSearchQuery: (searchQuery) => set({ searchQuery }),
+      setSearchQuery: (searchQuery) => {
+        // Keep both catalogs on the last submitted query during the debounce.
+        // Dropping just SoundCloud made the artist card change on each key.
+        if (searchQuery.trim() !== get().searchQuery.trim()) {
+          searchRevision++;
+          if (!searchQuery.trim() || isImportableUrl(searchQuery)) {
+            set({ searchQuery, submittedSearchQuery: "", isSearching: false, searchResults: null, searchError: null });
+          } else {
+            set({ searchQuery, isSearching: false });
+          }
+        } else {
+          set({ searchQuery });
+        }
+      },
 
       loadHomeFeed: async (force = false) => {
         if (get().homeLoaded && !force) return;
@@ -104,25 +121,27 @@ export const createLibrarySlice: StateCreator<
       },
 
       runSearch: async (query) => {
+        const revision = ++searchRevision;
         const trimmed = query.trim();
         set({ searchQuery: query });
         if (!trimmed) {
-          set({ searchResults: null, searchError: null, isSearching: false });
+          set({ submittedSearchQuery: "", searchResults: null, searchError: null, isSearching: false });
           return;
         }
 
         if (isImportableUrl(trimmed)) {
+          set({ submittedSearchQuery: "", searchResults: null, searchError: null, isSearching: false });
           await get().importFromUrl(trimmed);
           return;
         }
 
-        set({ activeView: "search", isSearching: true, searchError: null });
+        set({ activeView: "search", submittedSearchQuery: trimmed, isSearching: true, searchResults: null, searchError: null });
         try {
           const results = await searchSoundCloud(trimmed, 24);
-          if (get().searchQuery.trim() !== trimmed) return;
+          if (revision !== searchRevision) return;
           set({ searchResults: results, isSearching: false });
         } catch (error) {
-          if (get().searchQuery.trim() !== trimmed) return;
+          if (revision !== searchRevision) return;
           set({
             isSearching: false,
             searchError: formatErrorMessage(
@@ -779,4 +798,5 @@ export const createLibrarySlice: StateCreator<
           "info",
         );
       },
-});
+  };
+};

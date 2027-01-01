@@ -1,4 +1,5 @@
 <script lang="ts">
+  import GlassAction from "../GlassAction.svelte";
   import { Loader2, RefreshCw } from "@lucide/svelte";
   import appLogo from "../../assets/app-logo.png";
   import { currentLocaleTag, t } from "../../i18n/i18n.svelte";
@@ -12,7 +13,7 @@
 
   let { isAndroid }: Props = $props();
 
-  const appVersion = $derived(player.appInfo?.version ?? "1.4.5");
+  const appVersion = $derived(player.appInfo?.version ?? "1.4.6");
 
   const capabilities = $derived([
     "Spotify",
@@ -83,18 +84,20 @@
 
       <button
         type="button"
+        aria-busy={player.isCheckingUpdates}
         disabled={player.isCheckingUpdates}
         onclick={() => void player.checkForAppUpdates(false)}
         class="inline-flex items-center gap-2 rounded-full bg-white/[0.08] px-4 py-2 text-[12.5px] font-semibold text-white transition hover:bg-white/[0.15] active:scale-95 disabled:opacity-50"
       >
-        {#if player.isCheckingUpdates}
-          <Loader2 class="h-3.5 w-3.5 animate-spin" />
-        {:else}
-          <RefreshCw class="h-3.5 w-3.5" />
-        {/if}
-        {player.isCheckingUpdates
+        <GlassAction busy={player.isCheckingUpdates} label={player.isCheckingUpdates
           ? t("settings.checkingUpdates")
-          : t("settings.checkUpdates")}
+          : t("settings.checkUpdates")}>
+          {#if player.isCheckingUpdates}
+            <Loader2 class="h-3.5 w-3.5 animate-spin" />
+          {:else}
+            <RefreshCw class="h-3.5 w-3.5" />
+          {/if}
+        </GlassAction>
       </button>
     </div>
   </div>

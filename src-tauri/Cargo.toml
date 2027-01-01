@@ -1,6 +1,6 @@
 [package]
 name = "bodo"
-version = "1.4.5"
+version = "1.4.6"
 description = "Bodo"
 authors = ["BodoqueJr-CL"]
 license = "GPL-3.0-only"
@@ -41,7 +41,10 @@ tokio = { version = "1", features = ["sync", "macros", "rt", "process", "time", 
 tauri = { version = "2", features = ["protocol-asset", "tray-icon", "image-png"] }
 
 [target.'cfg(windows)'.dependencies]
+base64 = "0.22"
+crc32fast = "1"
 reqwest = { version = "0.12", features = ["json", "gzip", "cookies"] }
+uuid = "1"
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
@@ -49,6 +52,8 @@ windows = { version = "0.62", features = [
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Pipes",
     "Win32_System_Registry",

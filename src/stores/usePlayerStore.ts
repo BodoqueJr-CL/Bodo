@@ -31,6 +31,7 @@ import {
 import {
   applyPinnedToTrack,
   formatErrorMessage,
+  pushHistory,
   type BackStackEntry,
   type SleepTimerState,
 } from "./storeHelpers";
@@ -143,6 +144,7 @@ export interface PlayerState {
 
   // Search
   searchQuery: string;
+  submittedSearchQuery: string;
   searchResults: SearchResults | null;
   isSearching: boolean;
   searchError: string | null;
@@ -352,7 +354,7 @@ export interface PlayerState {
     targetPlaylistId?: string | null,
   ) => Promise<void>;
   applyDroppedLrcFile: (path: string) => Promise<void>;
-  openArtistProfile: (artist: ArtistSummary) => Promise<void>;
+  openArtistProfile: (artist: ArtistSummary, catalogTracks?: Track[]) => Promise<void>;
   openArtistByName: (artistName: string) => Promise<void>;
   selectHomeGenre: (genreId: string, query: string) => Promise<void>;
   loadPersonalizedDiscovery: (force?: boolean) => Promise<void>;
@@ -544,7 +546,13 @@ export const usePlayerStore = createStore<PlayerState>()(
               get().playNext(true);
             },
             onPlaying: () => {
-              set({ isPlaying: true, audioStatus: "playing" });
+              set(({ currentTrack, history }) => ({
+                isPlaying: true,
+                audioStatus: "playing",
+                history: currentTrack && history[0] !== currentTrack
+                  ? pushHistory(history, currentTrack)
+                  : history,
+              }));
             },
             onPause: () => {
               flushStats(false);
@@ -589,6 +597,11 @@ export const usePlayerStore = createStore<PlayerState>()(
             },
             onBackendChange: (backend) => {
               set({ isYouTubeIframeActive: backend === "youtube" });
+            },
+            onOutputFallback: (id) => {
+              if (get().settings.audioOutputDeviceId !== id) return;
+              get().updateSettings({ audioOutputDeviceId: "default" });
+              get().showToast(tRuntime("audio.outputFallback"), "info");
             },
             onSegmentSkipped: (kind) => {
               const text =
@@ -959,6 +972,9 @@ export const usePlayerStore = createStore<PlayerState>()(
           "motion",
           "ambientGlow",
           "showHeroBanner",
+          "visualizerEnabled",
+          "visualizerStyle",
+          "visualizerPlacement",
           "glassBlur",
           "glassRefraction",
           "glassDispersion",
@@ -1513,6 +1529,9 @@ export const usePlayerStore = createStore<PlayerState>()(
                 motion: currentState.settings.motion,
                 ambientGlow: currentState.settings.ambientGlow,
                 showHeroBanner: currentState.settings.showHeroBanner,
+                visualizerEnabled: currentState.settings.visualizerEnabled,
+                visualizerStyle: currentState.settings.visualizerStyle,
+                visualizerPlacement: currentState.settings.visualizerPlacement,
                 glassBlur: currentState.settings.glassBlur,
                 glassRefraction: currentState.settings.glassRefraction,
                 glassDispersion: currentState.settings.glassDispersion,

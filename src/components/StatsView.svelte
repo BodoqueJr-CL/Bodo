@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glassSurface } from "../services/glassSurfaces";
   import {
     BarChart3,
     Clock3,
@@ -119,8 +120,8 @@
   }
 </script>
 
-<div class="flex flex-col gap-6 pb-8">
-  <div class="flex flex-wrap items-end justify-between gap-3">
+<div class="@container flex flex-col gap-6 pb-8">
+  <div {@attach glassSurface} class="glass-heading flex flex-wrap items-end justify-between gap-3">
     <div>
       <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
         {t("stats.title")}
@@ -156,8 +157,8 @@
     </div>
   {:else}
     <!-- 4 KPI Cards -->
-    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <div class="bodo-surface-card rounded-2xl p-4 ring-1 ring-white/[0.06]">
+    <div class="stats-grid grid grid-cols-2 gap-3 @min-[700px]:grid-cols-4">
+      <div {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 ring-1 ring-white/[0.06]">
         <div class="flex items-center gap-2 text-[11.5px] font-semibold text-zinc-400">
           <Clock3 class="text-accent-soft h-4 w-4" />
           <span>{t("stats.totalTime")}</span>
@@ -167,7 +168,7 @@
         </p>
       </div>
 
-      <div class="bodo-surface-card rounded-2xl p-4 ring-1 ring-white/[0.06]">
+      <div {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 ring-1 ring-white/[0.06]">
         <div class="flex items-center gap-2 text-[11.5px] font-semibold text-zinc-400">
           <Sparkles class="text-accent-soft h-4 w-4" />
           <span>{t("stats.totalPlays")}</span>
@@ -177,7 +178,7 @@
         </p>
       </div>
 
-      <div class="bodo-surface-card rounded-2xl p-4 ring-1 ring-white/[0.06]">
+      <div {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 ring-1 ring-white/[0.06]">
         <div class="flex items-center gap-2 text-[11.5px] font-semibold text-zinc-400">
           <Users class="text-accent-soft h-4 w-4" />
           <span>{t("stats.uniqueArtists")}</span>
@@ -187,7 +188,7 @@
         </p>
       </div>
 
-      <div class="bodo-surface-card rounded-2xl p-4 ring-1 ring-white/[0.06]">
+      <div {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 ring-1 ring-white/[0.06]">
         <div class="flex items-center gap-2 text-[11.5px] font-semibold text-zinc-400">
           <Flame class="text-accent-soft h-4 w-4" />
           <span>{t("stats.peakHour")}</span>
@@ -199,19 +200,19 @@
     </div>
 
     <!-- 14-day Activity Bar Chart -->
-    <section class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
+    <section {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
       <h2 class="mb-4 text-[15px] font-bold text-white">
         {t("stats.activity14d")}
       </h2>
-      <div class="flex h-36 items-end justify-between gap-1.5 sm:gap-2">
+      <div class="flex h-36 gap-1 @min-[500px]:gap-2">
         {#each daily as day, idx (day.dateKey)}
           {const pct = $derived(day.ms > 0 ? Math.max(8, Math.round((day.ms / maxDailyMs) * 100)) : 3)}
           {const isToday = $derived(idx === daily.length - 1)}
           <div
-            class="group flex h-full flex-1 flex-col items-center justify-end gap-1.5"
+            class="group grid min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_16px] justify-items-center gap-1.5"
             title={`${day.label}: ${formatListenDuration(day.ms)}`}
           >
-            <div class="flex h-full w-full items-end">
+            <div class="flex min-h-0 w-full items-end">
               <div
                 class="w-full rounded-t-md transition-all duration-300 {day.ms > 0
                   ? isToday
@@ -221,7 +222,7 @@
                 style="height: {pct}%;"
               ></div>
             </div>
-            <span class="text-[9.5px] sm:text-[10px] tabular-nums {isToday ? 'font-bold text-white' : 'text-zinc-500'}">
+            <span class="whitespace-nowrap text-[9.5px] sm:text-[10px] tabular-nums {isToday ? 'justify-self-end @min-[500px]:justify-self-center font-bold text-white' : 'text-zinc-500'}">
               {idx % 2 === 1 || isToday ? day.label : ""}
             </span>
           </div>
@@ -230,9 +231,9 @@
     </section>
 
     <!-- Top Artists & Top Tracks -->
-    <div class="grid grid-cols-1 gap-5 xl:grid-cols-2">
+    <div class="grid grid-cols-1 gap-5 @min-[790px]:grid-cols-2">
       <!-- Top Artists -->
-      <section class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
+      <section {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
         <h2 class="mb-3.5 text-[15px] font-bold text-white">
           {t("stats.topArtists")}
         </h2>
@@ -268,7 +269,7 @@
       </section>
 
       <!-- Top Tracks -->
-      <section class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
+      <section {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
         <h2 class="mb-3.5 text-[15px] font-bold text-white">
           {t("stats.topTracks")}
         </h2>
@@ -300,13 +301,17 @@
                 </span>
               </button>
               <div class="relative min-w-0 flex-1">
-                <p class="truncate text-[13px] font-semibold text-zinc-100">
+                <button
+                  type="button"
+                  onclick={() => handlePlayStatTrack(tr)}
+                  class="block max-w-full truncate text-left text-[13px] font-semibold text-zinc-100 hover:underline"
+                >
                   {tr.title}
-                </p>
+                </button>
                 <button
                   type="button"
                   onclick={() => void player.openArtistByName(tr.artist)}
-                  class="truncate text-[11.5px] text-zinc-400 hover:text-white hover:underline"
+                  class="block max-w-full truncate text-left text-[11.5px] text-zinc-400 hover:text-white hover:underline"
                 >
                   {tr.artist}
                 </button>
@@ -322,7 +327,7 @@
 
     <!-- Source Breakdown -->
     {#if sources.length > 0}
-      <section class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
+      <section {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
         <h2 class="mb-3 text-[15px] font-bold text-white">
           {t("stats.sourcesTitle")}
         </h2>

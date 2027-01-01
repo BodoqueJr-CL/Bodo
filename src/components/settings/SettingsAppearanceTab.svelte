@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glassTabs } from "../../services/glassMotion";
   import { Check, RotateCcw } from "@lucide/svelte";
   import type { TranslationKey } from "../../i18n";
   import { t } from "../../i18n/i18n.svelte";
@@ -8,9 +9,10 @@
     type AppThemePreset,
   } from "../../services/colorUtils";
   import { player } from "../../stores/player.svelte";
-  import { DEFAULT_SETTINGS, type AppThemeId } from "../../types/music";
+  import { DEFAULT_SETTINGS, type AppThemeId, type VisualizerStyle } from "../../types/music";
   import ColorPicker from "../ColorPicker.svelte";
   import SmoothSlider from "../SmoothSlider.svelte";
+  import AudioVisualizer from "../AudioVisualizer.svelte";
   import SettingCard from "./SettingCard.svelte";
   import SettingsToggle from "./SettingsToggle.svelte";
 
@@ -48,6 +50,11 @@
     { key: "glassGlare", labelKey: "settings.glassGlare", max: 100, unit: "%" },
   ];
 
+  const VISUALIZER_OPTIONS: { id: VisualizerStyle; labelKey: TranslationKey }[] = [
+    { id: "bars", labelKey: "visualizer.styleBars" },
+    { id: "mirror", labelKey: "visualizer.styleMirror" },
+    { id: "wave", labelKey: "visualizer.styleWave" },
+  ];
   let colorChannel = $state<"accent" | "bg" | "surface">("accent");
 
   const activePreset = $derived(
@@ -177,8 +184,9 @@
       {const active = $derived(player.settings.appTheme === theme.id)}
       <button
         type="button"
+        aria-pressed={active}
         onclick={() => player.applyAppThemePreset(theme.id)}
-        class="group flex flex-col gap-2.5 rounded-xl p-2.5 text-left ring-1 transition-all duration-200 {active
+        class="glass-tile group flex flex-col gap-2.5 rounded-xl p-2.5 text-left ring-1 transition-all duration-200 {active
           ? 'accent-soft-bg ring-[var(--sc-accent)]/70'
           : 'bg-white/[0.02] ring-white/[0.06] hover:bg-white/[0.05]'}"
       >
@@ -356,10 +364,11 @@
           {t("settings.densityDesc")}
         </p>
       </div>
-      <div class="flex gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
+      <div {@attach glassTabs} class="flex gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
         {#each ["comfortable", "compact"] as const as d (d)}
           <button
             type="button"
+            aria-pressed={player.settings.density === d}
             onclick={() => player.updateSettings({ density: d })}
             class="rounded-full px-3.5 py-1 text-[12px] font-semibold transition {player
               .settings.density === d
@@ -383,10 +392,11 @@
           {t("settings.motionDesc")}
         </p>
       </div>
-      <div class="flex gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
+      <div {@attach glassTabs} class="flex gap-1 rounded-full bg-black/25 p-1 ring-1 ring-white/[0.06]">
         {#each ["smooth", "reduced"] as const as m (m)}
           <button
             type="button"
+            aria-pressed={player.settings.motion === m}
             onclick={() => player.updateSettings({ motion: m })}
             class="rounded-full px-3.5 py-1 text-[12px] font-semibold transition {player
               .settings.motion === m
@@ -421,5 +431,64 @@
         description={t("settings.openQueueDesc")}
       />
     {/if}
+  </div>
+</SettingCard>
+
+{#snippet visRight()}
+  <SettingsToggle
+    checked={player.settings.visualizerEnabled}
+    onChange={(v) => player.updateSettings({ visualizerEnabled: v })}
+  />
+{/snippet}
+<SettingCard
+  title={t("visualizer.title")}
+  subtitle={t("visualizer.subtitle")}
+  right={visRight}
+>
+  <div class="flex flex-col gap-3">
+    <div class="overflow-hidden rounded-xl bg-black/30 px-3 py-3 ring-1 ring-white/[0.06]">
+      <div class="mb-1.5 flex items-center justify-between text-[11px] text-zinc-400">
+        <span>{t("visualizer.livePreview")}</span>
+        <div {@attach glassTabs} class="flex items-center gap-1 rounded-full bg-white/[0.05] p-0.5">
+          {#each VISUALIZER_OPTIONS as opt (opt.id)}
+            {const active = $derived((player.settings.visualizerStyle || "bars") === opt.id)}
+            <button
+              type="button"
+              aria-pressed={active}
+              onclick={() => player.updateSettings({ visualizerStyle: opt.id })}
+              class="rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold transition {active
+                ? 'bg-accent text-white'
+                : 'text-zinc-400 hover:text-white'}"
+            >
+              {t(opt.labelKey)}
+            </button>
+          {/each}
+        </div>
+      </div>
+      <AudioVisualizer
+        playing={player.isPlaying && player.settings.visualizerEnabled}
+        style={player.settings.visualizerStyle || "bars"}
+        height={56}
+        barCount={42}
+      />
+    </div>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="text-[12px] font-semibold text-zinc-200">{t("visualizer.placement")}</span>
+      <div {@attach glassTabs} class="flex gap-1 rounded-full bg-black/25 p-1">
+        {#each ["background", "compact"] as const as placement (placement)}
+          <button
+            type="button"
+            aria-pressed={(player.settings.visualizerPlacement || "background") === placement}
+            onclick={() => player.updateSettings({ visualizerPlacement: placement })}
+            class="rounded-full px-3 py-1 text-[11px] font-semibold transition {(player.settings.visualizerPlacement || "background") === placement ? 'bg-accent text-white' : 'text-zinc-400 hover:text-white'}"
+          >
+            {t(placement === "background" ? "visualizer.background" : "visualizer.compact")}
+          </button>
+        {/each}
+      </div>
+    </div>
+    <p class="text-[12px] text-zinc-400">
+      {t("visualizer.enableDesc")}
+    </p>
   </div>
 </SettingCard>

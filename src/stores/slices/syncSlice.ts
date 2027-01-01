@@ -32,7 +32,6 @@ import {
   formatErrorMessage,
   prefetchUpcomingTrack,
   pushBackStack,
-  pushHistory,
 } from "../storeHelpers";
 import type { PlayerState } from "../usePlayerStore";
 
@@ -656,11 +655,10 @@ export const createSyncSlice: StateCreator<
                   wasManual: state.currentTrackIsManual,
                 })
               : state.playbackBackStack,
-          history: pushHistory(state.history, resolvedTrack),
           repeatMode: playback.repeatMode ?? state.repeatMode,
           isShuffled: playback.isShuffled ?? state.isShuffled,
           isPlaying: shouldPlay,
-          audioStatus: "loading",
+          audioStatus: shouldPlay ? "loading" : "paused",
           elapsedMs: clampedMs,
           durationMs: durMs,
           progress: durMs > 0 ? Math.max(0, Math.min(1, clampedMs / durMs)) : 0,

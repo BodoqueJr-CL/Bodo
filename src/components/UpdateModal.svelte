@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glassSurface } from "../services/glassSurfaces";
   import {
     ArrowRight,
     Download,
@@ -85,7 +86,7 @@
   >
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div
-      class="bodo-modal animate-modal-pop flex max-h-[88dvh] w-full sm:max-w-[540px] flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl border border-white/[0.12] p-5 sm:p-6 shadow-2xl"
+      {@attach glassSurface} class="bodo-modal animate-modal-pop flex max-h-[88dvh] w-full sm:max-w-[540px] flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl border border-white/[0.12] p-5 sm:p-6 shadow-2xl"
       onclick={(e) => e.stopPropagation()}
     >
       <!-- Cabecera -->

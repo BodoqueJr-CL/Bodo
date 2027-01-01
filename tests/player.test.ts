@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from "bun:test";
 import { filterAndSortTracks } from "../src/components/playlistUtils";
 import { formatCountdown, moveItem, pushBackStack, pushHistory } from "../src/stores/storeHelpers";
 import type { Track } from "../src/types/music";
+import { createYouTubeDiscoveryTrack } from "../src/utils/musicDiscovery";
 
 // Minimal browser globals for zustand persist
 const storageMap = new Map<string, string>();
@@ -39,9 +40,10 @@ const storageMap = new Map<string, string>();
   removeAttribute() {}
 };
 
+let emitPlaying: (() => void) | undefined;
 mock.module("../src/services/audioEngine", () => ({
   audioEngine: {
-    init: () => {},
+    init: ({ onPlaying }: { onPlaying: () => void }) => { emitPlaying = onPlaying; },
     loadAndPlay: async () => {},
     crossfadeTo: async () => {},
     play: async () => {},
@@ -54,8 +56,9 @@ mock.module("../src/services/audioEngine", () => ({
   },
 }));
 
+let searchHandler: (() => Promise<unknown>) | undefined;
 mock.module("@tauri-apps/api/core", () => ({
-  invoke: async () => null,
+  invoke: async (command: string) => command === "search_soundcloud" ? searchHandler?.() : null,
   convertFileSrc: (p: string) => `file://${p}`,
 }));
 mock.module("@tauri-apps/api/event", () => ({
@@ -76,6 +79,112 @@ const makeTrack = (
   permalinkUrl: "",
   sourcePlatform: "soundcloud",
   ...extra,
+});
+
+it("opens a YouTube artist from credited tracks without looking up a SoundCloud account", async () => {
+  const before = usePlayerStore.getState();
+  try {
+    const artist = { id: "yt:channel", name: "Isla", username: "Isla", verified: false, permalinkUrl: "" };
+    const tracks = [makeTrack("yt:test", { sourcePlatform: "youtube" })];
+    await before.openArtistProfile(artist, tracks);
+    const state = usePlayerStore.getState();
+    expect(state.activeView).toBe("artist");
+    expect(state.activeArtistProfile?.tracks).toEqual(tracks);
+    expect(state.artistError).toBeNull();
+    expect(state.isLoadingArtist).toBe(false);
+  } finally {
+    usePlayerStore.setState(before);
+  }
+});
+
+it("ignores stale responses even when a query is submitted twice", async () => {
+  const state = usePlayerStore.getState;
+  const before = state();
+  const pending: Array<(value: unknown) => void> = [];
+  searchHandler = () => new Promise(resolve => pending.push(resolve));
+  try {
+    const first = state().runSearch("bosque");
+    const second = state().runSearch("bosque");
+    pending[1]({ tracks: [makeTrack("new")], artists: [], playlists: [] });
+    await second;
+    pending[0]({ tracks: [makeTrack("old")], artists: [], playlists: [] });
+    await first;
+    expect(state().searchResults?.tracks[0].id).toBe("new");
+    state().setSearchQuery("m");
+    expect(state().submittedSearchQuery).toBe("bosque");
+    expect(state().searchResults?.tracks[0].id).toBe("new");
+    const third = state().runSearch("mar");
+    state().setSearchQuery("");
+    pending[2]({ tracks: [makeTrack("late")], artists: [], playlists: [] });
+    await third;
+    expect(state().searchResults).toBeNull();
+    expect(state().isSearching).toBe(false);
+  } finally {
+    searchHandler = undefined;
+    usePlayerStore.setState(before);
+  }
+});
+
+it("keeps the queue aligned after going back to a different playlist", () => {
+  const state = usePlayerStore.getState;
+  const before = state();
+  try {
+    const a = makeTrack("old-list");
+    const b = makeTrack("new-list");
+    const c = makeTrack("new-list-next");
+    state().playTrack(a, [a]);
+    state().playTrack(b, [b, c]);
+    state().playPrevious();
+    expect(state().currentTrack?.id).toBe(a.id);
+    expect(state().queue[state().queueIndex]?.id).toBe(a.id);
+    state().playNext(false);
+    expect(state().currentTrack?.id).toBe(b.id);
+    state().playNext(false);
+    expect(state().currentTrack?.id).toBe(c.id);
+  } finally {
+    usePlayerStore.setState(before);
+  }
+});
+
+it("records recent tracks only after playback starts", () => {
+  const state = usePlayerStore.getState;
+  const track = makeTrack("local-history", { isLocal: true, localPath: "history.wav" });
+  const before = state().history;
+  state().playTrack(track, [track]);
+  expect(state().history).toBe(before);
+  expect(emitPlaying).toBeDefined();
+  emitPlaying?.();
+  expect(state().history[0]?.id).toBe(track.id);
+  const after = state().history;
+  emitPlaying?.();
+  expect(state().history).toBe(after);
+});
+
+it("keeps the exact YouTube result when playing, liking, and saving it", async () => {
+  const state = usePlayerStore.getState;
+  const before = state();
+  const track = createYouTubeDiscoveryTrack({
+    videoId: "fixture0001",
+    title: "Luz azul",
+    channel: "Isla Norte",
+    durationMs: 188_000,
+    sourceKind: "ytmusic_song",
+  });
+
+  try {
+    expect(await state().createCustomPlaylist({ name: "Discovery fixture" })).toBe(true);
+    const playlistId = state().playlists[0].id;
+    state().playTrack(track, [track]);
+    state().toggleLikeTrack(track);
+    state().addTrackToPlaylist(playlistId, track);
+    state().addTrackToPlaylist(playlistId, track);
+
+    expect(state().currentTrack).toEqual(track);
+    expect(state().likedTracks[0]).toEqual(track);
+    expect(state().playlists.find((playlist) => playlist.id === playlistId)?.tracks).toEqual([track]);
+  } finally {
+    usePlayerStore.setState(before);
+  }
 });
 
 describe("storeHelpers", () => {

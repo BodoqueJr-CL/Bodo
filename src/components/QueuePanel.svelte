@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { glassRows } from "../services/glassSurfaces";
+  import { glassTabs } from "../services/glassMotion";
   import {
     Disc3,
     GripVertical,
@@ -19,6 +21,7 @@
 
   let dragFromIdx = $state<number | null>(null);
   let dragOverIdx = $state<number | null>(null);
+  let contextList = $state<HTMLUListElement | null>(null);
   let listEl = $state<HTMLElement | null>(null);
   let scrollEl = $state<HTMLDivElement | null>(null);
 
@@ -77,7 +80,7 @@
 
   // Window virtualization for large upcoming queues (> 45 items)
   const shouldVirtualizeQueue = $derived(
-    player.queueTab === "queue" && upcomingEntries.length > 45,
+    player.queueTab === "queue" && contextEntries.length > 45,
   );
   const qRowHeight = 52;
   const qRowStride = 54;
@@ -114,6 +117,10 @@
       }
     };
 
+    const cancel = () => {
+      dragFromIdx = null;
+      dragOverIdx = null;
+    };
     const handleEnd = () => {
       const from = dragFromIdx;
       const to = dragOverIdx;
@@ -126,25 +133,26 @@
 
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerup", handleEnd);
-    window.addEventListener("pointercancel", handleEnd);
+    window.addEventListener("pointercancel", cancel);
     return () => {
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerup", handleEnd);
-      window.removeEventListener("pointercancel", handleEnd);
+      window.removeEventListener("pointercancel", cancel);
     };
   });
 
   $effect(() => {
-    const total = upcomingEntries.length;
-    if (!shouldVirtualizeQueue || !player.isQueueOpen || !listEl || !scrollEl) {
+    const total = contextEntries.length;
+    void manualEntries.length;
+    if (!shouldVirtualizeQueue || !player.isQueueOpen || !contextList || !scrollEl) {
       return;
     }
 
     let rafId: number | null = null;
     const updateWindow = () => {
       rafId = null;
-      if (!listEl || !scrollEl) return;
-      const listRect = listEl.getBoundingClientRect();
+      if (!contextList || !scrollEl) return;
+      const listRect = contextList.getBoundingClientRect();
       const scrollRect = scrollEl.getBoundingClientRect();
       const offsetTop = listRect.top - scrollRect.top;
       const visibleTop = Math.max(0, -offsetTop);
@@ -177,28 +185,29 @@
 
   const qStart = $derived(
     shouldVirtualizeQueue
-      ? Math.max(0, Math.min(qRange.start, Math.max(0, upcomingEntries.length - 1)))
+      ? Math.max(0, Math.min(qRange.start, Math.max(0, contextEntries.length - 1)))
       : 0,
   );
   const qEnd = $derived(
     shouldVirtualizeQueue
-      ? Math.max(qStart, Math.min(qRange.end, upcomingEntries.length - 1))
-      : upcomingEntries.length - 1,
+      ? Math.max(qStart, Math.min(qRange.end, contextEntries.length - 1))
+      : contextEntries.length - 1,
   );
-  const visibleUpcoming = $derived(
+  const visibleContext = $derived(
     shouldVirtualizeQueue
-      ? upcomingEntries.slice(qStart, qEnd + 1)
-      : upcomingEntries,
+      ? contextEntries.slice(qStart, qEnd + 1)
+      : contextEntries,
   );
   const qPadTop = $derived(shouldVirtualizeQueue ? qStart * qRowStride : 0);
   const qPadBottom = $derived(
     shouldVirtualizeQueue
-      ? Math.max(0, (upcomingEntries.length - 1 - qEnd) * qRowStride)
+      ? Math.max(0, (contextEntries.length - 1 - qEnd) * qRowStride)
       : 0,
   );
 </script>
 
 <aside
+  inert={!player.isQueueOpen}
   data-liquid-panel="queue"
   data-open={player.isQueueOpen ? "true" : "false"}
   class="bodo-queue-wrap app-chrome hidden md:flex shrink-0 overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] {player.isQueueOpen
@@ -208,10 +217,11 @@
   <div class="bodo-queue-card flex w-[264px] lg:w-[296px] shrink-0 flex-col overflow-hidden">
     <!-- Header tabs -->
     <div class="flex items-center justify-between border-b border-white/[0.06] px-3.5 pt-2.5">
-      <div class="flex items-center gap-5">
+      <div {@attach glassTabs} class="queue-tabs flex items-center gap-5">
         <button
           type="button"
           onclick={() => player.setQueueTab("queue")}
+          aria-pressed={player.queueTab === "queue"}
           class="relative pb-3 text-[13.5px] font-semibold transition {player.queueTab ===
           'queue'
             ? 'text-white'
@@ -226,6 +236,7 @@
         <button
           type="button"
           onclick={() => player.setQueueTab("history")}
+          aria-pressed={player.queueTab === "history"}
           class="relative pb-3 text-[13.5px] font-semibold transition {player.queueTab ===
           'history'
             ? 'text-white'
@@ -240,6 +251,7 @@
         <button
           type="button"
           onclick={() => player.setQueueTab("lyrics")}
+          aria-pressed={player.queueTab === "lyrics"}
           class="relative pb-3 text-[13.5px] font-semibold transition {player.queueTab ===
           'lyrics'
             ? 'text-white'
@@ -271,7 +283,8 @@
       {#key player.queueTab}
         <div
           bind:this={scrollEl}
-          class="animate-view-enter flex-1 overflow-y-auto px-2.5 py-3"
+          {@attach glassRows}
+          class="queue-list animate-view-enter flex-1 overflow-y-auto px-2.5 py-3"
         >
           {#if player.queueTab === "queue"}
             {#if !activeTrack && upcomingEntries.length === 0}
@@ -383,6 +396,7 @@
                                 <button
                                   type="button"
                                   onpointerdown={(e) => {
+                                    if (e.button !== 0 || !e.isPrimary) return;
                                     e.preventDefault();
                                     e.stopPropagation();
                                     dragFromIdx = originalIndex;
@@ -454,11 +468,6 @@
                     {/if}
 
                     {#if contextEntries.length > 0}
-                      {const renderedContext = $derived(
-                        manualEntries.length === 0
-                          ? visibleUpcoming
-                          : contextEntries.slice(0, 120),
-                      )}
                       <div>
                         <div class="mb-1.5 flex items-center justify-between px-2">
                           <p class="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
@@ -484,12 +493,12 @@
                         </div>
                         <ul
                           class="flex flex-col gap-0.5"
-                          style={shouldVirtualizeQueue &&
-                          manualEntries.length === 0
+                          bind:this={contextList}
+                          style={shouldVirtualizeQueue
                             ? `padding-top: ${qPadTop}px; padding-bottom: ${qPadBottom}px;`
                             : undefined}
                         >
-                          {#each renderedContext as entry (`${entry.track.id}-${entry.originalIndex}`)}
+                          {#each visibleContext as entry (`${entry.track.id}-${entry.originalIndex}`)}
                             {const track = $derived(entry.track)}
                             {const originalIndex = $derived(entry.originalIndex)}
                             {const art = $derived(resolveThumbnailSrc(track.artworkUrl))}
@@ -507,8 +516,7 @@
                             )}
                             <li
                               data-queue-idx={originalIndex}
-                              style={shouldVirtualizeQueue &&
-                              manualEntries.length === 0
+                              style={shouldVirtualizeQueue
                                 ? `height: ${qRowHeight}px;`
                                 : undefined}
                               class="group relative rounded-xl transition-opacity {isDraggingThis
@@ -523,6 +531,7 @@
                                 <button
                                   type="button"
                                   onpointerdown={(e) => {
+                                    if (e.button !== 0 || !e.isPrimary) return;
                                     e.preventDefault();
                                     e.stopPropagation();
                                     dragFromIdx = originalIndex;

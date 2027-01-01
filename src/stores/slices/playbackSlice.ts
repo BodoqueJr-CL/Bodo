@@ -11,7 +11,6 @@ import {
   moveItem,
   prefetchUpcomingTrack,
   pushBackStack,
-  pushHistory,
   shuffleArray,
 } from "../storeHelpers";
 import type { PlayerState } from "../usePlayerStore";
@@ -155,7 +154,6 @@ export const createPlaybackSlice: StateCreator<
                   wasManual: state.currentTrackIsManual,
                 })
               : state.playbackBackStack,
-          history: pushHistory(state.history, resolvedTrack),
           isPlaying: true,
           audioStatus: "loading",
           progress: 0,
@@ -305,7 +303,6 @@ export const createPlaybackSlice: StateCreator<
                 wasManual: currentTrackIsManual,
               })
             : state.playbackBackStack,
-          history: pushHistory(state.history, nextTrack),
           isPlaying: true,
           audioStatus: "loading",
           progress: 0,
@@ -350,7 +347,8 @@ export const createPlaybackSlice: StateCreator<
             prevEntry.track,
             pinnedYouTubeVersions,
           );
-          let prevIndex = queueIndex;
+          let prevIndex = -1;
+          let restoredQueue = queue;
           if (
             prevEntry.queueIndex >= 0 &&
             prevEntry.queueIndex < queue.length &&
@@ -361,30 +359,34 @@ export const createPlaybackSlice: StateCreator<
             const foundIdx = queue.findIndex((t) => t.id === prevTrack.id);
             if (foundIdx >= 0) prevIndex = foundIdx;
           }
-          const nextManualCount =
-            currentTrackIsManual && prevIndex === queueIndex - 1
-              ? Math.min(
-                  Math.max(0, queue.length - (prevIndex + 1)),
-                  manualQueueCount + 1,
-                )
-              : manualQueueCount;
+          // A new playlist can replace the entire queue while Back still holds
+          // the last song. Restore it before the current song so Next returns here.
+          const missing = prevIndex < 0;
+          if (missing) {
+            prevIndex = Math.max(0, Math.min(queueIndex, queue.length));
+            restoredQueue = [...queue.slice(0, prevIndex), prevTrack, ...queue.slice(prevIndex)];
+          }
+          const adjacent = missing || prevIndex === queueIndex - 1;
+          const nextManualCount = adjacent && currentTrackIsManual
+            ? Math.min(restoredQueue.length - prevIndex - 1, manualQueueCount + 1)
+            : 0;
 
-          set((state) => ({
+          set({
             currentTrack: prevTrack,
+            queue: restoredQueue,
             queueIndex: prevIndex,
             manualQueueCount: nextManualCount,
             currentTrackIsManual: Boolean(prevEntry.wasManual),
             playbackBackStack: nextBackStack,
-            history: pushHistory(state.history, prevTrack),
             isPlaying: true,
             audioStatus: "loading",
             progress: 0,
             elapsedMs: 0,
             durationMs: prevTrack.durationMs,
-          }));
+          });
           void audioEngine.loadAndPlay(prevTrack);
           prefetchUpcomingTrack(
-            queue,
+            restoredQueue,
             prevIndex,
             get().settings.audioQuality,
             (id, videoId) => get().cacheTrackYouTubeId(id, videoId),
@@ -399,17 +401,16 @@ export const createPlaybackSlice: StateCreator<
           queue[prevIndex],
           pinnedYouTubeVersions,
         );
-        set((state) => ({
+        set({
           currentTrack: prevTrack,
           queueIndex: prevIndex,
           currentTrackIsManual: false,
-          history: pushHistory(state.history, prevTrack),
           isPlaying: true,
           audioStatus: "loading",
           progress: 0,
           elapsedMs: 0,
           durationMs: prevTrack.durationMs,
-        }));
+        });
         void audioEngine.loadAndPlay(prevTrack);
       },
 
@@ -451,7 +452,6 @@ export const createPlaybackSlice: StateCreator<
                   wasManual: currentTrackIsManual,
                 })
               : state.playbackBackStack,
-          history: pushHistory(state.history, track),
           isPlaying: true,
           audioStatus: "loading",
           progress: 0,

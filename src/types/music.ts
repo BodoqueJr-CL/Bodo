@@ -11,6 +11,7 @@ export interface Track {
   title: string;
   artist: string;
   album?: string | null;
+  genre?: string | null;
   artistVerified?: boolean;
   artworkUrl?: string | null;
   durationMs: number;
@@ -23,6 +24,7 @@ export interface Track {
   sourcePlatform?: PlaylistSourcePlatform | null;
   youtubeVideoId?: string | null;
   youtubeVideoPinned?: boolean;
+  strictYouTubeVideoId?: boolean;
   audioFormat?: string | null;
   bitrateKbps?: number | null;
   sampleRateHz?: number | null;
@@ -141,12 +143,14 @@ export interface ArtistProfile {
 }
 
 export type VisualizerStyle = "bars" | "mirror" | "wave";
+export type VisualizerPlacement = "background" | "compact";
 
 export interface TrackListenStat {
   trackId: string;
   title: string;
   artist: string;
   artworkUrl?: string | null;
+  genre?: string | null;
   sourcePlatform?: PlaylistSourcePlatform | null;
   playCount: number;
   totalListenMs: number;
@@ -328,6 +332,7 @@ export interface AppSettings {
   audioOutputDeviceId: string;
   visualizerEnabled: boolean;
   visualizerStyle: VisualizerStyle;
+  visualizerPlacement: VisualizerPlacement;
   glassBlur: number;
   glassRefraction: number;
   glassDispersion: number;
@@ -378,6 +383,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   audioOutputDeviceId: "default",
   visualizerEnabled: true,
   visualizerStyle: "bars",
+  visualizerPlacement: "background",
   glassBlur: 15,
   glassRefraction: 100,
   glassDispersion: 50,

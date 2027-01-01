@@ -1,4 +1,20 @@
 @import "tailwindcss";
+@import "./liquid-controls.css";
+@import "./glass-motion.css";
+@import "./glass-surfaces.css";
+
+/* Native controls and interactive rows share the same affordance in every theme.
+   Keep text editing, drag handles and color sampling on their own cursors. */
+:where(button:enabled, a[href], summary, select:enabled, label:has(input:enabled),
+  input:enabled:is([type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=submit], [type=button]),
+  [role=button], [role=tab], [role=link], [role=menuitem], [role=option], [role=switch], [role=slider],
+  .bodo-playlist-card, [data-track-idx]):not(:where(:disabled, [aria-disabled=true],
+  .cursor-grab, .cursor-grabbing, .cursor-crosshair, .cursor-wait, .cursor-not-allowed)) {
+  cursor: pointer;
+}
+:where(button:disabled, select:disabled, input:disabled, [aria-disabled=true]):not(:where(.cursor-wait, [class~="disabled:cursor-wait"])) {
+  cursor: not-allowed;
+}
 
 :root {
   color-scheme: dark;
@@ -91,6 +107,8 @@ span.bg-accent {
 
 /* Superficies semánticas del sistema de diseño */
 .bodo-shell {
+  height: 100%;
+  height: 100dvh;
   background-color: var(--bodo-bg);
   transition: background-color 260ms var(--sc-ease-out);
 }
@@ -390,24 +408,23 @@ html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-player {
   border-color: transparent !important;
   box-shadow: none !important;
 }
-html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-surface-card {
-  background: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.11) 0%,
-    rgba(255, 255, 255, 0.03) 48%,
-    rgba(255, 255, 255, 0.07) 100%
-  );
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.32),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.10),
-    0 12px 30px -14px rgba(0, 0, 0, 0.38);
-}
+
 html[data-theme="liquid-glass"][data-liquid-webgl="on"] .bodo-input {
   background: rgba(255, 255, 255, 0.11);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.32),
     inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Floating controls need their own legible material above the glass canvas. */
+.bodo-floating-menu,
+html[data-theme="liquid-glass"] .bodo-floating-menu {
+  color: #f5f5f7;
+  background: linear-gradient(155deg, rgba(37, 38, 51, .97), rgba(19, 20, 30, .98));
+  border: 1px solid rgba(255, 255, 255, .19);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .58), inset 0 1px 0 rgba(255, 255, 255, .14);
+  backdrop-filter: blur(24px) saturate(145%);
+  -webkit-backdrop-filter: blur(24px) saturate(145%);
 }
 html[data-theme="liquid-glass"] .bodo-titlebar-btn {
   border-radius: 9999px;
@@ -1112,8 +1129,6 @@ html[data-theme="liquid-glass"] .bodo-sidebar button,
 html[data-theme="liquid-glass"] .bodo-player button,
 html[data-theme="liquid-glass"] .bodo-topbar button,
 html[data-theme="liquid-glass"] button.bg-accent {
-  position: relative;
-  overflow: hidden;
   transition:
     transform 340ms var(--lg-spring),
     background-color 220ms ease,
@@ -1121,46 +1136,46 @@ html[data-theme="liquid-glass"] button.bg-accent {
     box-shadow 280ms var(--lg-morph),
     border-color 220ms ease;
 }
-html[data-theme="liquid-glass"] button.bodo-expanded-pill:active:not(:disabled),
-html[data-theme="liquid-glass"] .bodo-expanded-seg-btn:active:not(:disabled),
-html[data-theme="liquid-glass"] .bodo-sidebar button:active:not(:disabled),
-html[data-theme="liquid-glass"] .bodo-player button:active:not(:disabled),
-html[data-theme="liquid-glass"] .bodo-topbar button:active:not(:disabled),
-html[data-theme="liquid-glass"] button.bg-accent:active:not(:disabled) {
-  transform: scale(0.945);
+/* The delegated press spring owns the scale during a press. */
+html[data-theme="liquid-glass"] button:enabled:active:not(.bodo-switch) {
+  scale: 1;
 }
 html[data-theme="liquid-glass"] .bodo-expanded-play-btn:hover:not(:disabled),
 html[data-theme="liquid-glass"] .bodo-player button.bg-white:hover:not(:disabled) {
   transform: scale(1.08);
   box-shadow: 0 10px 26px -6px rgba(255, 255, 255, 0.35), 0 8px 20px -8px rgba(0, 0, 0, 0.55);
 }
-html[data-theme="liquid-glass"] .bodo-expanded-play-btn:active:not(:disabled),
-html[data-theme="liquid-glass"] .bodo-player button.bg-white:active:not(:disabled) {
-  transform: scale(0.92);
+
+html[data-theme="liquid-glass"] :is(button.bg-accent, button.bodo-expanded-pill):not(.absolute, .fixed, .sticky) {
+  position: relative;
+  overflow: hidden;
 }
 
-/* Destello especular sutil al pasar sobre botones principales y pills en Liquid Glass */
+/* Move the light inside the button. Translating the layer itself leaked a
+   second stripe onto the artwork beside absolutely positioned play buttons. */
 html[data-theme="liquid-glass"] button.bodo-expanded-pill::after,
 html[data-theme="liquid-glass"] button.bg-accent::after {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(
-    115deg,
-    transparent 20%,
-    rgba(255, 255, 255, 0.28) 50%,
-    transparent 80%
-  );
-  transform: translateX(-120%);
-  transition: transform 520ms var(--lg-morph);
+  border-radius: inherit;
+  background: linear-gradient(115deg, transparent 42%, #ffffff47 50%, transparent 58%)
+    100% 50% / 300% 100% no-repeat;
+  opacity: 0;
 }
-html[data-theme="liquid-glass"] button.bodo-expanded-pill:hover::after,
-html[data-theme="liquid-glass"] button.bg-accent:hover:not(:disabled)::after {
-  transform: translateX(120%);
+html[data-theme="liquid-glass"] button:is(.bodo-expanded-pill,.bg-accent):enabled:is(:hover,:focus-visible)::after {
+  animation: glass-sheen 480ms ease-out;
+}
+@keyframes glass-sheen {
+  from { background-position: 100% 50%; opacity: 0; }
+  25%, 70% { opacity: 1; }
+  to { background-position: 0% 50%; opacity: 0; }
 }
 
 html[data-theme="liquid-glass"] .bodo-playlist-card {
+  /* The transform below already lifts the card. Cancel the utility offset. */
+  translate: none;
   transition:
     transform 360ms var(--lg-spring),
     background-color 240ms ease,
@@ -1170,7 +1185,7 @@ html[data-theme="liquid-glass"] .bodo-playlist-card {
 html[data-theme="liquid-glass"] .bodo-playlist-card:hover {
   transform: translateY(-4px) scale(1.012);
 }
-html[data-theme="liquid-glass"] .bodo-playlist-card:active {
+html[data-theme="liquid-glass"] .bodo-playlist-card:active:not(:has(button:active)) {
   transform: translateY(-1px) scale(0.985);
 }
 
@@ -1265,17 +1280,6 @@ html[data-theme="greenify"] button.bg-accent:active:not(:disabled) {
   }
 }
 
-@keyframes viewEnterLiquid {
-  0% {
-    opacity: 0;
-    transform: translateY(14px) scale(0.985);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
 @keyframes cardEnter {
   from {
     opacity: 0;
@@ -1298,42 +1302,12 @@ html[data-theme="greenify"] button.bg-accent:active:not(:disabled) {
   }
 }
 
-@keyframes modalPopLiquid {
-  0% {
-    opacity: 0;
-    transform: scale(0.9) translateY(16px);
-  }
-  65% {
-    opacity: 1;
-    transform: scale(1.015) translateY(-2px);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
-}
-
 @keyframes menuPop {
   from {
     opacity: 0;
     transform: scale(0.94) translateY(-4px);
   }
   to {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
-}
-
-@keyframes menuPopLiquid {
-  0% {
-    opacity: 0;
-    transform: scale(0.88) translateY(-8px);
-  }
-  70% {
-    opacity: 1;
-    transform: scale(1.02) translateY(1px);
-  }
-  100% {
     opacity: 1;
     transform: scale(1) translateY(0);
   }
@@ -1362,7 +1336,7 @@ html[data-theme="greenify"] button.bg-accent:active:not(:disabled) {
 @keyframes overlaySlideUpLiquid {
   0% {
     opacity: 0;
-    transform: translateY(34px) scale(0.972);
+    transform: translateY(12px);
   }
   100% {
     opacity: 1;
@@ -1426,9 +1400,6 @@ html[data-theme="greenify"] button.bg-accent:active:not(:disabled) {
 .animate-view-enter {
   animation: viewEnter 240ms var(--sc-ease-out) both;
 }
-html[data-theme="liquid-glass"] .animate-view-enter {
-  animation: viewEnterLiquid 360ms var(--lg-morph) both;
-}
 html[data-theme="greenify"] .animate-view-enter {
   animation: viewEnter 170ms var(--sc-ease-out) both;
 }
@@ -1436,10 +1407,6 @@ html[data-theme="greenify"] .animate-view-enter {
 .animate-card-enter {
   animation: cardEnter 320ms var(--sc-ease-out) both;
   animation-delay: calc(var(--stagger, 0) * 38ms);
-}
-html[data-theme="liquid-glass"] .animate-card-enter {
-  animation: viewEnterLiquid 420ms var(--lg-spring) both;
-  animation-delay: calc(var(--stagger, 0) * 34ms);
 }
 html[data-theme="greenify"] .animate-card-enter {
   animation: cardEnter 210ms var(--sc-ease-out) both;
@@ -1449,9 +1416,6 @@ html[data-theme="greenify"] .animate-card-enter {
 .animate-modal-pop {
   animation: modalPop 230ms var(--sc-ease-out) both;
 }
-html[data-theme="liquid-glass"] .animate-modal-pop {
-  animation: modalPopLiquid 360ms var(--lg-morph) both;
-}
 html[data-theme="greenify"] .animate-modal-pop {
   animation: modalPop 180ms var(--sc-ease-out) both;
 }
@@ -1459,9 +1423,6 @@ html[data-theme="greenify"] .animate-modal-pop {
 .animate-menu-pop {
   transform-origin: top center;
   animation: menuPop 180ms var(--sc-ease-out) both;
-}
-html[data-theme="liquid-glass"] .animate-menu-pop {
-  animation: menuPopLiquid 300ms var(--lg-spring) both;
 }
 html[data-theme="greenify"] .animate-menu-pop {
   animation: menuPop 140ms var(--sc-ease-out) both;
@@ -1475,7 +1436,7 @@ html[data-theme="greenify"] .animate-menu-pop {
   animation: overlaySlideUp 290ms var(--sc-ease-out) both;
 }
 html[data-theme="liquid-glass"] .animate-overlay-up {
-  animation: overlaySlideUpLiquid 420ms var(--lg-spring) both;
+  animation: overlaySlideUpLiquid 240ms var(--sc-ease-out);
 }
 html[data-theme="greenify"] .animate-overlay-up {
   animation: overlaySlideUp 210ms var(--sc-ease-out) both;

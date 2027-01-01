@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glassThumb } from "../../services/glassMotion";
   import { t } from "../../i18n/i18n.svelte";
 
   interface Props {
@@ -19,7 +20,7 @@
 </script>
 
 <div
-  class="flex items-center justify-between gap-4 {compact
+  class="settings-toggle-line flex items-center justify-between gap-4 {compact
     ? 'py-1.5'
     : 'py-2.5'}"
 >
@@ -48,6 +49,7 @@
   <button
     type="button"
     role="switch"
+    {@attach glassThumb}
     aria-checked={checked}
     data-checked={checked ? "true" : "false"}
     aria-label={label ?? t("settings.toggleOption")}

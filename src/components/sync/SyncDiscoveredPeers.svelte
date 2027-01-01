@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glassSurface } from "../../services/glassSurfaces";
   import { Laptop, Link2, Loader2, Radar, Smartphone } from "@lucide/svelte";
   import { t } from "../../i18n/i18n.svelte";
   import { player } from "../../stores/player.svelte";
@@ -28,7 +29,7 @@
 </script>
 
 {#if unpairedDiscovered.length > 0}
-  <section class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-[var(--sc-accent)]/30">
+  <section {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-[var(--sc-accent)]/30">
     <div>
       <h3 class="flex items-center gap-2 text-[15px] font-bold text-white">
         <Radar class="text-accent-soft h-4 w-4" />

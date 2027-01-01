@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { glassSurface } from "../services/glassSurfaces";
+  import { glassThumb } from "../services/glassMotion";
   import { Gamepad2 } from "@lucide/svelte";
   import { t } from "../i18n/i18n.svelte";
   import {
@@ -56,7 +58,7 @@
 </script>
 
 <div class="flex flex-col gap-5">
-  <section class="bodo-surface-card rounded-2xl p-5 ring-1 ring-white/[0.07]">
+  <section {@attach glassSurface} class="bodo-surface-card rounded-2xl p-5 ring-1 ring-white/[0.07]">
     <div class="flex items-start justify-between gap-4">
       <div class="min-w-0">
         <div class="flex flex-wrap items-center gap-2">
@@ -75,6 +77,7 @@
       <button
         type="button"
         role="switch"
+        {@attach glassThumb}
         aria-checked={Boolean(status?.discordEnabled)}
         data-checked={status?.discordEnabled ? "true" : "false"}
         aria-label={t("integrations.discordTitle")}

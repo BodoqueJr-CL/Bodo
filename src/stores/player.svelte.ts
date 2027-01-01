@@ -38,6 +38,7 @@ class PlayerReactiveBridge {
 
   // Search
   searchQuery = $state.raw(init.searchQuery);
+  submittedSearchQuery = $state.raw(init.submittedSearchQuery);
   searchResults = $state.raw(init.searchResults);
   isSearching = $state.raw(init.isSearching);
   searchError = $state.raw(init.searchError);
@@ -257,6 +258,11 @@ class PlayerReactiveBridge {
 }
 
 export const player: PlayerState = new PlayerReactiveBridge();
+
+const glassTheme = $derived(player.settings.appTheme === "liquid-glass");
+export const glassThemeEnabled = () => glassTheme;
+const glassMotion = $derived(glassTheme && player.settings.motion !== "reduced");
+export const glassMotionEnabled = () => glassMotion;
 
 const DATA_KEYS = Object.keys(init).filter(
   (k) => typeof (init as unknown as Record<string, unknown>)[k] !== "function",

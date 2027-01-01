@@ -6,6 +6,7 @@ mod local_http;
 mod local_music;
 mod lyrics;
 mod mcp;
+mod recognition;
 mod security;
 mod soundcloud;
 mod spotify_web;
@@ -118,6 +119,18 @@ async fn search_youtube_versions(
         custom_query.as_deref(),
     )
     .await
+}
+
+#[tauri::command]
+async fn search_youtube_discovery(
+    sc_state: tauri::State<'_, Arc<SoundCloudState>>,
+    query: String,
+) -> Result<external_import::YouTubeDiscovery, &'static str> {
+    let query = query.trim();
+    if query.is_empty() || query.chars().count() > 160 {
+        return Err("invalidQuery");
+    }
+    Ok(external_import::search_youtube_discovery(sc_state.http_client(), query).await)
 }
 
 #[tauri::command]
@@ -895,6 +908,9 @@ pub fn run() {
             resolve_soundcloud_url,
             resolve_youtube_match,
             search_youtube_versions,
+            search_youtube_discovery,
+            recognition::recognize_song,
+            recognition::cancel_song_recognition,
             get_youtube_skip_segments,
             resolve_youtube_audio_stream,
             get_ytdlp_status,

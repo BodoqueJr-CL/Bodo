@@ -67,6 +67,8 @@ Grab the latest release for your platform from the **[Releases page](https://git
 
 ## Features
 
+- **YouTube Music discovery** - Search for songs and artists from the top bar, browse genres, and play song results directly in Bodo. Right-click a song to like it, add it to a playlist, or manage the queue. Home recommends music based on your listening history, favorite artists, and available genre tags.
+- **Shazam recognition on Windows** - Choose PC audio or the default microphone. Bodo captures up to 10 seconds in memory, calculates an audio fingerprint, and sends that fingerprint to Shazam over the internet.
 - **Unified music playback** — SoundCloud, full Spotify playlists (no 100-track limit), audio-only YouTube extraction, and lossless local files (`FLAC`, `WAV`, `ALAC`, `MP3`, `OGG`, `M4A`, `AAC`, `Opus`)
 - **Custom themed title bar** — Frameless window controls that adapt to **Bodo**, **Liquid Glass**, and **Greenify** (toggleable in Settings, enabled by default)
 - **Local-first portable data** — Cache, `yt-dlp`, covers, and credentials live cleanly inside Bodo's install folder (`data\`) on Windows with a 1-click **Open folder** button

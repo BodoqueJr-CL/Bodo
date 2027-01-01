@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { glassSurface } from "../services/glassSurfaces";
+  import GlassAction from "./GlassAction.svelte";
   import {
     ArrowLeft,
     ChevronRight,
@@ -180,7 +182,7 @@
   >
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div
-      class="bodo-modal animate-modal-pop max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-white/[0.1] p-5 sm:p-6 shadow-2xl"
+      {@attach glassSurface} class="bodo-modal animate-modal-pop max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-t-3xl sm:rounded-2xl border border-white/[0.1] p-5 sm:p-6 shadow-2xl"
       onclick={(e) => e.stopPropagation()}
     >
       <!-- Cabecera común -->
@@ -241,7 +243,7 @@
           <button
             type="button"
             onclick={() => (mode = "import")}
-            class="group flex items-center gap-3.5 rounded-xl bg-white/[0.03] p-3.5 text-left ring-1 ring-white/[0.07] transition-all hover:bg-white/[0.065] hover:ring-emerald-500/40 active:scale-[0.99]"
+            class="glass-tile group flex items-center gap-3.5 rounded-xl bg-white/[0.03] p-3.5 text-left ring-1 ring-white/[0.07] transition-all hover:bg-white/[0.065] hover:ring-emerald-500/40 active:scale-[0.99]"
           >
             <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/25">
               <Link2 class="h-5 w-5" />
@@ -260,7 +262,7 @@
           <button
             type="button"
             onclick={() => (mode = "local")}
-            class="group flex items-center gap-3.5 rounded-xl bg-white/[0.03] p-3.5 text-left ring-1 ring-white/[0.07] transition-all hover:bg-white/[0.065] hover:ring-amber-500/40 active:scale-[0.99]"
+            class="glass-tile group flex items-center gap-3.5 rounded-xl bg-white/[0.03] p-3.5 text-left ring-1 ring-white/[0.07] transition-all hover:bg-white/[0.065] hover:ring-amber-500/40 active:scale-[0.99]"
           >
             <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/25">
               <FolderOpen class="h-5 w-5" />
@@ -279,7 +281,7 @@
           <button
             type="button"
             onclick={() => (mode = "empty")}
-            class="group flex items-center gap-3.5 rounded-xl bg-white/[0.03] p-3.5 text-left ring-1 ring-white/[0.07] transition-all hover:bg-white/[0.065] hover:ring-white/20 active:scale-[0.99]"
+            class="glass-tile group flex items-center gap-3.5 rounded-xl bg-white/[0.03] p-3.5 text-left ring-1 ring-white/[0.07] transition-all hover:bg-white/[0.065] hover:ring-white/20 active:scale-[0.99]"
           >
             <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/[0.07] text-zinc-200 ring-1 ring-white/[0.1]">
               <ListPlus class="h-5 w-5" />
@@ -382,13 +384,15 @@
             </button>
             <button
               type="submit"
+              aria-busy={player.isImporting}
               disabled={player.isImporting || !url.trim()}
               class="bg-accent accent-shadow inline-flex items-center gap-2 rounded-full px-5 py-2 text-[12.5px] font-bold text-white transition active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {#if player.isImporting}
-                <Loader2 class="h-3.5 w-3.5 animate-spin" />
-              {/if}
-              {player.isImporting ? t("create.importing") : t("topbar.import")}
+              <GlassAction busy={player.isImporting} label={player.isImporting ? t("create.importing") : t("topbar.import")}>
+                {#if player.isImporting}
+                  <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                {/if}
+              </GlassAction>
             </button>
           </div>
         </form>
@@ -535,15 +539,17 @@
             </button>
             <button
               type="submit"
+              aria-busy={player.isImportingLocal}
               disabled={player.isImportingLocal || !name.trim() || !hasLocalSelection}
               class="bg-accent accent-shadow inline-flex items-center gap-2 rounded-full px-5 py-2 text-[12.5px] font-bold text-white transition active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {#if player.isImportingLocal}
-                <Loader2 class="h-3.5 w-3.5 animate-spin" />
-              {/if}
-              {player.isImportingLocal
+              <GlassAction busy={player.isImportingLocal} label={player.isImportingLocal
                 ? t("create.creating")
-                : t("create.createPlaylist")}
+                : t("create.createPlaylist")}>
+                {#if player.isImportingLocal}
+                  <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                {/if}
+              </GlassAction>
             </button>
           </div>
         </form>

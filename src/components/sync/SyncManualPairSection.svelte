@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glassSurface } from "../../services/glassSurfaces";
   import { untrack } from "svelte";
   import {
     Camera,
@@ -197,7 +198,7 @@
   }
 </script>
 
-<section class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
+<section {@attach glassSurface} class="bodo-surface-card rounded-2xl p-4 sm:p-5 ring-1 ring-white/[0.06]">
   <button
     type="button"
     onclick={() => (showManualPair = !showManualPair)}

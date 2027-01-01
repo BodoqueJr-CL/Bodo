@@ -1,0 +1,166 @@
+/* The flash is visible only while its press animation is running. */
+.glass-anchor { position: relative; }
+.glass-flash {
+  position: absolute;
+  pointer-events: none;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0;
+  background: radial-gradient(ellipse min(100%, 110px) 50% at var(--light-x) 50%, #fff5, transparent);
+}
+.glass-tabs {
+  isolation: isolate;
+  transform: var(--tab-shape, none);
+  transform-origin: center;
+}
+.glass-tabs > button { user-select: none; }
+.glass-tabs:not(.genres,.app-chrome) > button { touch-action: pan-y; }
+.glass-selection {
+  display: none;
+  --lift: 0;
+  pointer-events: none;
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  border-radius: 999px;
+  background:
+    linear-gradient(155deg, #ffffff38, #fff1 40%, #0001 75%, #fff2),
+    color-mix(in srgb, var(--sc-accent) 46%, #24294793);
+  box-shadow: inset 0 1px 1px #fffa, inset 0 -1px 2px #fff5,
+    inset 0 0 0 1px #ffffff30, 0 3px 9px -4px #0009;
+  filter: brightness(calc(1 + .18 * var(--lift)));
+}
+.glass-selected > .glass-selection { display: block; }
+.glass-selection canvas {
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity .2s ease;
+}
+.glass-selection canvas[data-ready] { opacity: calc(.22 + .32 * var(--lift)); }
+:root[data-theme="liquid-glass"] .glass-selected > button:is([aria-pressed=true],[aria-current=page]):not(.accent-soft-bg) {
+  background: transparent;
+  box-shadow: none;
+  border-color: transparent;
+  color: white;
+  animation: none;
+}
+:root[data-theme="liquid-glass"] .glass-tabs > button:active:enabled { transform: none; }
+:root[data-theme="liquid-glass"] .glass-selected > button::after { display: none; }
+:root[data-theme="liquid-glass"] .glass-badge {
+  min-width: 22px;
+  padding: 2px 6px;
+  text-align: center;
+  color: var(--glass-ink);
+  border-radius: 999px;
+  background: var(--glass-well);
+  box-shadow: var(--glass-edge);
+  transition: transform 320ms var(--lg-spring);
+}
+:root[data-theme="liquid-glass"] button:hover > .glass-badge { transform: scale(1.13) translateY(-1px); }
+
+:root[data-theme="liquid-glass"] button:has(> .glass-action) {
+  background: none;
+  box-shadow: none;
+  padding: 0;
+  overflow: visible;
+  min-height: 0;
+  max-width: 100%;
+}
+:root[data-theme="liquid-glass"] button:has(> .glass-action)::after { display: none; }
+:root[data-theme="liquid-glass"] button[aria-busy=true]:has(> .glass-action) { opacity: 1; cursor: progress; }
+:root[data-theme="liquid-glass"] .search-action .glass-action { --drop: 25px; }
+:root[data-theme="liquid-glass"] .search-action .drop-label { padding: 4px 7px 4px 10px; }
+:root[data-theme="liquid-glass"] .topbar-search:has(.glass-action) .bodo-input { padding-right: 116px; }
+
+/* The thumb's two radii and frost come from pressedLens each frame. */
+:root[data-theme="liquid-glass"] [data-glass-track] .slider-rail { height: 5px; }
+:root[data-theme="liquid-glass"] [data-glass-track]:has([data-dragging=true]) .slider-rail { height: 7px; }
+:root[data-theme="liquid-glass"] [data-glass-track] :is(.bodo-switch-thumb, .bodo-slider-thumb) {
+  width: var(--knob-w) !important;
+  height: var(--knob-h) !important;
+  top: 50% !important;
+  translate: -50% -50%;
+  transform: none !important;
+  scale: 1;
+  pointer-events: none;
+  overflow: hidden;
+  border: 1px solid #ffffff99;
+  background: linear-gradient(155deg, #ffffff61, #ffffff08 57%, #ffffff28), rgb(247 249 255 / var(--frost));
+  backdrop-filter: saturate(160%) brightness(1.16);
+  box-shadow: inset 0 1px 1px #fff9, inset 0 -1px 2px #fff6, 0 2px 6px #06072165;
+  transition: opacity .15s;
+}
+:root[data-theme="liquid-glass"] [data-glass-track] .bodo-switch-thumb { left: var(--knob-x); }
+:root[data-theme="liquid-glass"] [data-glass-track] .bodo-slider-thumb::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 100%;
+  top: 50%;
+  height: 6px;
+  transform: translateY(-50%) scaleY(var(--zoom));
+  border-radius: 35%;
+  opacity: calc(1 - var(--frost));
+  background: linear-gradient(to right, var(--glass-fill) 48%, #ffffff54 52%);
+  filter: blur(.6px);
+}
+:root[data-theme="liquid-glass"] [data-glass-track]:focus-visible .bodo-slider-thumb { opacity: 1; }
+:root[data-theme="liquid-glass"] [data-glass-track] .bodo-slider-thumb[data-dragging=true] { z-index: 5; }
+/* The row already owns the glass surface. Keep keyboard and press feedback
+   on the circular play control, separate from the adjacent menu button. */
+:root[data-theme="liquid-glass"] .song-row .song-play {
+  appearance: none;
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-theme="liquid-glass"] .song-row .song-play:focus-visible { outline: none; }
+:root[data-theme="liquid-glass"] .song-play:focus-visible .action {
+  outline: 2px solid var(--glass-soft);
+  outline-offset: 2px;
+}
+:root[data-theme="liquid-glass"] .song-play .action {
+  transition: transform 360ms var(--lg-spring), box-shadow 280ms, background-color 220ms;
+}
+:root[data-theme="liquid-glass"] .song-play:is(:hover,:focus-visible) .action {
+  background: var(--glass-choice);
+  box-shadow: var(--glass-edge);
+  transform: scale(1.07);
+}
+:root[data-theme="liquid-glass"] .song-play:active .action { transform: scale(.91); transition-duration: 90ms; }
+:root[data-theme="liquid-glass"] .bodo-floating-menu button { transition: background-color 180ms, color 180ms, scale 300ms var(--lg-spring); }
+:root[data-theme="liquid-glass"] .bodo-floating-menu button:focus-visible { outline-offset: -2px; }
+
+/* Do not scale entire scrolling views or stack zooms on nested content. */
+@keyframes glass-unfold {
+  from { scale: .975; }
+  to { scale: 1; }
+}
+@keyframes glass-reveal { from { opacity: 0; } to { opacity: 1; } }
+@keyframes glass-arrive {
+  from { translate: 0 5px; }
+  to { translate: 0; }
+}
+@keyframes glass-icon { from { scale: .64; rotate: -9deg; } to { scale: 1; rotate: 0deg; } }
+:root[data-theme="liquid-glass"] :is(.animate-menu-pop, .track-menu:popover-open) {
+  animation: glass-unfold 210ms var(--glass-settle,ease-out), glass-reveal 120ms ease-out;
+}
+:root[data-theme="liquid-glass"] :is(.animate-modal-pop,.recognition-dialog[open]) {
+  animation: glass-arrive 240ms var(--glass-settle,ease-out), glass-reveal 150ms ease-out;
+}
+:root[data-theme="liquid-glass"] :is(.animate-view-enter,.discovery .song-grid,.discovery .artist-grid) {
+  animation: glass-reveal 160ms ease-out;
+}
+:root[data-theme="liquid-glass"] :is(.animate-card-enter,.recognition-result) {
+  animation: glass-arrive 240ms var(--glass-settle,ease-out) backwards, glass-reveal 150ms ease-out backwards;
+  animation-delay: calc(min(var(--stagger,0), 5) * 15ms);
+}
+:root[data-theme="liquid-glass"] :is(.player-transport .bg-white,.bodo-expanded-play-btn,.song-play .action) > svg:not(.animate-spin) {
+  animation: glass-icon 320ms var(--glass-cross,ease-out);
+}
+:root[data-theme="liquid-glass"] .bodo-queue-wrap { transition-timing-function: var(--glass-settle,ease-out); }
+@media (min-width: 768px) {
+  .glass-tabs.app-chrome.glass-anchor { position: sticky; }
+}

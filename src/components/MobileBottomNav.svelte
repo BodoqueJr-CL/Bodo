@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { glassTabs } from "../services/glassMotion";
   import { Heart, Home, Library, Search, Settings } from "@lucide/svelte";
   import type { TranslationKey } from "../i18n";
   import { t } from "../i18n/i18n.svelte";
@@ -15,6 +16,7 @@
 </script>
 
 <nav
+  {@attach glassTabs}
   class="bodo-mobile-nav app-chrome flex md:hidden shrink-0 items-center justify-around border-t px-1.5 py-1.5 backdrop-blur-xl"
   aria-label={t("nav.mobileAria")}
 >
@@ -26,6 +28,8 @@
     )}
     <button
       type="button"
+      data-glass-tab
+      aria-current={isActive ? "page" : undefined}
       onclick={() => {
         if (item.id === "settings") {
           const defaultTab =

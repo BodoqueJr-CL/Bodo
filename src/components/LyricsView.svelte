@@ -494,7 +494,8 @@
                     void player.pinTrackLyrics(currentTrack.id, cand.id);
                     showSearch = false;
                   }}
-                  class="flex w-full flex-col gap-1 rounded-xl p-2.5 text-left ring-1 transition {isActive
+                  aria-pressed={isActive}
+                  class="glass-tile flex w-full flex-col gap-1 rounded-xl p-2.5 text-left ring-1 transition {isActive
                     ? 'accent-soft-bg ring-[var(--sc-accent)]/60'
                     : 'bg-white/[0.03] ring-white/[0.07] hover:bg-white/[0.08]'}"
                 >
@@ -648,7 +649,8 @@
               <button
                 type="button"
                 bind:this={lineRefs[i]}
-                data-active={active}
+                data-lyric-line
+                  data-active={active}
                 aria-current={active ? "true" : undefined}
                 onclick={() => {
                   if (effectiveDurationMs > 0 && line.timeMs !== null) {

@@ -317,6 +317,9 @@ function pickPortableSettings(settings: AppSettings): Partial<AppSettings> {
     motion: settings.motion,
     ambientGlow: settings.ambientGlow,
     showHeroBanner: settings.showHeroBanner,
+    visualizerEnabled: settings.visualizerEnabled,
+    visualizerStyle: settings.visualizerStyle,
+    visualizerPlacement: settings.visualizerPlacement,
     skipMusicIntros: settings.skipMusicIntros,
     glassBlur: settings.glassBlur,
     glassRefraction: settings.glassRefraction,
@@ -619,6 +622,15 @@ function mergeSettingsSafely(
   }
   if (typeof incoming.showHeroBanner === "boolean") {
     next.showHeroBanner = incoming.showHeroBanner;
+  }
+  if (typeof incoming.visualizerEnabled === "boolean") {
+    next.visualizerEnabled = incoming.visualizerEnabled;
+  }
+  if (incoming.visualizerStyle === "bars" || incoming.visualizerStyle === "mirror" || incoming.visualizerStyle === "wave") {
+    next.visualizerStyle = incoming.visualizerStyle;
+  }
+  if (incoming.visualizerPlacement === "background" || incoming.visualizerPlacement === "compact") {
+    next.visualizerPlacement = incoming.visualizerPlacement;
   }
   if (typeof incoming.glassBlur === "number" && Number.isFinite(incoming.glassBlur)) {
     next.glassBlur = Math.max(0, Math.min(32, incoming.glassBlur));
