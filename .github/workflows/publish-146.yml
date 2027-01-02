@@ -1,0 +1,69 @@
+name: Publish Bodo v1.4.6
+on:
+  push:
+    branches: [release/v1.4.6]
+    paths: [.github/workflows/publish-146.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency: bodo-release-146
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: BodoqueJr-CL/Bodo
+    steps:
+      - name: Check source and both builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/commits/main --jq .sha)" = "dbede10a71292091871abc12d6a501b2ffedda4f"
+          gh api repos/$GH_REPO/actions/runs/53222248447 | jq -e '.conclusion == "success" and .head_sha == "dbede10a71292091871abc12d6a501b2ffedda4f"'
+          gh api repos/$GH_REPO/actions/runs/53222270989 | jq -e '.conclusion == "success" and .head_sha == "73ecb7f300042a47f768ea77860be50784889f15"'
+          gh run download 53222270989 --repo "$GH_REPO" --name Bodo-Windows-1.4.6
+          echo "8bda3f2e8c1c4b4ca0383706c8d836ee8ffeb7baeeaf60b672546c8ef608691c  Bodo-Setup.exe" | sha256sum -c -
+          : > Bodo-Android.apk
+          for part in 04919681faa6339f2c683dc11bc283535de0fed3 00e6873b5493c4a87ce581fa890a3d40a4bdd273 9cac58f0279827be295c10ba074c012e4715a77b 3b684af5c0f957bfa6ad6a3e41250cf0750695fa 34eb53013eb6e8a8545fb39f47dfb43473bed5d7 0e5aaca6ab1e7127164168d0ca08eac25c399893 39609d2bfb25ab8c3196e0846e72a0b46c03c285 c427bc3e28deb798aaf25f3ff936629ff2c6be74 af384819489719561305c88074501bdd53700f7e 508cd3e679a0d628e44c67909e6d5261bbe82aa4 c9ac81978e84db96931c172503fe0e33be38ec2b f9f5ba518cefee1103e3794c37993a3bdb881a4a f0036e3ff1c899ccf610827cc35c200517015951 d193f60a94cfdda9e844e1641352a314a95c4aef 468322f5510df8f8886692f01e052b5ed476863a afafd95e0e246d37f5f724855c145941b282af40 9a5b9d4d8e5a38f2f8524df13f91df2ad2326c22 db6bab9a2ed865a1c514819e595ff99856d9266d 3f15fcc27e35120f059601ecb26468f391261b8d f494ab7337aaf9acbf12a90fb980bba1f1b465f6 ef31ad936f8938411014021b02e24acedf685f0e; do
+            gh api "repos/$GH_REPO/git/blobs/$part" --jq .content | base64 --decode >> Bodo-Android.apk
+          done
+          echo "67f5c9b0ea28330bd21e6429e1bbe4641c1690094e85d0e24c8bd52b6b794f99  Bodo-Android.apk" | sha256sum -c -
+      - name: Prepare release and verify the uploaded assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'BODO_NOTES'
+          ## Reproducción y sonido
+          
+          - Corregimos un fallo al reiniciar Bodo. El crossfade, la velocidad de reproducción, el ecualizador y el volumen se aplican antes de reproducir la primera canción.
+          - Si cierras la aplicación justo después de cambiar tus preferencias, Bodo recupera los ajustes pendientes al abrirse. También recuerda el volumen anterior si cerraste con el sonido silenciado.
+          - El ecualizador ajusta el nivel al subir varias bandas. Un limitador estéreo protege los picos cuando el motor de audio lo admite.
+          - Los fundidos y las pausas responden con más suavidad. Corregimos casos en los que una pista podía quedar en silencio o perder la posición al reanudar.
+          - Al arrastrar la barra de progreso, Bodo muestra la posición y salta al soltarla. También mejoramos la recuperación ante interrupciones de la conexión.
+          
+          ## Inicio y búsqueda
+          
+          - Busca música y reproduce los resultados directamente en Bodo. Desde el menú de cada canción puedes añadirla a una playlist, marcarla como favorita o gestionar la cola.
+          - Los artistas aparecen en una sola sección, con menos duplicados y resultados más relevantes.
+          - En Windows puedes identificar canciones con Shazam desde el audio del equipo o el micrófono, sin instalar otra aplicación.
+          
+          ## Diseño y dispositivos
+          
+          - Renovamos los controles y las animaciones de Liquid Glass. Mejoramos la legibilidad de los menús y el ajuste del visualizador al cambiar el tamaño de la ventana.
+          - Bodo detecta cambios en las salidas de audio disponibles y puede volver a la salida predeterminada si se desconecta la elegida.
+          - En Android corregimos estados de reproducción en la notificación al pausar, terminar una canción o interrumpirse la carga.
+          
+          ## Descargas
+          
+          - **Windows 10 y 11 de 64 bits** · `Bodo-Setup.exe`
+          - **Android ARM64** · `Bodo-Android.apk`
+          BODO_NOTES
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = v1.4.5
+          gh release create v1.4.6 --repo "$GH_REPO" --draft --target dbede10a71292091871abc12d6a501b2ffedda4f --title 'Bodo v1.4.6' --notes-file notes.md Bodo-Setup.exe Bodo-Android.apk
+          rid=$(gh api "repos/$GH_REPO/releases?per_page=30" --jq '.[] | select(.tag_name=="v1.4.6" and .draft==true) | .id')
+          test -n "$rid"
+          gh api "repos/$GH_REPO/releases/$rid" > draft.json
+          jq -e '.draft == true and .target_commitish == "dbede10a71292091871abc12d6a501b2ffedda4f" and (.assets|length==2) and any(.assets[]; .name=="Bodo-Android.apk" and .state=="uploaded" and .digest=="sha256:67f5c9b0ea28330bd21e6429e1bbe4641c1690094e85d0e24c8bd52b6b794f99") and any(.assets[]; .name=="Bodo-Setup.exe" and .state=="uploaded" and .digest=="sha256:8bda3f2e8c1c4b4ca0383706c8d836ee8ffeb7baeeaf60b672546c8ef608691c")' draft.json
+          gh api -X PATCH "repos/$GH_REPO/releases/$rid" -F draft=false -f make_latest=true --jq .html_url
+          gh api repos/$GH_REPO/releases/latest --jq '.tag_name, .assets[].digest'
