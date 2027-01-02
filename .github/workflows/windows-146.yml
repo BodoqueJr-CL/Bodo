@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ca97f1c1dad35ffe2ef9d70941df104cfd236ddf
+          ref: dbede10a71292091871abc12d6a501b2ffedda4f
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
       - uses: dtolnay/rust-toolchain@stable

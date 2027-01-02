@@ -13,6 +13,7 @@ export type PersistedPlayerState = Pick<
   | "likedTracks"
   | "history"
   | "volume"
+  | "lastNonZeroVolume"
   | "repeatMode"
   | "isShuffled"
   | "isQueueOpen"
@@ -29,6 +30,14 @@ export type PersistedPlayerState = Pick<
   | "mcpConfig"
   | "listeningStats"
 >;
+
+// Keep only these preferences in a short-lived recovery record. The library
+// and connection credentials stay in the native file.
+const preferenceKeys = ["settings", "volume", "lastNonZeroVolume", "repeatMode", "isShuffled", "isQueueOpen"] as const;
+
+function preferences(state: Partial<PersistedPlayerState>) {
+  return Object.fromEntries(preferenceKeys.filter(k => state[k] !== undefined).map(k => [k, state[k]]));
+}
 
 function hasPersistedStateChanged(
   prev: Record<string, unknown> | null,
@@ -53,19 +62,31 @@ export function createSmartPersistStorage(): PersistStorage<PersistedPlayerState
   } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let listenersAttached = false;
+  let saving = false;
+  let revision = 0;
+  let readFailed = false;
 
   const flush = () => {
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
     }
-    if (!pending) return;
+    if (saving || !pending || readFailed) return;
     const item = pending;
+    const current = revision;
     pending = null;
     try {
       const serialized = JSON.stringify(item.value);
       if (isTauriRuntime()) {
-        void saveLibraryStateFile(serialized).catch(() => {});
+        saving = true;
+        void saveLibraryStateFile(serialized).then(() => {
+          if (revision === current) window.localStorage.removeItem(item.name + ":pending");
+        }).catch(() => {
+          // Leave the recovery record for the next launch.
+        }).finally(() => {
+          saving = false;
+          if (pending && timer === null) flush();
+        });
       } else {
         window.localStorage.setItem(item.name, serialized);
       }
@@ -87,49 +108,65 @@ export function createSmartPersistStorage(): PersistStorage<PersistedPlayerState
   return {
     getItem: async (name) => {
       if (typeof window === "undefined") return null;
+      readFailed = false;
       try {
         let raw: string | null = null;
+        let migrateLegacy = false;
         if (isTauriRuntime()) {
-          raw = await loadLibraryStateFile().catch(() => null);
+          raw = await loadLibraryStateFile();
           if (!raw) {
             // One-time transparent migration from legacy WebView2 localStorage
-            const legacy = window.localStorage.getItem(name);
-            if (legacy) {
-              raw = legacy;
-              await saveLibraryStateFile(legacy).catch(() => {});
-              try {
-                window.localStorage.removeItem(name);
-              } catch {
-                // Ignore cleanup failure.
-              }
-            }
+            raw = window.localStorage.getItem(name);
+            migrateLegacy = Boolean(raw);
           }
         } else {
           raw = window.localStorage.getItem(name);
         }
-        if (!raw) return null;
-        const parsed = JSON.parse(raw) as StorageValue<PersistedPlayerState>;
-        if (parsed && parsed.state && typeof parsed.state === "object") {
-          lastState = { ...(parsed.state as unknown as Record<string, unknown>) };
+        let saved: Record<string, unknown> | null = null;
+        if (isTauriRuntime()) {
+          try {
+            const recovery = window.localStorage.getItem(name + ":pending");
+            if (recovery) saved = preferences(JSON.parse(recovery));
+          } catch { /* Invalid recovery data must not hide a valid library. */ }
+        }
+        if (!raw && !saved) return null;
+        const parsed = (raw ? JSON.parse(raw) : { state: {}, version: 0 }) as StorageValue<PersistedPlayerState>;
+        if (!parsed?.state || typeof parsed.state !== "object" || Array.isArray(parsed.state)) {
+          throw new Error("Invalid library state");
+        }
+        if (saved) Object.assign(parsed.state, saved);
+        lastState = { ...parsed.state };
+        if (migrateLegacy || saved) {
+          try {
+            await saveLibraryStateFile(JSON.stringify(parsed));
+            if (migrateLegacy) window.localStorage.removeItem(name);
+            if (saved) window.localStorage.removeItem(name + ":pending");
+          } catch { /* Keep the original record until a native save succeeds. */ }
         }
         return parsed;
       } catch {
+        // Do not overwrite an unreadable library with a new, empty one.
+        readFailed = true;
         return null;
       }
     },
     setItem: (name, value) => {
-      if (typeof window === "undefined") return;
+      if (typeof window === "undefined" || readFailed) return;
       ensureFlushListeners();
       const nextState = value.state as unknown as Record<string, unknown>;
       if (!hasPersistedStateChanged(lastState, nextState)) {
         return;
       }
+      revision++;
+      if (isTauriRuntime() && preferenceKeys.some(key => !Object.is(lastState?.[key], nextState[key]))) {
+        try {
+          window.localStorage.setItem(name + ":pending", JSON.stringify(preferences(value.state)));
+        } catch { /* The normal native save still works without Web Storage. */ }
+      }
       lastState = { ...nextState };
       pending = { name, value };
-      if (timer !== null) {
-        clearTimeout(timer);
-      }
-      timer = setTimeout(flush, 450);
+      // Bound the wait even while a slider or playback statistics keep changing.
+      if (timer === null) timer = setTimeout(flush, 450);
     },
     removeItem: (name) => {
       if (timer !== null) {
@@ -137,9 +174,11 @@ export function createSmartPersistStorage(): PersistStorage<PersistedPlayerState
         timer = null;
       }
       pending = null;
+      revision++;
       lastState = null;
       if (typeof window !== "undefined") {
         window.localStorage.removeItem(name);
+        window.localStorage.removeItem(name + ":pending");
       }
     },
   };

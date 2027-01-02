@@ -563,7 +563,8 @@ class AudioEngine {
   public applyAudioSettings(settings: AudioSettingsSlice) {
     this.audioQuality = settings.audioQuality;
     this.eqEnabled = settings.eqEnabled;
-    this.eqBands = [...settings.eqBands] as [number, number, number, number, number];
+    const bands = Array.isArray(settings.eqBands) ? settings.eqBands : [];
+    this.eqBands = [eqGain(bands[0]), eqGain(bands[1]), eqGain(bands[2]), eqGain(bands[3]), eqGain(bands[4])];
     this.normalizeVolume = settings.normalizeVolume;
     this.lowRamBuffer = settings.lowRamBuffer;
     this.skipMusicIntros = settings.skipMusicIntros ?? true;
@@ -652,10 +653,11 @@ class AudioEngine {
     const effectiveSec = Math.min(this.crossfadeDurationSec, Math.max(1, duration * 0.4 / this.currentPlaybackRate));
     const remaining = (duration - currentTime) / this.currentPlaybackRate;
     if (remaining > 0.2 && remaining <= effectiveSec) {
-      this.crossfadeTriggeredForToken = this.loadToken;
-      const started = this.callbacks?.onCrossfadeNext?.(effectiveSec) ?? false;
-      if (!started) {
-        // Keep token marked so we don't spam on every timeupdate when repeat=one or queue empty
+      const token = this.loadToken;
+      this.crossfadeTriggeredForToken = token;
+      // A track may still be queued or repeat-one disabled during this window.
+      if (!this.callbacks?.onCrossfadeNext?.(effectiveSec) && this.loadToken === token) {
+        this.crossfadeTriggeredForToken = -1;
       }
     }
   }

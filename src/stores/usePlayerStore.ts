@@ -623,7 +623,6 @@ export const usePlayerStore = createStore<PlayerState>()(
       initAppData: async () => {
         const settings = get().settings;
         applyThemeAttributes(settings, get().dynamicAccentColor);
-        audioEngine.applyAudioSettings(settings);
         setCloseToTray(settings.closeToTray);
         setWindowDecorations(!settings.customTitleBar);
         const resolvedLang = resolveLanguage(settings.language);
@@ -1382,12 +1381,14 @@ export const usePlayerStore = createStore<PlayerState>()(
     {
       name: "bodo-storage-v1",
       storage: smartPersistStorage,
+      skipHydration: true,
       partialize: (state): PersistedPlayerState => ({
         playlists: state.playlists,
         localTracks: state.localTracks,
         likedTracks: state.likedTracks,
         history: state.history,
         volume: state.volume,
+        lastNonZeroVolume: state.lastNonZeroVolume,
         repeatMode: state.repeatMode,
         isShuffled: state.isShuffled,
         isQueueOpen: state.isQueueOpen,
@@ -1460,6 +1461,8 @@ export const usePlayerStore = createStore<PlayerState>()(
         return {
           ...currentState,
           ...persisted,
+          lastNonZeroVolume: persisted.lastNonZeroVolume ??
+            (persisted.volume && persisted.volume > 0.005 ? persisted.volume : currentState.lastNonZeroVolume),
           syncConfig: {
             ...createDefaultSyncConfig(),
             ...(persisted.syncConfig ?? {}),
@@ -1583,3 +1586,8 @@ export const usePlayerStore = createStore<PlayerState>()(
 );
 
 attachRuntimeObservers(usePlayerStore);
+
+export async function restorePlayer() {
+  await usePlayerStore.persist.rehydrate();
+  usePlayerStore.getState().initAudioEngine();
+}

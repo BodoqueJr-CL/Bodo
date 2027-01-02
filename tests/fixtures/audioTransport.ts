@@ -68,6 +68,66 @@ engine.applyAudioSettings(settings);
 engine.setVolume(1);
 const local = (id: string) => ({ id, title: id, artist: "Test", durationMs: 180000, isLocal: true, localPath: id });
 const [a, b] = elements;
+if (process.argv[2] === "restart") {
+  const storage = new Map<string, string>();
+  const events = new EventTarget();
+  Object.assign(window, {
+    addEventListener: events.addEventListener.bind(events),
+    localStorage: {
+      setItem: (k: string, v: string) => storage.set(k, v),
+      getItem: (k: string) => storage.get(k) ?? null,
+      removeItem: (k: string) => storage.delete(k),
+    },
+  });
+  Object.assign(globalThis, { document: Object.assign(new EventTarget(), { hidden: false }) });
+  const key = "bodo-storage-v1";
+  let file = JSON.stringify({ version: 0, state: {
+    volume: .47, settings: { ...settings, playbackRate: 1.5, crossfadeEnabled: true, crossfadeDurationSec: 6 },
+    likedTracks: [local("kept")],
+  } });
+  let release!: () => void;
+  const readBarrier = new Promise<void>(done => { release = done; });
+  Object.assign(window.__TAURI_INTERNALS__, {
+    invoke: async (cmd: string, args: any) => {
+      if (cmd === "load_library_state") { await readBarrier; return file; }
+      if (cmd === "save_library_state") file = args.content;
+      if (cmd === "get_local_audio_url") return args.filePath;
+      return null;
+    },
+  });
+  const { restorePlayer, usePlayerStore } = await import("../../src/stores/usePlayerStore");
+  const restoring = restorePlayer();
+  assert.equal(usePlayerStore.persist.hasHydrated(), false);
+  release();
+  await restoring;
+  const state = usePlayerStore.getState;
+  assert.equal(state().settings.crossfadeEnabled, true);
+  assert.equal(state().lastNonZeroVolume, .47);
+  state().playTrack(local("first"), [local("first")]);
+  await Bun.sleep(0);
+  assert.equal(a.volume, .47 ** 2.8);
+  assert.equal(a.playbackRate, 1.5);
+  a.currentTime = 172;
+  a.dispatchEvent(new Event("timeupdate"));
+  assert.equal(state().queueIndex, 0);
+  state().addToQueue(local("second"));
+  a.dispatchEvent(new Event("timeupdate"));
+  await Bun.sleep(0);
+  assert.equal(state().currentTrack?.id, "second");
+  advance(1500);
+  assert.ok(!a.paused && !b.paused && a.volume > 0 && b.volume > 0);
+
+  // A restart before the native write should recover just the pending preferences.
+  usePlayerStore.setState({ settings: { ...state().settings, crossfadeDurationSec: 9, normalizeVolume: true } });
+  assert.ok(storage.has(key + ":pending"));
+  const { createSmartPersistStorage } = await import("../../src/stores/persistStorage");
+  const saved = await createSmartPersistStorage().getItem(key);
+  assert.equal(saved?.state.settings.crossfadeDurationSec, 9);
+  assert.equal(saved?.state.settings.normalizeVolume, true);
+  assert.equal(saved?.state.likedTracks[0].id, "kept");
+  assert.ok(!storage.has(key + ":pending"));
+  process.exit(0);
+}
 await engine.loadAndPlay(local("a"), 37.5, false);
 assert.deepEqual(notifications.at(-1), { playing: false, buffering: false, position: 37500 });
 assert.equal(engine.getCurrentTimeSec(),37.5);
