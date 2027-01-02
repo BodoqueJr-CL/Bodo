@@ -139,9 +139,8 @@
     }
   });
 
-  // Boot engine & persisted app data once
+  // The audio engine already has the restored volume and preferences.
   $effect(() => {
-    player.initAudioEngine();
     void player.initAppData();
   });
 
